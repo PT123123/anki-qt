@@ -4,6 +4,9 @@ out/
 # ---- Rust cargo build artifacts for the cdylib bridge ----
 backend/target/
 
+# ---- Rust cargo build artifacts for the native layout kernel ----
+native-layout/target/
+
 # ---- Vendored WebView2 SDK (49M, fetched from NuGet; not committed) ----
 # configure needs it locally; see docs/anki-qt/DECISION-2026-11.md §3 / C2 README.
 third_party/webview2-sdk/

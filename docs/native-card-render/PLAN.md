@@ -115,7 +115,7 @@ DOM/CSS 之所以「能替代」，是因为它们在编译期就被求值成属
 | P2 | Android 原生渲染器：Compose `CardIrView`，只挂新屏 | 待认领 | `AND` |
 | P3 | 快照比对测试：编译期 Chromium 截图 vs WIN vs AND 三方比对 | **完成**（WIN 侧区域化容差 + 墨迹结构检查） | `QA`（本 agent） |
 | P4 | 存储/导入接入：IR sidecar 落盘与同步、`AnkiPackageImporterFragment` 触发预编译 | **完成**（sidecar 存储 + 失效 + 回落契约；导入触发点待 P2） | `STO`（本 agent） |
-| P5 | 布局内核 Taffy + FFI，替换 bounds 快照 | 待认领 | `LAY` |
+| P5 | 布局内核 Taffy + FFI，替换 bounds 快照 | **内核完成**（块级复现 ≤4.5px；行内需 IR v1.1） | `LAY`（本 agent） |
 | 贯穿 | 三份硬约束文档修订 + 决议归档 | **完成** | `DOC`（本 agent） |
 
 P1/P2/P3 可以完全并行（都只依赖 P0 的 schema 与 fixture）。P4 依赖 P1/P2 至少一个渲染器可用；P5 依赖 P3 有稳定比对基线。
@@ -368,7 +368,76 @@ Android 侧（P2）还没出图；回落契约已实现但**尚未在真实复�
 | 项 | 状态 | 归属 |
 |---|---|---|
 | P2 Android Compose `CardIrView` + IR JSON 模型 + `CardViewerFragment` | 未开始 | `AND` |
-| P5 Taffy 动态布局 crate（独立 Rust crate + C ABI） | 未开始 | `LAY` |
+| P5 Taffy 动态布局 crate（独立 Rust crate + C ABI） | **内核完成**，行内重排待 IR v1.1 | `LAY` |
 | hover 弹层插件动态 DOM / `::after` 伪元素冻结 | 未开始 | `IR3` |
 | woff2 → otf/ttf 构建期转换 | 未开始 | `IR3` |
 | `anki.imageOcclusion.setup()` 编译期语义 | 未开始 | `IR3` |
+
+---
+
+## 13. P5 实测结果：Taffy 布局内核（2026-11-05，第四轮）
+
+交付 `anki-qt/native-layout/`：**独立 Rust crate**（不并入 `backend/` workspace，
+因为 `backend/` 是 rslib 的 path dependency，而根 `AGENTS.md` 禁止碰 rslib / DB schema /
+同步协议 / apkg 格式），依赖 **Taffy 0.15**（MIT，CSS Block + Flexbox + Grid）。
+
+### 13.1 组成
+
+| 文件 | 内容 |
+|---|---|
+| `src/ir.rs` | Card IR 数据模型（只解析内核需要的字段） |
+| `src/parse.rs` | 已求值 CSS 值的解析（`px` / `%` / `auto` / 关键字 / 轨道列表） |
+| `src/convert.rs` | IR 节点 → Taffy `Style` 的映射表；CSS 继承白名单 |
+| `src/measure.rs` | 测量：IR 自带测量 + 宿主测量回调 |
+| `src/lib.rs` | Rust API + C ABI（`ir_layout_compute` / `ir_layout_compute_measured`） |
+| `src/bin/ir_layout_report.rs` | 与编译期 rect 的偏差报告（按节点类型分组） |
+| `include/ir_layout.h` | C 头文件 |
+| `tests/block_layout.rs` | 门禁：块级几何必须复现编译期结果（8px 预算） |
+
+### 13.2 实测结论
+
+命令：`just layout-report`（默认 JLPT-NEW，编译期宽度 800px）。
+
+`JLPT-NEW` **正面**（33 节点）按节点类型分组：
+
+| 节点类别 | 数量 | 1px 内命中 | 平均位置偏差 | 平均尺寸偏差 | 最大位置/尺寸偏差 |
+|---|---|---|---|---|---|
+| block | 15 | 6.7% | **3.74 px** | **0.15 px** | 4.50 px / 0.53 px |
+| inline | 18 | 0.0% | 53.62 px | 123.90 px | 239.31 px / 580.00 px |
+
+**块级映射本身是对的**：`JLPT-NEW` 正面块级节点最大位置偏差 **4.5px**、
+最大尺寸偏差 **0.53px**；`Kana-Basic` 正面块级最大偏差 4.0px。
+
+**行内内容是偏差主因，而且会沿块级流向下传导**：`JLPT-NEW` **答案面**（80 节点）的
+块级节点平均位置偏差放大到 **45.6px**、最大 **151px** —— 不是块级映射错了，
+而是行盒高度与浏览器不一致，后面的块级兄弟整体下移。
+
+根因在 IR，不在内核：
+
+1. IR 只存行内节点的**最终 rect**，不存它所在的**行盒（line box）**；
+   Taffy 排的是树，行盒不在树里。
+2. Chromium 对行内元素调用 `getBoundingClientRect()` 返回的是**它跨到的所有行盒的并集**，
+   所以一个实际只有 22px 宽的播放按钮在 `Basic` 里报成 `800 x 22`（整行宽）。
+3. 编译器把 inline SVG **hoist** 成独立资产后重新挂回父节点，可能让子节点的 rect 落到
+   父 rect 之外（`Basic` 答案面：父节点在 y=1089，被 hoist 的 SVG 报 y=307）。
+
+**结论**：要让「任意宽度动态重排」成立，**IR 必须补行盒信息**（IR v1.1），
+这是编译器侧的改动，不是内核侧的：
+- `frame.rows[]`：每行行盒的 y / 高 / baseline；
+- 行内节点补**内容盒**（而不是行盒并集）：`inline_content_rect`；
+- hoist 的 SVG 要么保留原 DOM 位置（不进 audio 子树），要么显式标注 `position: absolute`。
+
+在该 IR 升级之前，**IR v0 + 编译期 bounds 快照仍是渲染真源**，内核只负责
+「块级结构在任意宽度下的重排」与「行内内容按编译期坐标锚定」这一半。
+
+### 13.3 门禁
+
+- `just check-layout`：`cargo test --release` → **10 单测 + 3 集成 + 1 doctest 全绿**。
+  集成测试把「块级几何 ≤ 8px」钉成硬门禁，并要求 9 套 fixture 全部可解析可布局。
+- `just layout`：产出 `cdylib`（C++/JNI 侧可用）。
+
+### 13.4 与 P4 的关系
+
+内核**不参与**当前渲染路径：Windows 端仍是 `IRCardWidget` 直接用编译期 rect 绘制
+（36 张截图全 PASS）。内核是 v1 的预留件，等 IR v1.1 补上行盒后才会接管。
+

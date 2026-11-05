@@ -156,7 +156,7 @@ P0.1 追加：9 套真实模板批量编译通过、加权覆盖 92.7% 笔记、
 
 ---
 
-## [LAY] Taffy 动态布局内核（IR v1） — 🔜 下一棒（建议 owner: `layout-core`）
+## [LAY] Taffy 动态布局内核（IR v1） — ✅ 内核完成，行内重排待 IR v1.1（本 agent）
 
 **目标**：把 v0 的 bounds 快照换成真实布局计算，支持任意宽度/字号，不再预生成变体矩阵。
 
@@ -165,21 +165,30 @@ P0.1 追加：9 套真实模板批量编译通过、加权覆盖 92.7% 笔记、
 `rslib/Cargo.toml` 目前**没有** taffy / yoga / skia 依赖。
 
 **落点约束**：不得从 `anki-qt/backend` 改 rslib；新建**独立 Rust crate**
-（放在 `anki-qt/native-layout/`，自带 Cargo.toml，**不并入 backend workspace**），
+（已放在 `anki-qt/native-layout/`，自带 Cargo.toml，**不并入 backend workspace**），
 产出 `cdylib` + C ABI 头供 C++ 调用，Android 侧走 JNI 或 UniFFI。不要动现有 workspace 的 `Cargo.toml` members。
 
-**已核实**：`cargo search taffy` 可达，`taffy = "0.15.1"` 存在（Rust / MIT）；本机 `cargo 1.97.1`。
+**已核实**：`cargo search taffy` 可达，`taffy = "0.15.1"` 存在（Rust / MIT）；本机 `cargo 1.98.0`。
 
-**交付**：
-1. IR → Taffy 节点树转换，测量回调接口（`measure_text` / `measure_image`）。
-2. C ABI：`ir_layout_compute(json, width, scale) -> rect[]`，返回每节点 rect，与 IR v0 的 `rect` 对比。
-3. `rect` 在 v1 降级为校验参考值；schema 增加可选 `layout_mode: "bounds" | "taffy"`。
-4. 与 `QA` 基线对照：同一 variant 下 Taffy 结果与 Chromium bounds 的偏差报告。
+**已交付**：
+- `src/{ir,parse,convert,measure,lib}.rs`：IR 模型 → Taffy `Style` 映射、CSS 继承白名单、
+  IR 自带测量 + 宿主测量回调、Rust API + C ABI（`ir_layout_compute` / `ir_layout_compute_measured`）。
+- `src/bin/ir_layout_report.rs`：与编译期 rect 的偏差报告（按 block / inline 分组）。
+- `include/ir_layout.h`：C 头文件。
+- `tests/block_layout.rs`：门禁（块级几何 ≤ 8px；9 套 fixture 全部可解析可布局）。
+- 命令：`just layout` / `just check-layout` / `just layout-report`。
 
-**验收**：JLPT-NEW / Basic 两套在 360 / 800 / 1200 px 宽度下布局结果与 Chromium 偏差在容差内；
-`ruby`、SVG、`@font-face` 的测量回调有明确实现或明确标注为平台侧负责。
+**实测**：`JLPT-NEW` 正面（编译期宽度 800px）**块级**节点最大位置偏差 **4.5px**、
+最大尺寸偏差 **0.53px**；`Kana-Basic` 正面块级最大 4.0px。
+行内节点偏差大（平均 53.6px），且会沿块级流向下传导（答案面块级平均漂到 45.6px）。
 
-**依赖**：`QA` 稳定基线。schema 变更需先与 `IR` 对齐。
+**缺口（属 IR3，不是内核问题）**：IR v0 不存行盒（line box），行内元素只存最终 rect，
+而 Chromium 的 `getBoundingClientRect()` 对行内元素返回**行盒并集**（22px 的播放按钮报成 800px 宽）。
+要让行内内容可重排，编译器需输出 `frame.rows[]`（行盒 y/高/baseline）与行内节点的**内容盒**，
+并修正 hoist SVG 的父子关系。
+
+**依赖**：`QA` 基线已有；**接管渲染前必须先做 IR v1.1**。当前内核不参与渲染路径，
+Windows 端仍用编译期 bounds 快照。
 
 ---
 

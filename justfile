@@ -37,9 +37,22 @@ compile:
 build target="all":
     {{devshell}} cmake --build {{BUILD}} --target {{target}}
 
-# Gate for the Card IR reader and the QPainter renderer (no browser involved)
+# Gate: the Card IR reader and the QPainter renderer (no browser involved)
 check-ir:
     {{devshell}} ctest --test-dir {{BUILD}} -R "ir_card" --output-on-failure
+
+# Build the native layout kernel (Rust + Taffy, standalone crate)
+layout:
+    cd native-layout; cargo build --release
+
+# Gate: the layout kernel reproduces the compile-time block geometry
+check-layout:
+    cd native-layout; cargo test --release
+
+# Report: how far the layout kernel drifts from the compile-time rects
+#   just layout-report [fixture] [width]
+layout-report fixture="docs/native-card-render/fixtures/JLPT-NEW.card.json" width="800":
+    cd native-layout; cargo run --release --bin ir_layout_report -- "{{fixture}}" --widths {{width}}
 
 # Render every IR fixture face/variant to PNG for the QA comparison
 shots fixture="tests/data/card-ir" out="out/ir-shots":
