@@ -30,6 +30,11 @@ pub const SVC_DECK_CONFIG: u32 = 11;
 pub const DECK_CONFIG_GET_FOR_UPDATE: u32 = 6;
 pub const DECK_CONFIG_UPDATE: u32 = 7;
 
+/// anki.notetypes.BackendNotetypeService
+pub const SVC_NOTETYPES: u32 = 23;
+pub const NOTETYPES_GET: u32 = 6;
+pub const NOTETYPES_GET_NAMES: u32 = 8;
+
 /// anki.decks.BackendDeckService
 pub const SVC_DECKS: u32 = 7;
 pub const DECKS_ADD: u32 = 1;

@@ -84,7 +84,7 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
                             .arg(generated)));
 
     const auto rust = parseRustApi(rustApi);
-    QVERIFY2(rust.size() >= 31,
+    QVERIFY2(rust.size() >= 34,
              qPrintable(QStringLiteral("only %1 constants parsed from %2").arg(rust.size()).arg(rustApi)));
 
     struct Expectation
@@ -126,6 +126,8 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"set_active_browser_columns", "SVC_SEARCH", "SET_ACTIVE_BROWSER_COLUMNS", ankiapi::kServiceSearch, ankiapi::kSetActiveBrowserColumns},
         {"get_deck_configs_for_update", "SVC_DECK_CONFIG", "DECK_CONFIG_GET_FOR_UPDATE", ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigGetForUpdate},
         {"update_deck_configs", "SVC_DECK_CONFIG", "DECK_CONFIG_UPDATE", ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate},
+        {"get_notetype", "SVC_NOTETYPES", "NOTETYPES_GET", ankiapi::kServiceNotetypes, ankiapi::kNotetypesGet},
+        {"get_notetype_names", "SVC_NOTETYPES", "NOTETYPES_GET_NAMES", ankiapi::kServiceNotetypes, ankiapi::kNotetypesGetNames},
     };
 
     for (const auto &want : expectations) {

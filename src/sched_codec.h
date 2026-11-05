@@ -78,6 +78,13 @@ struct BrowserRowData
     int color = 0; // BrowserRow.Color: 1=marked 2=suspended 3-9=flags 10=buried
 };
 
+/// anki.notetypes.NotetypeNameId from get_notetype_names.
+struct NotetypeName
+{
+    qint64 id = 0;
+    QString name;
+};
+
 /// Subset of anki.notes.Note as returned by new_note; add_note assigns id and
 /// usn itself, so they are not re-encoded.
 struct NoteTemplate
@@ -183,6 +190,15 @@ QByteArray encodeStringList(const QStringList &vals);
 // anki.search.BrowserRow { repeated Cell cells = 1; Color color = 2; … }
 // Cell { string text = 1; … }
 BrowserRowData decodeBrowserRow(const QByteArray &reply, QString *error);
+
+// ---- notetypes (service 23) ----
+
+// anki.notetypes.NotetypeNames { repeated NotetypeNameId entries = 1; }
+QVector<NotetypeName> decodeNotetypeNames(const QByteArray &reply, QString *error);
+
+// anki.notetypes.Notetype { … repeated Field fields = 8; } — Field{ord=1, name=2}.
+// Returns the field names in proto order (== ordinal order).
+QStringList decodeNotetypeFieldNames(const QByteArray &reply, QString *error);
 
 /// Copies the raw SchedulingState of one slot out of a SchedulingStates body.
 /// Slots: 1=current 2=again 3=hard 4=good 5=easy. Empty when absent.

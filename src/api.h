@@ -30,6 +30,10 @@ inline constexpr uint32_t kServiceDeckConfig = 11;
 inline constexpr uint32_t kDeckConfigGetForUpdate = 6;
 inline constexpr uint32_t kDeckConfigUpdate = 7;
 
+inline constexpr uint32_t kServiceNotetypes = 23;
+inline constexpr uint32_t kNotetypesGet = 6;
+inline constexpr uint32_t kNotetypesGetNames = 8;
+
 inline constexpr uint32_t kServiceDecks = 7;
 inline constexpr uint32_t kDecksAdd = 1;
 inline constexpr uint32_t kDecksGetNames = 13;

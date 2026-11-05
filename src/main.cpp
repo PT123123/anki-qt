@@ -22,6 +22,7 @@
 #include "browser.h"
 #include "card_host.h"
 #include "deckoptions.h"
+#include "editor.h"
 #include "reviewer.h"
 
 #include <memory>
@@ -91,8 +92,11 @@ public:
         m_export->setToolTip(QStringLiteral("全库导出为 .apkg（含调度与媒体）"));
         m_browse = new QPushButton(QStringLiteral("浏览卡片"), row);
         m_browse->setToolTip(QStringLiteral("搜索并预览所有卡片"));
+        m_addNote = new QPushButton(QStringLiteral("添加卡片"), row);
+        m_addNote->setToolTip(QStringLiteral("新建一张卡片"));
         rowLayout->addWidget(m_newName, 1);
         rowLayout->addWidget(m_add);
+        rowLayout->addWidget(m_addNote);
         rowLayout->addWidget(m_import);
         rowLayout->addWidget(m_export);
         rowLayout->addWidget(m_browse);
@@ -114,6 +118,12 @@ public:
         connect(m_newName, &QLineEdit::returnPressed, this, &MainWindow::addDeck);
         connect(m_import, &QPushButton::clicked, this, &MainWindow::importApkg);
         connect(m_export, &QPushButton::clicked, this, &MainWindow::exportApkg);
+        connect(m_addNote, &QPushButton::clicked, this, [this]() {
+            AddNoteDialog dialog(m_backend, this);
+            if (dialog.exec() == QDialog::Accepted) {
+                refresh();
+            }
+        });
         connect(m_browse, &QPushButton::clicked, this, [this]() {
             m_stack->setCurrentWidget(m_browser);
             m_browser->browse(QStringLiteral("deck:*"));
@@ -361,6 +371,7 @@ private:
     QPushButton *m_import = nullptr;
     QPushButton *m_export = nullptr;
     QPushButton *m_browse = nullptr;
+    QPushButton *m_addNote = nullptr;
     QTimer *m_progressTimer = nullptr;
     QProgressDialog *m_progressDialog = nullptr;
     std::thread m_jobThread;

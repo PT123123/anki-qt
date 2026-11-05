@@ -80,6 +80,10 @@ public:
     DeckConfigsForUpdateData getDeckConfigsForUpdate(qint64 deckId, QString *error);
     bool updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw, QString *error);
 
+    /// Adding cards (B5): notetype list + per-notetype field names.
+    QVector<NotetypeName> notetypeNames(QString *error);
+    QStringList notetypeFieldNames(qint64 notetypeId, QString *error);
+
     /// Raw service call. False leaves a message in *error when the backend
     /// supplied one; an empty *output with true means "no reply body".
     bool run(uint32_t service, uint32_t method, const QByteArray &input, QByteArray *output, QString *error);

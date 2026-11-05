@@ -59,10 +59,12 @@ just run              # 跑 out/build/anki-qt.exe
 | `just check` | `proto_wire` + `api_index` | 离屏；手写线格式对账 + 三方 service/method 下标对账，**不需要 dll** |
 | `just check-backend` | `backend` | **加载真实 `anki_cxx.dll`**；开新库→加牌组→回读→删除等往返 |
 | `just check-card` | `card_host` | **真窗口**（WebView2 需要 HWND，不能离屏）；断言 DOM 读回 |
+| `just check-e2e` | `window_e2e` | **真窗口**；进程内驱动 `ReviewerView` / `BrowserView`（点按钮、发加速键信号、点表格行）+ DOM 读回 |
 | `just check-all` | 以上全部 | 含真窗口 |
 | `just verify` | 全量 | `probe` + `compile` + 上述所有门 |
 
-约定：`QT_QPA_PLATFORM=offscreen` 用于不需要真实窗口的门；`card_host` 门必须真窗口。
+约定：`QT_QPA_PLATFORM=offscreen` 用于不需要真实窗口的门；`card_host` 与 `window_e2e` 门必须真窗口。
+每道门证明什么、没覆盖到什么：[docs/anki-qt/TESTING.md](docs/anki-qt/TESTING.md)。
 
 ## 目录结构
 

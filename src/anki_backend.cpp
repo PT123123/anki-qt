@@ -383,3 +383,22 @@ bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigR
     QByteArray ignored;
     return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate, request, &ignored, error);
 }
+
+QVector<NotetypeName> AnkiBackend::notetypeNames(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesGetNames, {}, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeNotetypeNames(reply, error);
+}
+
+QStringList AnkiBackend::notetypeFieldNames(qint64 notetypeId, QString *error)
+{
+    const QByteArray request = ankodec::encodeNewNote(notetypeId); // NotetypeId{ntid=1}
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesGet, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeNotetypeFieldNames(reply, error);
+}

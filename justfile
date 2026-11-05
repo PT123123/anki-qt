@@ -45,13 +45,29 @@ check-backend:
 check-card:
     {{devshell}} ctest --test-dir {{BUILD}} -R "card_host" --output-on-failure
 
+# Gate that drives the real reviewer / browser windows in-process (B4/B6 shell paths)
+check-e2e:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "window_e2e" --output-on-failure
+
 # Everything, including the windowed card gate
 check-all:
     {{devshell}} ctest --test-dir {{BUILD}} --output-on-failure
 
 # Everything that can fail offline
-verify: probe compile check check-backend check-card
+verify: probe compile check check-backend check-card check-e2e
 
 # Launch the built app only; never falls back to building
 run:
     $env:PATH = "{{QT}}/bin;" + $env:PATH; & "{{BUILD}}/anki-qt.exe"
+
+# Assemble out/dist/anki-qt (Release) and prove it self-contained by running
+# anki-qt-smoke.exe from inside it with Qt's bin dir stripped from PATH.
+# Pass -SkipCargo / -SkipSmoke through: just package -SkipCargo
+package *args:
+    {{devshell}} & scripts/package.ps1 {{args}}
+
+# Zip out/dist/anki-qt with a sha256, prove the archive round-trips and runs, then
+# install it to %LOCALAPPDATA%\Programs\anki-qt (-Target / -SkipInstall pass through).
+# Never builds: run 'just package' first.
+install *args:
+    & scripts/install.ps1 {{args}}

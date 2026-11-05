@@ -53,7 +53,7 @@ add_library(anki_core STATIC
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp)
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp)
 target_link_libraries(anki-qt PRIVATE anki_core Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 
@@ -91,4 +91,25 @@ set_tests_properties(card_host PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR};PATH=path_list_prepend:${CMAKE_BINARY_DIR}"
     ENVIRONMENT "ANKI_QT_DATA_DIR=${CMAKE_BINARY_DIR}/card-host-profile"
     TIMEOUT 180
+)
+
+# Packaged-artifact check (docs/anki-qt/PACKAGING.md). Deliberately has no
+# ANKI_CXX_DLL_DEFAULT: it only loads the dll sitting next to itself, so it
+# passes only when the dist folder is actually complete.
+add_executable(anki-qt-smoke tools/smoke_main.cpp)
+target_link_libraries(anki-qt-smoke PRIVATE anki_core)
+
+# B4/B6 shell drive inside a real window: QTest injects the clicks and the keys,
+# the card assertions read the DOM back through the WebView2 host, so this one
+# cannot run offscreen either. reviewer.cpp / browser.cpp are compiled straight
+# into the test binary (they live outside anki_core), which keeps the shipped
+# target's source list untouched.
+add_executable(tst_window_e2e tests/tst_window_e2e.cpp src/reviewer.cpp src/browser.cpp)
+target_link_libraries(tst_window_e2e PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_window_e2e PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+add_test(NAME window_e2e COMMAND tst_window_e2e)
+set_tests_properties(window_e2e PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR};PATH=path_list_prepend:${CMAKE_BINARY_DIR}"
+    ENVIRONMENT "ANKI_QT_DATA_DIR=${CMAKE_BINARY_DIR}/window-e2e-profile;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/window-e2e-collection"
+    TIMEOUT 420
 )

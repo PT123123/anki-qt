@@ -34,6 +34,47 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-05 15:36:** Qoder agent 给 **C5 出包门补了第二条新鲜度断言（Rust 侧）**并整链复跑。
+  起因：15:29 检查发现 `out/dist/anki_cxx.dll` 还是 11:51 那份，而 `backend/src/api.rs` 13:52 被 B9
+  加了方法索引——那轮 `just package -SkipCargo` 复用共享 target-dir 的旧桥，C++ 照样重编，**冒烟全绿**
+  （它根本不调新方法），发出去的却是新壳配旧桥。`scripts/package.ps1:39-49` 现在把
+  `backend/src/**`+`backend/Cargo.toml` 的最新 mtime 与该 dll 比，旧了直接 throw；
+  **control 实录**：补完后立刻 `just package -SkipCargo` → exit 1，消息带两个时间戳
+  （11:51:12 vs 13:52:01），红在 cmake 之前。
+  全量重跑（带 cargo，release 重链 1m15s）：`out/dist` 32 文件 / **76,821,456 B = 73.3 MB**、
+  冒烟 `PASS`（`deck round-trip ok id=1793863792668`）、control 删 dll exit 2 / 删 `qwindows.dll`
+  exit `0xC0000409`、GUI `alive after 6s (pid 81336)`；`just install -Target %TEMP%\anki-qt-inst-check`
+  → `anki-qt-bef1679-dirty-20261105-1532.zip` **30,432,461 B = 29.0 MB**、sha256 `9CFC6FCC863D38D6…3E0B`、
+  解压件 32 文件逐一对账一致、解压件冒烟 `PASS`、装机位再跑 `smoke PASS` + GUI `(pid 83028)`。
+  **`buildhash` 两轮都印 `2ef2f7ca`**——它是 rslib 带的串，桥重链也不变，不能当新鲜度证据（写进 PACKAGING.md §3）。
+  顺手收掉 `%TEMP%`  litter：`Invoke-AnkiSmoke` 原先只删**上一次**的冒烟库目录，一条链留 3~5 份 ×0.1 MB；
+  改成跑完即删（日志留作证据），15:36 整链复跑后 `anki-qt-smoke-*` 目录数 **0**，且重装配的 dist 与
+  15:32 那份 zip **逐文件 SHA-256 再对一遍 32/32、mismatch=0**。
+  文档同步：PACKAGING.md §2/§3/§5/§7/§8（§8 的「四道门」改五道）、C5/C6 卡片、根 `AGENTS.md` 加一条路障。
+  **本轮没往 `%LOCALAPPDATA%\Programs\anki-qt` 装**（装机要点头），也没 commit。
+- **2026-11-05 13:53:** Qoder agent 完成 **C3（测试扩展 → B4/B6 的真窗口端到端门）**。
+  新 `tests/tst_window_e2e.cpp`（CTest 名 `window_e2e`，真 HWND，**不能离屏**）+ `CMakeLists.txt` 末尾追加目标
+  （把 `src/reviewer.cpp`/`src/browser.cpp` 直接编进测试二进制，**不动 `anki_core` 那行**，也不碰
+  `src/*` 任何人的文件）+ `justfile` 新增 `check-e2e` 并把它接进 `verify`（现在五道门）。
+  **只调用公开接口**：`ReviewerView::start`、`BrowserView::browse`、`CardHost::evalJs/waitUntilReady`，
+  驱动用 QTest 进程内事件（`mouseClick`/`keyClick`）+ `QAction::trigger()` + 直接 `emit
+  card->acceleratorKeyPressed(vk)`；断言读**渲染进程 DOM**（`#qa` 的 textContent）与后端回读
+  （`cardState`/`browserRowForId`），不读像素。6 槽 8 用例实测 `failures=0 skipped=0`、单跑 6–9 秒、连跑 4 轮全绿。
+  **钉住的实测事实**：GOOD 按钮文本 `良好 10分钟 (3)`；红旗卡 `browser_row_for_id` 报 **color=3** →
+  表格项背景 `#ef9a9a`；状态行 `新 1·学 0·已答 0` → `新 0·学 1·已答 1` → 撤销后回 `新 1`
+  （**`已答` 不随撤销回退**，`ReviewerView::undoLastAnswer` 没减 `m_answeredCount`——B4 的疑点，归 GLM 判）。
+  三条 control 都会红：空牌组必须恰好弹 1 个模态框（看门狗抓到文本）、查不存在的词必须 0 行、
+  `ANKI_QT_BACKEND_DLL` 指向不存在的 dll → `initTestCase` 红 exit 1。
+  **明写未覆盖**：物理按键→WebView2 `AcceleratorKeyPressed` 桥那半截（本机禁截屏/模拟点击，桥又只能由活
+  Controller 注册，门从信号起步）、`更多` 菜单弹层的绘制、像素、媒体加载。**离屏不会假绿**：
+  `waitUntilReady` 每槽等满 90s，被 `TIMEOUT 420` 判红（实测 exit 非 0）。
+  顺带记录两条本机事实并写进新文档 `docs/anki-qt/TESTING.md`：① 本会话 GUI 子进程 stdout 经管道/重定向
+  **恒为 0 字节**（`tst_card_host` 同样），取证要用 QTest 的 `-o rep.xml,junitxml`，**exit 0 + 空输出≠通过**；
+  ② 这道门加载 `anki_cxx.dll`，cargo 正在重链接时会撞共享冲突（13:4x GLM 的 verify 即被此挡住）。
+  README.md 的门表加一行 `just check-e2e`（Buddy 的 C2 文件，**只做追加**）。
+  时钟说明：本机 `date` 实测 13:53；上面 B9 那条写的 14:55 比本机时钟快一小时
+  （`src/deckoptions.cpp` mtime 13:44、`anki-qt.exe` 13:39 重链），按 mtime 对齐即可。
+
 - **2026-11-05 14:55:** GLM agent 完成 **B9（牌组选项）**：新 `src/deckoptions.{h,cpp}`——
   `get_deck_configs_for_update`(11/6) 读 + `update_deck_configs`(11/7) 写，编辑用**透传重建**
   （只重发 Config 的 {learn_steps=1, relearn_steps=2, new_per_day=9, reviews_per_day=10, initial_ease=11}，
@@ -206,21 +247,27 @@
 - `src/card_host.{h,cpp}`：**WebView2 卡片宿主**（`CreateCoreWebView2EnvironmentWithOptions` +
   `CreateCoreWebView2Controller(winId())` + `NavigateToString` + `ICoreWebView2_21::ExecuteScriptWithResult`）。
 - `src/main.cpp`：牌组浏览器雏形（左列牌组 + 新建 + 右键删除）｜右侧 `CardHost` 卡面区（当前示例卡）。
-- `tests/`：`tst_proto_wire`（6 passed，与官方 protobuf 逐字节对账）、`tst_backend`（4 passed，真
-  DLL 开新库→加牌组→回读→删除）、`tst_api_index`（三方下标对账）、`tst_card_host`（4 passed，
-  真窗口 + DOM 读回，**不能离屏**）；`proto_ground_truth.py`（Python 对照）。
+- `tests/`：`tst_proto_wire`（与官方 protobuf 逐字节对账）、`tst_backend`（真 DLL 往返，2026-11-05 13:55
+  实测 7 用例：牌组增删 / 调度渲染评分撤销旗帜暂停 / apkg 导出导入 / 浏览器列与搜索 / 牌组配置 /
+  notetype 字段读取，`failures=0 skipped=0`）、`tst_api_index`（三方下标对账）、`tst_card_host`
+  （真窗口 + DOM 读回，**不能离屏**）、**`tst_window_e2e`（C3：真窗口里进程内驱动 reviewer/browser，
+  8 用例 6–9 秒，见 `TESTING.md`）**；`proto_ground_truth.py`（Python 对照）。
 
 ### 构建（justfile）
 `backend`（cargo 编 cdylib）/ `configure`（cmake + Ninja + MSVC + Qt6.8.3）/ `compile` /
 `check`（proto_wire + api_index，离屏）/ `check-backend`（真 DLL，离屏）/ `check-card`（真窗口
-WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
+WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `check-all`（**5** 道门）/
+`verify`（`probe` + `compile` + 五道门）/ `run` / `package` / `install`。
 `anki_cxx.dll` 已编好：`anki-desktop/out/rust/debug/anki_cxx.dll`（path 依赖 rslib，crt-static）。
 `out/build` 已有编译产物（`anki-qt.exe` 等）；`WebView2Loader.dll` 由 configure 阶段从
 `third_party/webview2-sdk/build/native/x64/` 拷入 `out/build`。
 
 ### 尚未
 - 真卡 HTML `render_existing_card`（27/6）**已接**（2026-11-05 A4 第一批，复习界面走真卡渲染）。
-- 复习 B4 代码完成待真窗口手点；编辑/browser/设置/同步的 C++ 侧（B5–B8）未动；A4 剩 cards(5)/sync。
+- B4 复习 / B6 浏览器的**界面路径**已由 `just check-e2e` 在真窗口里机器断言（2026-11-05，C3）；
+  仍未覆盖的是物理按键进 `AcceleratorKeyPressed` 桥那半截、菜单弹层绘制、像素（`TESTING.md`）。
+- 编辑 B5 刚起步（13:55 实测 `tst_backend` 已含 `notetypeNamesAndFields` 用例，GLM 在做）；
+  设置 B7、同步 B8 未动；A4 剩 sync 批次。
 - 复习前需 `set_current_deck`(7/22)（已接，`ReviewerView::start` 会先切换当前牌组）。
 
 ---
@@ -292,11 +339,23 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
   与官方复习语义对齐。
 - note：间隔按钮显示 rslib 给出的下档间隔（learning 秒级 / review 天级，见 `schedulingIntervalLabel`）；
   第二批已加撤销/旗帜/暂停/今日统计（见 12:40 记录）；sched_timing_today(13/5) 尚未接入。
+- 验证（2026-11-05 13:53，Qoder 的 `just check-e2e` 门，状态仍归 GLM）：评分按钮与计时器状态行、
+  「显示答案」/`(1)…(4)`/「撤销」三条按钮路径、空格/Ctrl+Z/Esc **从 `acceleratorKeyPressed` 信号之后**、
+  更多菜单的旗帜与暂停/恢复（`QAction::trigger()` 直调）都已被机器断言（DOM + `cardState` 回读）。
+  **仍待手点**：物理按键进 `AcceleratorKeyPressed` 桥那半截、`更多` 弹层的绘制、双击进复习的 `main.cpp` 入口。
+  疑点：`undoLastAnswer` 不回退 `m_answeredCount`，撤销后状态行仍显示「已答 1」。
 
 #### B5 · 添加 / 编辑卡片 editor
-- 状态：🔲 待领
-- 独占文件：新建 `src/editor.{h,cpp}`（内容区倾向 WebView2，见 DECISION §4）
-- 依赖：A4（cards/notes）、B2（WebView2 富文本）
+- 状态：🟡 进行中（2026-11-05，GLM agent。**第一刀=添加卡片（纯文本字段）**，富文本 WebView 编辑器另起批次。
+  **声明动枢纽**：`src/api.h`+`backend/src/api.rs`（notetypes(23) 常量）、`src/sched_codec.{h,cpp}`
+  （NotetypeNames/Notetype.fields 解码）、`src/anki_backend.{h,cpp}`、`src/main.cpp`（加「添加卡片」按钮）、
+  `tests/tst_backend.cpp`）
+- 独占文件：新建 `src/editor.{h,cpp}`（AddNoteDialog：牌组/笔记类型下拉 + 每字段一个纯文本编辑框）
+- 依赖：A4（addNote 门面已在，走 new_note 模板）+ notetypes(23)：`get_notetype_names`=23/8
+  （NotetypeNames{entries=1: NotetypeNameId{id=1,name=2}}）、`get_notetype`=23/6
+  （Notetype{…, fields=8: Field{ord=1,name=2,…}}，proto 顺序即 ord 顺序）
+- 完成标准：界面选牌组/笔记类型 → 填字段 → 保存（多行文本 \n→<br>）→ 牌组列表刷新；
+  tst_backend 验 notetype 名称/字段名解码链。富文本格式条、剪贴板图片、cloze 等留后续批次。
 
 #### B6 · 卡片浏览器 browser
 - 状态：🟢 代码完成·待验证（2026-11-05，GLM agent。tst_backend `browserSearchAndRows` 已验协议链
@@ -310,6 +369,10 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
   解码必须同时接受 wt0/wt2——只认 unpacked 会静默返回空且无错误。
 - 完成标准：搜索 → 原生表格（默认 4 列，行色随标记/旗帜/挂起）→ 点行预览（WebView2，问题/答案切换）。
   上限显示 300 行（状态栏提示总数）；入口为主界面「浏览卡片」按钮，默认查询 deck:*。
+- 验证（2026-11-05 13:53，Qoder 的 `just check-e2e` 门，状态仍归 GLM）：搜索框两条入口（「搜索」按钮 +
+  `QTest::keyClick(Return)`）、4 列单元格文本、行数与「共 N 条」、点行预览翻面与「显示问题」文案、
+  红旗行有色/干净行 `NoBrush`、以及**查不到的词必须 0 行**这条 control 都已机器断言。
+  实测：红旗 → `BrowserRow.color = 3` → item 背景 `#ef9a9a`。像素级「颜色看得见」仍未验。
 
 #### B7 · 设置
 - 状态：🔲 待领
@@ -366,8 +429,15 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
   `anki_cxx.dll` 路径约定、WebView2 运行时要求、目录结构、看板与防撞车协议。已提交 `README.md`。
 
 #### C3 · 测试扩展
-- 状态：🔲 待领
-- 说明：每个新 service 接入补 `tst_backend` 往返用例；B2 后补 WebView2 冒烟（真实窗口）。
+- 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
+- 说明：`tst_backend` 的往返用例由各 service 任务自己补（A4/B6/B9/B10 均已补）。本卡交付的是**真窗口端到端门**：
+  新 `tests/tst_window_e2e.cpp`（CTest `window_e2e`，`just check-e2e`，已并入 `just verify` = 第五道门）。
+  同一个进程里开新库、写卡、`show()` 出 `ReviewerView`/`BrowserView`，用 QTest 进程内事件 + `QAction::trigger()`
+  + `emit CardHost::acceleratorKeyPressed(vk)` 驱动，断言读渲染进程 DOM 与后端回读；带三条会红的 control。
+  逐槽覆盖、实测读数、以及**明写未覆盖**的物理按键→加速键桥半截 / 菜单弹层绘制 / 像素：
+  [TESTING.md](TESTING.md)。
+- 未做：真实键盘按键进桥（需人手一次）、`更多` 菜单弹出的可视化、媒体文件加载、`DeckOptionsDialog` 界面路径
+  （B9 手点项，同一条限制）。
 
 #### C4 · CI
 - 状态：❌ 已移除（2026-11-05，用户要求：Windows runner 老失败、邮件太吵）
@@ -378,21 +448,28 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
 - 说明：`just package`（`scripts/package.ps1`）出 `out/dist/anki-qt`（Release，独立 `out/build-rel`）——
   exe ×2 + `anki_cxx.dll` + vendored `WebView2Loader.dll` + windeployqt（`--no-compiler-runtime`）+
-  侧载 10 个 VC143 CRT dll，实测 32 文件 / 73.2 MB（76,718,032 B；11:45 那轮读到 73.1 是因为
+  侧载 10 个 VC143 CRT dll，实测 32 文件 / 73.3 MB（76,821,456 B；11:45 那轮读到 73.1 是因为
   当时 `anki-qt.exe` 还是 11:36 的旧链接，B4 改动后长了 27 KB）。产物门 `tools/smoke_main.cpp`（**Qt bin 摘出 PATH**
   后从产物目录里跑）：dll 只从 exe 同目录解析 → 新库开库 → 牌组往返 → `CardHost` 真窗口 + `evalJs`
   回读 DOM 并在 C++ 侧比对（日志只打 ASCII，防控制台编码假证据）→ `PASS`。
   **带 control**：删 `anki_cxx.dll` → exit 2、删 `platforms\qwindows.dll` → exit 0xC0000409，
   两者非 0 才算绿；再断言 `anki-qt.exe` 从产物目录起来 6 秒不退出（一次性 `ANKI_QT_COL_DIR`，按 PID 收尾）。
+  2026-11-05 15:2x 补了**第二条新鲜度门**（Rust 侧）：`-SkipCargo` 会复用共享 target-dir 里的旧
+  `anki_cxx.dll`，而 C++ 照样重编——`backend/src/api.rs` 13:52 加 B9 方法索引、dll 停在 11:51 时
+  **冒烟照旧 PASS**（它不调那颗方法），出包门原来看不见这种「新壳配旧桥」。现在拿
+  `backend/src/**`+`Cargo.toml` 的最新 mtime 比 dll，旧了就 throw；实测这条会红（exit 1，还没进 cmake）。
+  顺带钉一条事实：`buildhash` 是 rslib 带的串，重链桥之后**照旧不变**（两轮都印 `2ef2f7ca`），
+  不能拿来当「桥是本轮的」证据。另：`Invoke-AnkiSmoke` 现在跑完删掉自己写的一次性库目录
+  （以前一条链留 3~5 份 ×0.1 MB 在 `%TEMP%`），日志留着当证据。
   细节与实测数字：[PACKAGING.md](PACKAGING.md)。
-- 未做：安装包（MSI/NSIS）/ 代码签名；`just verify` 四道门没有并进 package（源码树门与产物门分开）。
+- 未做：安装包（MSI/NSIS）/ 代码签名；`just verify` 五道门没有并进 package（源码树门与产物门分开）。
   （zip 归档已由下面的 C6 做掉。）
 
 #### C6 · 产物归档 + 装机验证
 - 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
 - 说明：`just install`（`scripts/install.ps1`，不进 dev shell、不构建，缺 `out/dist/anki-qt` 直接 throw）——
-  把 C5 的裸目录压成 `out/zip/anki-qt-<git short>-<dirty>-<时间>.zip`（实测 30,394,683 B = **29.0 MB**，
-  目录 73.2 MB）+ `<zip>.sha256`；解到 `%TEMP%` 后**逐文件 SHA-256 对账**（32 个全一致、文件数相等）证明归档**完整**，
+  把 C5 的裸目录压成 `out/zip/anki-qt-<git short>-<dirty>-<时间>.zip`（15:32 那轮
+  `anki-qt-bef1679-dirty-20261105-1532.zip`，实测 30,432,461 B = **29.0 MB**，目录 73.3 MB）+ `<zip>.sha256`；解到 `%TEMP%` 后**逐文件 SHA-256 对账**（32 个全一致、文件数相等）证明归档**完整**，
   再从**解压出来的那份**跑冒烟（PATH 摘掉 Qt bin）证明归档**够用**；装到 `-Target`（默认
   `%LOCALAPPDATA%\Programs\anki-qt`）后重跑冒烟 + GUI 6 秒存活。旧副本 **`Move-Item` 隔离**成同级
   `.quarantine-anki-qt-<ts>`，不 `Remove-Item`。三段起跑逻辑收进 `scripts/smoke-lib.ps1`，

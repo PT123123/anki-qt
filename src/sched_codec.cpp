@@ -752,8 +752,7 @@ QByteArray encodeStringList(const QStringList &vals)
 }
 
 BrowserRowData decodeBrowserRow(const QByteArray &reply, QString *error)
-{
-    BrowserRowData row;
+{    BrowserRowData row;
     ankiwire::Reader reader(reply);
     while (!reader.atEnd()) {
         const auto tag = reader.nextTag();
@@ -803,6 +802,106 @@ BrowserRowData decodeBrowserRow(const QByteArray &reply, QString *error)
     }
     fail(error, QString());
     return row;
+}
+
+QVector<NotetypeName> decodeNotetypeNames(const QByteArray &reply, QString *error)
+{
+    QVector<NotetypeName> names;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            // NotetypeNameId { int64 id = 1; string name = 2; }
+            const auto entry = reader.readLengthDelimited();
+            if (!entry) {
+                fail(error, reader.error());
+                return {};
+            }
+            NotetypeName name;
+            ankiwire::Reader entryReader(*entry);
+            while (!entryReader.atEnd()) {
+                const auto field = entryReader.nextTag();
+                if (!field) {
+                    fail(error, entryReader.error());
+                    return {};
+                }
+                if (field->first == 1 && field->second == 0) {
+                    const auto id = entryReader.readVarint();
+                    if (!id) {
+                        fail(error, entryReader.error());
+                        return {};
+                    }
+                    name.id = static_cast<qint64>(*id);
+                } else if (field->first == 2 && field->second == 2) {
+                    const auto text = entryReader.readLengthDelimited();
+                    if (!text) {
+                        fail(error, entryReader.error());
+                        return {};
+                    }
+                    name.name = QString::fromUtf8(*text);
+                } else if (!entryReader.skip(field->second)) {
+                    fail(error, entryReader.error());
+                    return {};
+                }
+            }
+            names.push_back(name);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return names;
+}
+
+QStringList decodeNotetypeFieldNames(const QByteArray &reply, QString *error)
+{
+    // Notetype { … repeated Field fields = 8; } with Field { ord = 1; name = 2; }
+    // — repeated submessages arrive in ordinal order.
+    QStringList names;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 8 && tag->second == 2) {
+            const auto field = reader.readLengthDelimited();
+            if (!field) {
+                fail(error, reader.error());
+                return {};
+            }
+            ankiwire::Reader fieldReader(*field);
+            while (!fieldReader.atEnd()) {
+                const auto inner = fieldReader.nextTag();
+                if (!inner) {
+                    fail(error, fieldReader.error());
+                    return {};
+                }
+                if (inner->first == 2 && inner->second == 2) {
+                    const auto name = fieldReader.readLengthDelimited();
+                    if (!name) {
+                        fail(error, fieldReader.error());
+                        return {};
+                    }
+                    names.push_back(QString::fromUtf8(*name));
+                } else if (!fieldReader.skip(inner->second)) {
+                    fail(error, fieldReader.error());
+                    return {};
+                }
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return names;
 }
 
 } // namespace ankodec

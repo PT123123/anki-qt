@@ -1,0 +1,619 @@
+#include <QtTest>
+
+#include <QAbstractItemView>
+#include <QAction>
+#include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTableWidget>
+#include <QTimer>
+
+#include "anki_backend.h"
+#include "browser.h"
+#include "card_host.h"
+#include "reviewer.h"
+
+// B4 / B6 shell drive, inside a real window.
+//
+// The protocol layer is already pinned by tst_backend. What was missing is the
+// UI path: does the reviewer actually hand the card to the WebView2 host, do the
+// accelerator keys drive it, do the buttons and menus reach the backend, does
+// the browser table fill and does clicking a row preview. This gate drives all
+// of that in-process (QTest events + one direct signal emit) and asserts on the
+// DOM the render process really produced, so it needs a real HWND and cannot run
+// offscreen.
+//
+// Deliberately not covered, and stated as such rather than faked: a physical key
+// press travelling through WebView2's AcceleratorKeyPressed bridge into
+// CardHost::acceleratorKeyPressed. That bridge can only be registered by a live
+// controller, so the emit below starts at the signal, one hop downstream.
+namespace {
+
+QString dllPath()
+{
+    const QString fromEnv = qEnvironmentVariable("ANKI_QT_BACKEND_DLL");
+    if (!fromEnv.isEmpty()) {
+        return fromEnv;
+    }
+    return QStringLiteral(ANKI_CXX_DLL_DEFAULT);
+}
+
+QString freshDir(const QString &tag)
+{
+    QString root = qEnvironmentVariable("ANKI_QT_COL_DIR");
+    if (root.isEmpty()) {
+        root = QDir::tempPath() + QStringLiteral("/anki-qt-window-e2e");
+    }
+    const QString dir = root + QStringLiteral("/") + tag;
+    if (QDir(dir).exists()) {
+        QDir(dir).removeRecursively();
+    }
+    QDir().mkpath(dir + QStringLiteral("/media"));
+    return dir;
+}
+
+QPushButton *visibleButtonWithText(QWidget *root, const QString &needle)
+{
+    const auto buttons = root->findChildren<QPushButton *>();
+    for (QPushButton *button : buttons) {
+        if (button->isVisible() && button->text().contains(needle)) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+QPushButton *buttonByText(QWidget *root, const QString &exact)
+{
+    const auto buttons = root->findChildren<QPushButton *>();
+    for (QPushButton *button : buttons) {
+        if (button->text() == exact) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+QAction *actionWithText(QMenu *menu, const QString &text)
+{
+    if (!menu) {
+        return nullptr;
+    }
+    const auto actions = menu->actions();
+    for (QAction *action : actions) {
+        if (action->text() == text) {
+            return action;
+        }
+        if (QAction *nested = actionWithText(action->menu(), text)) {
+            return nested;
+        }
+    }
+    return nullptr;
+}
+
+QLabel *labelWithText(QWidget *root, const QString &needle)
+{
+    const auto labels = root->findChildren<QLabel *>();
+    for (QLabel *label : labels) {
+        if (label->text().contains(needle)) {
+            return label;
+        }
+    }
+    return nullptr;
+}
+
+// Card HTML always wraps the face in <div id="qa"> (both reviewer and browser).
+const char *const kQaTextScript =
+    "document.getElementById('qa')"
+    " ? document.getElementById('qa').textContent : '__NO_QA__'";
+
+} // namespace
+
+class TestWindowE2E : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void cleanupTestCase();
+    void init();
+
+    void reviewerRevealsAnswerWithSpaceAndExitsWithEscape();
+    void reviewerEaseButtonAnswersAndCtrlZUndoes();
+    void reviewerRefusesADeckWithNothingDue();
+    void reviewerMoreMenuFlagsAndSuspendsTheCurrentCard();
+    void browserRowClickPreviewsAndFlipShowsBack();
+    void browserSearchFiltersRowsAndTintsFlaggedRow();
+
+private:
+    struct Seeded
+    {
+        QString dir;
+        qint64 deckId = 0;
+        qint64 notetypeId = 0;
+    };
+
+    bool seed(AnkiBackend &backend, const QString &tag, const QString &deckName, Seeded *out);
+    bool addCard(AnkiBackend &backend, const Seeded &seeded, const QString &front,
+                 const QString &back);
+    CardHost *bringUpHost(QWidget *view);
+    QString qa(CardHost *card);
+    bool waitQa(CardHost *card, const QString &present, const QString &absent, int timeoutMs);
+
+    QTimer *m_watchdog = nullptr;
+    QStringList m_dialogs;
+    QString m_failure;
+};
+
+void TestWindowE2E::initTestCase()
+{
+    QVERIFY2(qApp != nullptr, "no QApplication: this gate cannot run offscreen");
+    QVERIFY2(QFileInfo::exists(dllPath()),
+             qPrintable(QStringLiteral("backend dll not built: %1").arg(dllPath())));
+
+    // Every failure path in these views pops a modal QMessageBox, which would
+    // hang the gate. Capture the text and dismiss it instead, so an error turns
+    // into a readable assertion rather than a ctest timeout.
+    m_watchdog = new QTimer(this);
+    m_watchdog->setInterval(100);
+    connect(m_watchdog, &QTimer::timeout, this, [this]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal) {
+            return;
+        }
+        if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+            m_dialogs << QStringLiteral("%1: %2").arg(box->windowTitle(), box->text());
+        } else {
+            m_dialogs << QStringLiteral("<%1> %2").arg(QString::fromLatin1(modal->metaObject()->className()),
+                                                       modal->windowTitle());
+        }
+        modal->close();
+    });
+    m_watchdog->start();
+}
+
+void TestWindowE2E::cleanupTestCase()
+{
+    if (m_watchdog) {
+        m_watchdog->stop();
+    }
+}
+
+void TestWindowE2E::init()
+{
+    m_dialogs.clear();
+    m_failure.clear();
+}
+
+bool TestWindowE2E::seed(AnkiBackend &backend, const QString &tag, const QString &deckName,
+                         Seeded *out)
+{
+    QString error;
+    if (!backend.load(dllPath(), &error)) {
+        m_failure = error;
+        return false;
+    }
+    out->dir = freshDir(tag);
+    if (!backend.start(out->dir + QStringLiteral("/collection.anki2"),
+                       out->dir + QStringLiteral("/media"),
+                       out->dir + QStringLiteral("/media.db"), &error)) {
+        m_failure = error;
+        return false;
+    }
+    out->deckId = backend.addDeck(deckName, &error);
+    if (out->deckId <= 0) {
+        m_failure = error.isEmpty()
+            ? QStringLiteral("addDeck returned %1").arg(out->deckId)
+            : error;
+        return false;
+    }
+    out->notetypeId = backend.defaultNotetypeId(&error);
+    if (out->notetypeId <= 0) {
+        m_failure = error.isEmpty() ? QStringLiteral("no default notetype") : error;
+        return false;
+    }
+    return true;
+}
+
+bool TestWindowE2E::addCard(AnkiBackend &backend, const Seeded &seeded, const QString &front,
+                            const QString &back)
+{
+    QString error;
+    if (!backend.addNote(seeded.notetypeId, seeded.deckId, {front, back}, &error)) {
+        m_failure = error.isEmpty() ? QStringLiteral("addNote failed") : error;
+        return false;
+    }
+    return true;
+}
+
+CardHost *TestWindowE2E::bringUpHost(QWidget *view)
+{
+    auto *card = view->findChild<CardHost *>();
+    if (!card) {
+        m_failure = QStringLiteral("no CardHost child in %1")
+                        .arg(QString::fromLatin1(view->metaObject()->className()));
+        return nullptr;
+    }
+    if (!card->waitUntilReady(90000)) {
+        m_failure = QStringLiteral("WebView2 did not initialize (is this an offscreen session?)");
+        return nullptr;
+    }
+    return card;
+}
+
+QString TestWindowE2E::qa(CardHost *card)
+{
+    QString json;
+    QString error;
+    if (!card->evalJs(QString::fromLatin1(kQaTextScript), &json, &error)) {
+        return QStringLiteral("__EVAL_ERROR__ %1").arg(error);
+    }
+    return json;
+}
+
+bool TestWindowE2E::waitQa(CardHost *card, const QString &present, const QString &absent,
+                           int timeoutMs)
+{
+    for (int waited = 0; waited <= timeoutMs; waited += 100) {
+        const QString text = qa(card);
+        if (text.contains(present) && (absent.isEmpty() || !text.contains(absent))) {
+            return true;
+        }
+        QTest::qWait(100);
+    }
+    m_failure = QStringLiteral("qa text after %1ms: %2").arg(timeoutMs).arg(qa(card));
+    return false;
+}
+
+void TestWindowE2E::reviewerRevealsAnswerWithSpaceAndExitsWithEscape()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("reveal"), QStringLiteral("E2EDeckReveal"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EREVEALFRONT"),
+                     QStringLiteral("E2EREVEALBACK")), qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId),
+             qPrintable(QStringLiteral("start failed: %1 | dialogs: %2")
+                            .arg(m_failure, m_dialogs.join(QStringLiteral(" ; "))))) ;
+
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+
+    // Question face only: the front marker is there, the back marker is not.
+    QVERIFY2(waitQa(card, QStringLiteral("E2EREVEALFRONT"), QStringLiteral("E2EREVEALBACK"), 30000),
+             qPrintable(m_failure));
+    QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("(3)")),
+             "an ease button is visible before the answer was revealed");
+
+    // Space, from the accelerator signal one hop downstream of the WebView2 bridge.
+    emit card->acceleratorKeyPressed(0x20);
+    QVERIFY2(waitQa(card, QStringLiteral("E2EREVEALBACK"), QString(), 30000),
+             qPrintable(QStringLiteral("space did not reveal the answer: %1").arg(m_failure)));
+
+    QPushButton *good = visibleButtonWithText(&reviewer, QStringLiteral("(3)"));
+    QVERIFY2(good != nullptr, "no (3) ease button after the answer");
+    for (const QString &digit : {QStringLiteral("(1)"), QStringLiteral("(2)"),
+                                 QStringLiteral("(3)"), QStringLiteral("(4)")}) {
+        QVERIFY2(visibleButtonWithText(&reviewer, digit) != nullptr,
+                 qPrintable(QStringLiteral("ease button %1 missing after reveal").arg(digit)));
+    }
+    QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("显示答案")),
+             "the show-answer button is still visible once the answer is up");
+    qDebug() << "good button text:" << good->text();
+
+    QSignalSpy finished(&reviewer, &ReviewerView::finished);
+    emit card->acceleratorKeyPressed(0x1B);
+    QTest::qWait(300);
+    QCOMPARE(finished.count(), 1);
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerEaseButtonAnswersAndCtrlZUndoes()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("answer"), QStringLiteral("E2EDeckAnswer"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EANSWERFRONT"),
+                     QStringLiteral("E2EANSWERBACK")), qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2EANSWERFRONT"), QString(), 30000),
+             qPrintable(m_failure));
+
+    QPushButton *showAnswer = visibleButtonWithText(&reviewer, QStringLiteral("显示答案"));
+    QVERIFY2(showAnswer != nullptr, "no show-answer button while the question is up");
+    QTest::mouseClick(showAnswer, Qt::LeftButton);
+    QVERIFY2(waitQa(card, QStringLiteral("E2EANSWERBACK"), QString(), 30000),
+             qPrintable(QStringLiteral("the show-answer button did not flip the card: %1")
+                            .arg(m_failure)));
+
+    QLabel *status = labelWithText(&reviewer, QStringLiteral("已答"));
+    QVERIFY2(status != nullptr, "no status label before answering");
+    const QString beforeAnswer = status->text();
+
+    QPushButton *good = visibleButtonWithText(&reviewer, QStringLiteral("(3)"));
+    QVERIFY2(good != nullptr, "no (3) ease button to click");
+    QTest::mouseClick(good, Qt::LeftButton);
+    QTest::qWait(500);
+
+    // The new card is consumed by the answer; rslib's learn-ahead may re-offer
+    // it as a learning card, so only the counters are asserted here.
+    qDebug() << "status before answer:" << beforeAnswer << "| after answer:" << status->text();
+    QVERIFY2(status->text() != beforeAnswer, "the answer did not change the status line");
+    QVERIFY2(status->text().contains(QStringLiteral("已答 1")),
+             qPrintable(QStringLiteral("answered counter did not move: %1").arg(status->text())));
+    QVERIFY2(status->text().contains(QStringLiteral("新 0")),
+             qPrintable(QStringLiteral("the answered card is still counted as new: %1")
+                            .arg(status->text())));
+    QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("(3)")),
+             "ease buttons are still up after the answer");
+
+    QPushButton *undo = buttonByText(&reviewer, QStringLiteral("撤销"));
+    QVERIFY2(undo != nullptr, "no undo button");
+    QVERIFY2(undo->isEnabled(),
+             qPrintable(QStringLiteral("undo stayed disabled after an answer (tooltip %1)")
+                            .arg(undo->toolTip())));
+
+    emit card->acceleratorKeyPressed(0x5A);
+    QVERIFY2(waitQa(card, QStringLiteral("E2EANSWERFRONT"), QStringLiteral("E2EANSWERBACK"), 30000),
+             qPrintable(QStringLiteral("Ctrl+Z did not bring the question back: %1")
+                            .arg(m_failure)));
+    qDebug() << "status after undo:" << status->text();
+    QVERIFY2(status->text().contains(QStringLiteral("新 1")),
+             qPrintable(QStringLiteral("undo did not return the card to the new queue: %1")
+                            .arg(status->text())));
+    // Measured, not asserted as correct: undo restores the schedule but the
+    // session counter keeps the answered card counted.
+    QVERIFY2(status->text().contains(QStringLiteral("已答 1")),
+             qPrintable(QStringLiteral("answered counter unexpectedly moved on undo: %1")
+                            .arg(status->text())));
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// Control: a deck with nothing due must be refused through the real message box,
+// which also proves the watchdog above can see the dialogs these views pop.
+void TestWindowE2E::reviewerRefusesADeckWithNothingDue()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("empty"), QStringLiteral("E2EDeckEmpty"), &seeded),
+             qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY(!reviewer.start(seeded.deckId));
+    QCOMPARE(m_dialogs.size(), 1);
+    QVERIFY2(m_dialogs.first().contains(QStringLiteral("没有到期卡片")),
+             qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerMoreMenuFlagsAndSuspendsTheCurrentCard()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("menu"), QStringLiteral("E2EDeckMenu"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EMENUFRONT"), QStringLiteral("E2EMENUBACK")),
+             qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2EMENUFRONT"), QString(), 30000), qPrintable(m_failure));
+
+    QString error;
+    const QVector<qint64> ids = backend.searchCards(QStringLiteral("E2EMENUFRONT"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(ids.size(), 1);
+    const qint64 cardId = ids.first();
+
+    QPushButton *more = buttonByText(&reviewer, QStringLiteral("更多"));
+    QVERIFY2(more != nullptr, "no more button");
+    QAction *red = actionWithText(more->menu(), QStringLiteral("红"));
+    QVERIFY2(red != nullptr, "no 红 entry under the more menu");
+    red->trigger();
+    QTest::qWait(200);
+    const CardState flagged = backend.cardState(cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(flagged.flags, 1u);
+
+    QAction *suspend = actionWithText(more->menu(), QStringLiteral("暂停/恢复当前卡"));
+    QVERIFY2(suspend != nullptr, "no 暂停/恢复当前卡 entry");
+    suspend->trigger();
+    QVERIFY2(waitQa(card, QStringLiteral("本次复习完成"), QString(), 30000),
+             qPrintable(QStringLiteral("suspending did not reach the congrats screen: %1")
+                            .arg(m_failure)));
+    QLabel *status = labelWithText(&reviewer, QStringLiteral("全部完成"));
+    QVERIFY2(status != nullptr, "no congrats status line after suspending the only card");
+    const CardState suspended = backend.cardState(cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(suspended.queue, qint32(-1));
+
+    // Second trigger restores it, so the queue must offer the card again.
+    suspend->trigger();
+    QVERIFY2(waitQa(card, QStringLiteral("E2EMENUFRONT"), QStringLiteral("E2EMENUBACK"), 30000),
+             qPrintable(QStringLiteral("unsuspending did not bring the card back: %1")
+                            .arg(m_failure)));
+    const CardState restored = backend.cardState(cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(restored.queue != -1, "card stayed suspended after the second trigger");
+    QCOMPARE(restored.flags, 1u);
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::browserRowClickPreviewsAndFlipShowsBack()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("browse"), QStringLiteral("E2EDeckBrowse"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EBROWSEFRONT"),
+                     QStringLiteral("E2EBROWSEBACK")), qPrintable(m_failure));
+
+    BrowserView browser(&backend);
+    browser.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    browser.resize(900, 600);
+    browser.show();
+    browser.browse(QStringLiteral("deck:*"));
+
+    auto *table = browser.findChild<QTableWidget *>();
+    QVERIFY2(table != nullptr, "no QTableWidget in the browser view");
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->columnCount(), 4);
+    QVERIFY2(table->item(0, 0)->text().contains(QStringLiteral("E2EBROWSEFRONT")),
+             qPrintable(QStringLiteral("sort field cell was: %1").arg(table->item(0, 0)->text())));
+    QVERIFY2(table->item(0, 3)->text().contains(QStringLiteral("E2EDeckBrowse")),
+             qPrintable(QStringLiteral("deck cell was: %1").arg(table->item(0, 3)->text())));
+    QLabel *status = labelWithText(&browser, QStringLiteral("共"));
+    QVERIFY2(status != nullptr && status->text().contains(QStringLiteral("共 1 条")),
+             qPrintable(QStringLiteral("count label was: %1")
+                            .arg(status ? status->text() : QStringLiteral("<missing>"))));
+
+    CardHost *card = bringUpHost(&browser);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+
+    QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      table->visualItemRect(table->item(0, 0)).center());
+    QVERIFY2(waitQa(card, QStringLiteral("E2EBROWSEFRONT"), QStringLiteral("E2EBROWSEBACK"), 30000),
+             qPrintable(QStringLiteral("clicking the row did not preview the question: %1")
+                            .arg(m_failure)));
+
+    QPushButton *flip = visibleButtonWithText(&browser, QStringLiteral("显示答案"));
+    QVERIFY2(flip != nullptr, "no flip button after selecting a row");
+    QTest::mouseClick(flip, Qt::LeftButton);
+    QVERIFY2(waitQa(card, QStringLiteral("E2EBROWSEBACK"), QString(), 30000),
+             qPrintable(QStringLiteral("the flip button did not show the answer: %1")
+                            .arg(m_failure)));
+    QVERIFY2(flip->text().contains(QStringLiteral("显示问题")),
+             qPrintable(QStringLiteral("flip button text stayed: %1").arg(flip->text())));
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::browserSearchFiltersRowsAndTintsFlaggedRow()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("filter"), QStringLiteral("E2EDeckFilter"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EALPHA"), QStringLiteral("E2EALPHABACK")),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EOMEGA"), QStringLiteral("E2EOMEGABACK")),
+             qPrintable(m_failure));
+
+    QString error;
+    const QVector<qint64> alphaIds = backend.searchCards(QStringLiteral("E2EALPHA"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(alphaIds.size(), 1);
+    const QVector<qint64> omegaIds = backend.searchCards(QStringLiteral("E2EOMEGA"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(omegaIds.size(), 1);
+    QVERIFY2(backend.setActiveBrowserColumns({QStringLiteral("noteFld"), QStringLiteral("template"),
+                                              QStringLiteral("cardDue"), QStringLiteral("deck")},
+                                             &error),
+             qPrintable(error));
+    QVERIFY2(backend.setFlag(alphaIds.first(), 1, &error), qPrintable(error));
+    const BrowserRowData alphaRowData = backend.browserRowForId(alphaIds.first(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const BrowserRowData omegaRowData = backend.browserRowForId(omegaIds.first(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    qDebug() << "browser row colors (red-flagged / clean):" << alphaRowData.color
+             << omegaRowData.color;
+
+    BrowserView browser(&backend);
+    browser.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    browser.resize(900, 600);
+    browser.show();
+    browser.browse(QStringLiteral("deck:*"));
+
+    auto *table = browser.findChild<QTableWidget *>();
+    QVERIFY2(table != nullptr, "no QTableWidget in the browser view");
+    QCOMPARE(table->rowCount(), 2);
+
+    int alphaRow = -1;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        if (table->item(row, 0)->text().contains(QStringLiteral("E2EALPHA"))) {
+            alphaRow = row;
+        }
+    }
+    QVERIFY2(alphaRow >= 0, "the flagged card is not listed");
+    const int cleanRow = alphaRow == 0 ? 1 : 0;
+    QVERIFY2(table->item(alphaRow, 0)->background().style() != Qt::NoBrush,
+             "the flagged row carries no tint");
+    QVERIFY2(table->item(cleanRow, 0)->background().style() == Qt::NoBrush,
+             "the clean row is tinted anyway");
+    qDebug() << "flagged row background rgb:" << table->item(alphaRow, 0)->background().color().name();
+
+    auto *search = browser.findChild<QLineEdit *>();
+    QVERIFY2(search != nullptr, "no search field");
+
+    // The 搜索 button path.
+    search->setText(QStringLiteral("E2EOMEGA"));
+    QPushButton *go = visibleButtonWithText(&browser, QStringLiteral("搜索"));
+    QVERIFY2(go != nullptr, "no search button");
+    QTest::mouseClick(go, Qt::LeftButton);
+    QCOMPARE(table->rowCount(), 1);
+    QVERIFY2(table->item(0, 0)->text().contains(QStringLiteral("E2EOMEGA")),
+             qPrintable(QStringLiteral("button search row was: %1").arg(table->item(0, 0)->text())));
+
+    // The returnPressed path.
+    search->setText(QStringLiteral("E2EALPHA"));
+    QTest::keyClick(search, Qt::Key_Return);
+    QCOMPARE(table->rowCount(), 1);
+    QVERIFY2(table->item(0, 0)->text().contains(QStringLiteral("E2EALPHA")),
+             qPrintable(QStringLiteral("enter-key search row was: %1").arg(table->item(0, 0)->text())));
+    // The tint must follow the reloaded row, not the previous table content.
+    QVERIFY2(table->item(0, 0)->background().style() != Qt::NoBrush,
+             "the reloaded flagged row lost its tint");
+
+    // Control: a query matching nothing really empties the table.
+    search->setText(QStringLiteral("E2EZZZNOSUCHCARD"));
+    QTest::mouseClick(go, Qt::LeftButton);
+    QCOMPARE(table->rowCount(), 0);
+    QLabel *status = labelWithText(&browser, QStringLiteral("共"));
+    QVERIFY2(status != nullptr && status->text().contains(QStringLiteral("共 0 条")),
+             qPrintable(QStringLiteral("count label was: %1")
+                            .arg(status ? status->text() : QStringLiteral("<missing>"))));
+
+    search->setText(QStringLiteral("deck:*"));
+    QTest::keyClick(search, Qt::Key_Return);
+    QCOMPARE(table->rowCount(), 2);
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+QTEST_MAIN(TestWindowE2E)
+#include "tst_window_e2e.moc"

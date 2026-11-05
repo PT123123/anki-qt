@@ -65,6 +65,7 @@ private slots:
     void apkgExportImportRoundTrip();
     void browserSearchAndRows();
     void deckConfigRoundTrip();
+    void notetypeNamesAndFields();
 };
 
 void TestBackend::bridgeRoundTripsADeck()
@@ -451,6 +452,44 @@ void TestBackend::deckConfigRoundTrip()
     QCOMPARE(afterConfig->relearnSteps.size(), 1);
     QCOMPARE(afterConfig->relearnSteps.at(0), 10.0f);
     QCOMPARE(afterConfig->initialEase, originalEase);
+
+    backend.shutdown();
+}
+
+// B5: notetype names and field names for the add-note dialog.
+void TestBackend::notetypeNamesAndFields()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), qPrintable(QStringLiteral("backend dll not built: %1").arg(dll)));
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+
+    const QString dir = collectionDir();
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"),
+                           &error), qPrintable(error));
+
+    const auto names = backend.notetypeNames(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(!names.isEmpty(), "fresh collection must carry at least one notetype");
+    qint64 basicId = 0;
+    QStringList nameList;
+    for (const auto &notetype : names) {
+        nameList << notetype.name;
+        if (basicId == 0) {
+            basicId = notetype.id;
+        }
+    }
+    qDebug() << "notetypes:" << nameList;
+
+    const QStringList fields = backend.notetypeFieldNames(basicId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(fields.size() >= 2, qPrintable(QStringLiteral("expected >=2 fields, got %1").arg(fields.size())));
+    QVERIFY2(!fields.first().isEmpty(), "field names must be non-empty");
+    qDebug() << "fields of first notetype:" << fields;
 
     backend.shutdown();
 }
