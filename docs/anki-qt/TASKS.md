@@ -1,0 +1,196 @@
+# 任务看板 · cppqt6 桌面端 C++ Qt6 重写（anki-qt）
+
+> 单一事实源（single source of truth）。计划与约束见 `docs/anki-qt/DECISION-2026-11.md`
+> 与 `docs/desktop-rewrite/PLAN.md` §7。
+> 工程目录：`anki-qt/`（独立于 `anki-desktop/`，不进其 git）。
+> **注意**：本看板是 cppqt6 = **C++ Qt6**，与 `docs/desktop-rewrite/` 那个 Python/PyQt6 native
+> 看板（T1–T17）是两码事，不要混淆。
+
+---
+
+## 一、协作与防撞车规则
+
+1. **认领即写**：开工前 `Read` 本文件，填 `认领者` + `认领时间`，状态转 🟡，进度记录追加一行。
+2. **禁止抢锁**：不得认领他人 🟡/🟢 任务。🔲 才能认领。
+3. **超时接管**：某 🟡 任务超 **24 小时**无进展可接管（先标记原 owner 放弃、自己填认领）。
+4. **独占 / 枢纽文件**：`anki-qt` 共享文件（`src/api.h`、`src/anki_backend.{h,cpp}`、
+   `src/proto_wire.{h,cpp}`、`src/deck_codec.{h,cpp}`、`src/main.cpp`、新建 `src/reviewer.{h,cpp}` 等）
+   改前在 chat 声明 + 本文件登记。新增 UI 文件（如 `reviewer.cpp`）归对应任务独占。
+5. **完成即写**：转 ✅ + note（做了什么、怎么测的、遗留风险）。
+6. **放弃即释放**：退回 🔲、清空 owner。
+7. **记录语言**：中文。提交信息沿用 anki 风格（`feat:` 英文）。
+   **anki-qt 可直接 commit**；**push 到 PT123123/anki-qt 前需确认远程已建**（见 C1）。
+8. **协议常量三处同步**：改动 service/method 编号必须同步 `backend/src/api.rs` 与 `src/api.h`，
+   并由 `tests/tst_api_index.cpp` 与权威源 `anki-desktop/out/pylib/anki/_backend_generated.py` 对账。
+
+### 状态图例
+- 🔲 待领（从零开始）
+- 🟡 进行中（已认领，改造中）
+- 🟢 代码完成·待验证
+- ✅ 已完成并验证
+- ⚪ 待决策
+
+---
+
+## 二、进度记录（倒序，最新在上）
+
+- **2026-11-05 10:45:** Buddy 收尾 **B3b（删除牌组）**：`just compile` 增量无改动（产物与源码同步，ninja no work to do），`just check-backend` 后端用例 `backend` PASS（0.27s），`removeDeckRoundTrips` 在真实 `anki_cxx.dll` 上「加牌组→删除→回读不在」往返成功。
+  **C1 启动并收尾**：`anki-qt` 现 `git init` + `.gitignore`（忽略 `out/`、`backend/target/`、`third_party/webview2-sdk/`、构建产物）；规划文档 `docs/anki-qt/{TASKS,DECISION}` 并入 anki-qt 仓库作为 canonical（原 `../anki/docs/anki-qt/` 游离文件改为重定向），工程自此自包含、可推送；远程 `PT123123/anki-qt` 建库（private）并 push。
+- **2026-11-05 10:35:** Qoder agent 认领并完成 **B2（WebView2 卡片渲染）**：新建 `src/card_host.{h,cpp}`
+  （不叫 `cardview.*`）+ `tests/tst_card_host.cpp`；`CMakeLists.txt` 接 vendored SDK
+  （`third_party/webview2-sdk` 1.0.4314.35，link `x64/WebView2Loader.dll.lib`，configure 阶段把
+  `WebView2Loader.dll` 拷进 `out/build`）；`justfile` 拆出 `check-card` / `check-all`，
+  `verify` 现在含真窗口门。**声明动了 `src/main.cpp`**（splitter + 右侧 `CardHost` + 示例卡 HTML、
+  resize 900×600）——本文件 B3b 声称的 `main.cpp` 右键菜单在我 10:15 首次读取时就不在文件里，
+  与 Buddy 的 B3b 右键菜单（`src/main.cpp:86-88,138-163`，10:34 落盘）合并后一起编译通过，两处共存。
+  **踩坑**：10:30 编出的 `tst_backend.exe` 在 10:34 源改动后没自动重建，直接跑会读出「3 passed」——
+  共享工作树里读门之前先 `just compile`，并核对产物 mtime 新于源码。现 `tst_backend` 4 passed
+  （含 `removeDeckRoundTrips`），`just check-all` 4/4 绿。
+  实测两条 API 事实（都改写进了门里）：① 普通 `ExecuteScript` 把抛异常的脚本报成 `S_OK`+`null`，
+  与合法返回 null 分不开 → 改用 `ICoreWebView2_21::ExecuteScriptWithResult` 拿 `get_Exception`；
+  ② 它不 await 未决议的 Promise，会立刻回包 → 超时门改用「渲染线程忙 4s / 等 800ms」来验 fail-closed，
+  并顺带钉住「回调晚于栈帧销毁」这个 use-after-scope 回归（回调只写堆上的 slot）。
+- **2026-11-05 10:** Buddy 认领 **B3b（删除牌组）**：`src/api.h` 加 `kDecksRemove = 16`；
+  `src/deck_codec.{h,cpp}` 加 `encodeRemoveDecks(qint64)`；`src/main.cpp` 牌组列表加右键菜单 →
+  删除（带确认框）；`tests/tst_backend.cpp` 加往返用例（加牌组→删除→回读不在）。
+- **2026-11-05 10:** Buddy 基于源码调查创建本看板，盘点 A1/A3/B1 已完成、其余待领；并把 cppqt6
+  方向纠正记录同步回 `desktop-rewrite/PLAN.md` §7（此前该计划误把 cppqt6 写成 PyQt6）。
+
+---
+
+## 三、现状快照（2026-11-05）
+
+### 已实现（已编过 green）
+- `backend/`（Rust cdylib）：`init_backend` 桥 + `Backend::run_service_method` 通用分发，暴露
+  `anki_backend_{init,run,close,buildhash}` 与 `anki_free_{bytes,string}`。
+- `src/anki_backend.{h,cpp}`：`AnkiBackend` 类（QLibrary 加载、start/open/close、`deckNames`、
+  `addDeck`、`removeDeck`、原始 `run(service,method,bytes)`、free）。
+- `src/proto_wire.{h,cpp}`：`ankiwire` 手写 protobuf 线格式（varint / tag / length-delimited + Reader）。
+- `src/deck_codec.{h,cpp}`：BackendInit / OpenCollection / CloseCollection / GetDeckNames / AddDeck /
+  DeckNames 解码 / OpChangesWithId 解码。
+- `src/api.h`：collection(3) + decks(7) 服务常量（含 `kDecksRemove = 16`）。
+- `src/card_host.{h,cpp}`：**WebView2 卡片宿主**（`CreateCoreWebView2EnvironmentWithOptions` +
+  `CreateCoreWebView2Controller(winId())` + `NavigateToString` + `ICoreWebView2_21::ExecuteScriptWithResult`）。
+- `src/main.cpp`：牌组浏览器雏形（左列牌组 + 新建 + 右键删除）｜右侧 `CardHost` 卡面区（当前示例卡）。
+- `tests/`：`tst_proto_wire`（6 passed，与官方 protobuf 逐字节对账）、`tst_backend`（4 passed，真
+  DLL 开新库→加牌组→回读→删除）、`tst_api_index`（三方下标对账）、`tst_card_host`（4 passed，
+  真窗口 + DOM 读回，**不能离屏**）；`proto_ground_truth.py`（Python 对照）。
+
+### 构建（justfile）
+`backend`（cargo 编 cdylib）/ `configure`（cmake + Ninja + MSVC + Qt6.8.3）/ `compile` /
+`check`（proto_wire + api_index，离屏）/ `check-backend`（真 DLL，离屏）/ `check-card`（真窗口
+WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
+`anki_cxx.dll` 已编好：`anki-desktop/out/rust/debug/anki_cxx.dll`（path 依赖 rslib，crt-static）。
+`out/build` 已有编译产物（`anki-qt.exe` 等）；`WebView2Loader.dll` 由 configure 阶段从
+`third_party/webview2-sdk/build/native/x64/` 拷入 `out/build`。
+
+### 尚未
+- **anki-qt 尚未 git 化**（无 `.git`、无 remote）——见 C1。
+- 真卡 HTML：`render_existing_card`（service 27 / method 6）未接，卡面区当前是示例卡。
+- 复习/编辑/browser/设置/同步的 C++ 侧（B4–B8）、更多 service 接入（A4）。
+
+---
+
+## 四、任务列表
+
+### A · 后端桥接层
+#### A1 · DLL 加载 / 生命周期
+- 状态：✅ 已完成并验证
+- 独占文件：`src/anki_backend.{h,cpp}`
+- 说明：`load` / `start` / `shutdown` / `run` / free 全通；`tst_backend` 真 DLL 门绿。
+
+#### A2 · protobuf 线格式 ankiwire
+- 状态：🟢 代码完成·待验证（基础）
+- 独占文件：`src/proto_wire.{h,cpp}`
+- 完成标准：覆盖当前用到的所有 wire type；**第三个 message 已落地，需评估升级**（见 DECISION §5 未决 +
+  `proto_wire.h` 注释）：改用 serde 门面 / 生成 C++ protobuf，还是继续手写。B2/B4 大规模接入前必须定。
+
+#### A3 · api 索引同步
+- 状态：✅ 已完成并验证
+- 独占文件：`backend/src/api.rs` + `src/api.h` + `tests/tst_api_index.cpp`
+- 说明：三方（_backend_generated.py / api.rs / api.h）对账测试绿。
+
+#### A4 · 更多 service 接入（scheduling / cards / notes / sync）
+- 状态：🔲 待领
+- 独占文件：`src/api.h` + 对应 codec（新增或扩 `deck_codec`）
+- 依赖：A2
+- 完成标准：按需求加 service/method 常量（与 `api.rs` / `_backend_generated.py` 同步）+ 该消息的
+  编解码 + `tst_backend` 往返用例。已确认的可用编号：scheduler(13) 的 get_queued_cards=3、
+  answer_card=4、sched_timing_today=5；cards(5)；notes(25)。
+
+### B · UI 框架
+#### B1 · 主窗口 / 牌组浏览器雏形
+- 状态：✅ 已完成并验证
+- 独占文件：`src/main.cpp`
+- 说明：QListWidget 列牌组 + 新建牌组，已能跑。
+
+#### B2 · 卡片渲染 WebView2 接入（核心）
+- 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
+- 独占文件：新建 `src/card_host.{h,cpp}`（WebView2 宿主 QWidget）+ `tests/tst_card_host.cpp`
+- 依赖：A4（scheduler 取卡）—— 渲染通道已通，取真卡 HTML 属 B4
+- 已达成：`CreateCoreWebView2EnvironmentWithOptions`（userDataFolder 走 `ANKI_QT_DATA_DIR`，默认
+  AppData/anki-qt/webview2）+ `CreateCoreWebView2Controller(widget->winId())` + `NavigateToString`；
+  `setHtml` 在未就绪时排队，`resize/show/hide` 同步 `put_Bounds`/`put_IsVisible`。
+- 门：`just check-card` —— **不能离屏**（WebView2 要真 HWND），它开真窗口但断言走 DOM 读回：
+  文本 `卡面正文`、`document.title`、`6*7`→`42`、`getComputedStyle().fontWeight`，外加两条 control
+  （抛异常必须判失败且带 `ReferenceError`；合法 `null` 必须判成功）。4 passed / 7.9s。
+- 遗留：主窗口右侧当前是**示例卡**，真卡 HTML 待 `render_existing_card`(27,6)；媒体尚未接
+  `SetVirtualHostNameToFolderMapping`；KaTeX/`<script>` 只验了同源 HTML，未验外部资源。
+
+#### B3 · 牌组浏览器完善（卡片数 / 删除 / 进入复习）
+- 状态：🟡 进行中（B3b 已完成·B3a/B3c 待领）
+- 独占文件：`src/main.cpp`（牌组列表部分）+ `src/deck_codec.{h,cpp}` + `src/api.h`
+- 子项：
+  - **B3a 显示卡片数** —— 🔲 待领。`get_deck_names_and_counts`（decks 服务，method 待查，
+    从 `_backend_generated.py` 拿），解码 DeckNameAndCount 的 new/learning/review 计数。
+  - **B3b 删除牌组** —— ✅ 已完成并验证（2026-11-05，Buddy）。`remove_decks`(7,16)，右键菜单 + 确认框。
+  - **B3c 双击进入复习** —— 🔲 待领。依赖 B2 / B4。
+- 完成标准：牌组列表显示新/学/复习计数；右键删除（确认对话框）；双击进入复习（B3c 依赖 B4）。
+
+#### B4 · 复习界面 reviewer
+- 状态：🔲 待领
+- 独占文件：新建 `src/reviewer.{h,cpp}`
+- 依赖：B2 + A4（scheduler：get_queued_cards 13/3、answer_card 13/4、sched_timing_today 13/5）
+- 完成标准：取卡 → 显示（WebView2）→ 显示答案 → 评分(1–4) → 下一张；计时器；快捷键 1–4；
+  与官方复习语义对齐。
+
+#### B5 · 添加 / 编辑卡片 editor
+- 状态：🔲 待领
+- 独占文件：新建 `src/editor.{h,cpp}`（内容区倾向 WebView2，见 DECISION §4）
+- 依赖：A4（cards/notes）、B2（WebView2 富文本）
+
+#### B6 · 卡片浏览器 browser
+- 状态：🔲 待领
+- 独占文件：新建 `src/browser.{h,cpp}`
+- 依赖：A4（cards 查询）、B2（卡片预览 WebView2）
+
+#### B7 · 设置
+- 状态：🔲 待领
+- 独占文件：新建 `src/settings.{h,cpp}`
+
+#### B8 · 同步（LAN sync 的 C++ 侧）
+- 状态：🔲 待领
+- 独占文件：新建 `src/sync.{h,cpp}`
+- 依赖：A4 + 网络
+- 说明：Python 侧 `anki-desktop/lan_sync/` 已做引擎与设备表；C++ 侧需重做客户端。
+
+### C · 工程 / 质量
+#### C1 · anki-qt git 化 + .gitignore
+- 状态：✅ 已完成并验证（2026-11-05，Buddy）
+- 说明：`git init` + `.gitignore`（忽略 `out/`、`backend/target/`、`third_party/webview2-sdk/`、
+  `*.exe/*.dll/*.pdb/*.ilk/*.lib`、`.vs/`、`*.user`）。
+  规划文档并入 anki-qt 仓库 `docs/anki-qt/`（canonical）；原 `../anki/docs/anki-qt/` 游离文件改为重定向。
+  远程 `PT123123/anki-qt` 已建（**private**，如需公开在 GitHub 设置里改可见性即可）并已 push。
+
+#### C2 · README / 构建文档
+- 状态：🔲 待领
+- 说明：记录工具链（Qt6.8.3 msvc2022_64 / MSVC 2022 / Ninja / cargo）、`just` 命令、
+  `anki_cxx.dll` 路径约定、WebView2 运行时要求。
+
+#### C3 · 测试扩展
+- 状态：🔲 待领
+- 说明：每个新 service 接入补 `tst_backend` 往返用例；B2 后补 WebView2 冒烟（真实窗口）。
+
+#### C4 · CI
+- 状态：🔲 待领
+- 说明：Windows runner，跑 `just verify`。

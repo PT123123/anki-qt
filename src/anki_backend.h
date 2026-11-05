@@ -1,0 +1,50 @@
+#pragma once
+
+#include <QLibrary>
+#include <QByteArray>
+#include <QString>
+#include <QVector>
+
+#include "deck_codec.h"
+
+/// Loads anki_cxx.dll and talks to the Rust core over the protobuf service
+/// surface. Buffers handed back by the DLL stay in the DLL's own CRT heap (it
+/// is built with crt-static) and are released here via anki_free_*.
+class AnkiBackend
+{
+public:
+    using InitFn = int (*)(const uint8_t *, uint32_t, uint64_t *, char **);
+    using RunFn = int (*)(uint64_t, uint32_t, uint32_t, const uint8_t *, uint32_t, uint8_t **, uint32_t *, char **);
+    using CloseFn = int (*)(uint64_t);
+    using BuildhashFn = int (*)(char **);
+    using FreeBytesFn = void (*)(uint8_t *, uint32_t);
+    using FreeStringFn = void (*)(char *);
+
+    bool load(const QString &dllPath, QString *error);
+    ~AnkiBackend();
+
+    QString buildhash() const { return m_buildhash; }
+    bool started() const { return m_handle != 0; }
+
+    bool start(const QString &collectionPath, const QString &mediaDir, const QString &mediaDb, QString *error);
+    void shutdown();
+
+    QVector<DeckEntry> deckNames(QString *error);
+    qint64 addDeck(const QString &name, QString *error);
+    bool removeDeck(qint64 id, QString *error);
+
+    /// Raw service call. False leaves a message in *error when the backend
+    /// supplied one; an empty *output with true means "no reply body".
+    bool run(uint32_t service, uint32_t method, const QByteArray &input, QByteArray *output, QString *error);
+
+private:
+    QLibrary m_library;
+    InitFn m_init = nullptr;
+    RunFn m_run = nullptr;
+    CloseFn m_close = nullptr;
+    BuildhashFn m_buildhashFn = nullptr;
+    FreeBytesFn m_freeBytes = nullptr;
+    FreeStringFn m_freeString = nullptr;
+    QString m_buildhash;
+    uint64_t m_handle = 0;
+};

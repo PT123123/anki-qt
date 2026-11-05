@@ -1,0 +1,27 @@
+# ---- Build output (CMake + Ninja) ----
+out/
+
+# ---- Rust cargo build artifacts for the cdylib bridge ----
+backend/target/
+
+# ---- Vendored WebView2 SDK (49M, fetched from NuGet; not committed) ----
+# configure needs it locally; see docs/anki-qt/DECISION-2026-11.md §3 / C2 README.
+third_party/webview2-sdk/
+
+# ---- Compiled binaries / import libs / debug symbols ----
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.lib
+
+# ---- Qt / MSVC intermediates ----
+*.obj
+*.res
+
+# ---- IDE / OS noise ----
+.vs/
+*.user
+*.suo
+.DS_Store
+Thumbs.db

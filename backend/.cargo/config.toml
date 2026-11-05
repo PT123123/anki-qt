@@ -1,0 +1,15 @@
+[build]
+# Reuse the artifacts anki-desktop's ninja chain already produced there.
+target-dir = "<USER_HOME>/Desktop/anki/anki-desktop/out/rust"
+
+[env]
+DESCRIPTORS_BIN = "<USER_HOME>/Desktop/anki/anki-desktop/out/rslib/proto/descriptors.bin"
+PROTOC = "<USER_HOME>/Desktop/anki/anki-desktop/out/extracted/protoc/bin/protoc.exe"
+STRINGS_PY = "<USER_HOME>/Desktop/anki/anki-desktop/out/pylib/anki/_fluent.py"
+STRINGS_TS = "<USER_HOME>/Desktop/anki/anki-desktop/out/ts/lib/generated/ftl.ts"
+
+[target.'cfg(all(target_env = "msvc", target_os = "windows"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"

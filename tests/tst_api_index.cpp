@@ -1,0 +1,126 @@
+#include <QtTest>
+
+#include <QFile>
+#include <QMap>
+#include <QRegularExpression>
+#include <QString>
+
+#include "api.h"
+
+// Service/method indexes are wire protocol, and they are duplicated in three
+// places: anki's generated python bridge (the authority for this checkout),
+// backend/src/api.rs, and src/api.h. This test reconciles all three.
+
+namespace {
+
+QString readAll(const QString &path, bool *ok)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        *ok = false;
+        return QString();
+    }
+    *ok = true;
+    return QString::fromUtf8(file.readAll());
+}
+
+QMap<QString, QPair<int, int>> parseGeneratedPython(const QString &path, int *total)
+{
+    QMap<QString, QPair<int, int>> out;
+    bool ok = false;
+    const QString text = readAll(path, &ok);
+    if (!ok) {
+        return out;
+    }
+
+    const QRegularExpression re(
+        QStringLiteral(R"(def (\w+)_raw\(self, message: bytes\) -> bytes:\s*return self\._run_command\((\d+), (\d+), message\))"));
+    auto it = re.globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        *total += 1;
+        out.insert(match.captured(1), qMakePair(match.captured(2).toInt(), match.captured(3).toInt()));
+    }
+    return out;
+}
+
+QMap<QString, int> parseRustApi(const QString &path)
+{
+    QMap<QString, int> out;
+    bool ok = false;
+    const QString text = readAll(path, &ok);
+    if (!ok) {
+        return out;
+    }
+    const QRegularExpression re(QStringLiteral(R"(pub const (\w+): u32 = (\d+);)"));
+    auto it = re.globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        out.insert(match.captured(1), match.captured(2).toInt());
+    }
+    return out;
+}
+
+} // namespace
+
+class TestApiIndex : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void indexesMatchAcrossPythonRustAndCpp();
+};
+
+void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
+{
+    const QString generated = QStringLiteral(ANKI_DESKTOP_ROOT) + QStringLiteral("/out/pylib/anki/_backend_generated.py");
+    const QString rustApi = QStringLiteral(ANKI_API_RS_PATH);
+
+    int total = 0;
+    const auto python = parseGeneratedPython(generated, &total);
+    QVERIFY2(total > 100,
+             qPrintable(QStringLiteral("only %1 generated methods parsed from %2 — the parser or the file is wrong")
+                            .arg(total)
+                            .arg(generated)));
+
+    const auto rust = parseRustApi(rustApi);
+    QVERIFY2(rust.size() >= 6,
+             qPrintable(QStringLiteral("only %1 constants parsed from %2").arg(rust.size()).arg(rustApi)));
+
+    struct Expectation
+    {
+        const char *pythonName;
+        const char *rustService;
+        const char *rustMethod;
+        uint32_t cppService;
+        uint32_t cppMethod;
+    };
+
+    const Expectation expectations[] = {
+        {"open_collection", "SVC_COLLECTION", "COL_OPEN", ankiapi::kServiceCollection, ankiapi::kCollectionOpen},
+        {"close_collection", "SVC_COLLECTION", "COL_CLOSE", ankiapi::kServiceCollection, ankiapi::kCollectionClose},
+        {"add_deck", "SVC_DECKS", "DECKS_ADD", ankiapi::kServiceDecks, ankiapi::kDecksAdd},
+        {"get_deck_names", "SVC_DECKS", "DECKS_GET_NAMES", ankiapi::kServiceDecks, ankiapi::kDecksGetNames},
+    };
+
+    for (const auto &want : expectations) {
+        const QString name = QString::fromLatin1(want.pythonName);
+        QVERIFY2(python.contains(name), qPrintable(QStringLiteral("%1 missing from generated python").arg(name)));
+        const auto pair = python.value(name);
+        QCOMPARE(pair.first, static_cast<int>(want.cppService));
+        QCOMPARE(pair.second, static_cast<int>(want.cppMethod));
+
+        QVERIFY2(rust.contains(want.rustService), want.rustService);
+        QVERIFY2(rust.contains(want.rustMethod), want.rustMethod);
+        QCOMPARE(rust.value(want.rustService), static_cast<int>(want.cppService));
+        QCOMPARE(rust.value(want.rustMethod), static_cast<int>(want.cppMethod));
+    }
+
+    // control: these constants are not all zero, so a silently-empty parse
+    // could not pass the comparisons above by accident.
+    QVERIFY(ankiapi::kDecksAdd != 0);
+    QVERIFY(ankiapi::kServiceDecks != ankiapi::kServiceCollection);
+}
+
+QTEST_APPLESS_MAIN(TestApiIndex)
+#include "tst_api_index.moc"

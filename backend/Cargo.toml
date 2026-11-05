@@ -1,0 +1,21 @@
+[package]
+name = "anki_cxx"
+version = "0.0.0"
+edition = "2021"
+publish = false
+rust-version = "1.80"
+
+[workspace]
+
+[lib]
+name = "anki_cxx"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "anki-probe"
+path = "src/bin/anki_probe.rs"
+
+[dependencies]
+anki = { path = "../../anki-desktop/rslib", features = ["native-tls"] }
+anki_proto = { path = "../../anki-desktop/rslib/proto" }
+prost = "0.13"
