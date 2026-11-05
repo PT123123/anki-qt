@@ -26,6 +26,10 @@ inline constexpr uint32_t kSearchCards = 1;
 inline constexpr uint32_t kBrowserRowForId = 7;
 inline constexpr uint32_t kSetActiveBrowserColumns = 8;
 
+inline constexpr uint32_t kServiceDeckConfig = 11;
+inline constexpr uint32_t kDeckConfigGetForUpdate = 6;
+inline constexpr uint32_t kDeckConfigUpdate = 7;
+
 inline constexpr uint32_t kServiceDecks = 7;
 inline constexpr uint32_t kDecksAdd = 1;
 inline constexpr uint32_t kDecksGetNames = 13;

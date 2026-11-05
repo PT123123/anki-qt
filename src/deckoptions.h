@@ -1,0 +1,91 @@
+#pragma once
+
+#include <QByteArray>
+#include <QDialog>
+#include <QString>
+#include <QVector>
+
+#include <cstdint>
+
+class AnkiBackend;
+class QDoubleSpinBox;
+class QLineEdit;
+
+/// One DeckConfig entry from deck_config get_deck_configs_for_update. The raw
+/// bytes are kept verbatim; editing rewrites only the Config sub-fields the
+/// options dialog touches, so FSRS parameters and everything else survive
+/// bit-for-bit.
+struct DeckConfigEntry
+{
+    qint64 id = 0;
+    QString name;
+    QByteArray raw;       // whole DeckConfig message body
+    QByteArray configRaw; // Config submessage body (DeckConfig field 5)
+    uint32_t newPerDay = 0;
+    uint32_t reviewsPerDay = 0;
+    float initialEase = 0;
+    QVector<float> learnSteps;   // minutes
+    QVector<float> relearnSteps; // minutes
+};
+
+struct DeckConfigsForUpdateData
+{
+    QVector<DeckConfigEntry> configs;
+    qint64 currentConfigId = 0;
+    QString deckName;
+
+    const DeckConfigEntry *current() const
+    {
+        for (const auto &config : configs) {
+            if (config.id == currentConfigId) {
+                return &config;
+            }
+        }
+        return nullptr;
+    }
+};
+
+namespace ankodec {
+
+DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QString *error);
+
+/// Rebuilds the Config body: all original fields except
+/// {learn_steps=1, relearn_steps=2, new_per_day=9, reviews_per_day=10,
+/// initial_ease=11} are copied verbatim, those five are re-emitted.
+QByteArray encodeEditedConfig(const QByteArray &originalConfigRaw, uint32_t newPerDay,
+                              uint32_t reviewsPerDay, const QVector<float> &learnSteps,
+                              const QVector<float> &relearnSteps, float initialEase);
+
+/// Wraps a new Config body into the original DeckConfig frame (id/name/mtime/
+/// usn preserved), producing the payload for update_deck_configs.
+QByteArray wrapDeckConfig(const QByteArray &originalDeckConfigRaw, const QByteArray &newConfigBody);
+
+// anki.deck_config.UpdateDeckConfigsRequest { int64 target_deck_id = 1;
+//   repeated DeckConfig configs = 2; } — mode NORMAL(0) is the elided default.
+QByteArray encodeUpdateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw);
+
+} // namespace ankodec
+
+/// Modal options dialog for one deck: daily limits, learning steps, initial
+/// ease. Everything else in the config passes through untouched.
+class DeckOptionsDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    /// Loads the deck's current config; a failed load disables the dialog.
+    DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidget *parent = nullptr);
+
+private slots:
+    void save();
+
+private:
+    AnkiBackend *m_backend = nullptr;
+    qint64 m_deckId = 0;
+    QByteArray m_originalRaw;
+    QByteArray m_originalConfigRaw;
+    QLineEdit *m_newPerDay = nullptr;
+    QLineEdit *m_reviewsPerDay = nullptr;
+    QLineEdit *m_learnSteps = nullptr;
+    QLineEdit *m_relearnSteps = nullptr;
+    QDoubleSpinBox *m_initialEase = nullptr;
+};

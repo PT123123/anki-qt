@@ -21,6 +21,7 @@
 #include "anki_backend.h"
 #include "browser.h"
 #include "card_host.h"
+#include "deckoptions.h"
 #include "reviewer.h"
 
 #include <memory>
@@ -201,8 +202,14 @@ private:
         }
         QMenu menu(this);
         QAction *removeAction = menu.addAction(QStringLiteral("删除牌组"));
-        if (menu.exec(m_decks->viewport()->mapToGlobal(pos)) == removeAction) {
+        menu.addSeparator();
+        QAction *optionsAction = menu.addAction(QStringLiteral("牌组选项…"));
+        QAction *chosen = menu.exec(m_decks->viewport()->mapToGlobal(pos));
+        if (chosen == removeAction) {
             deleteDeck(item);
+        } else if (chosen == optionsAction) {
+            DeckOptionsDialog dialog(m_backend, item->data(Qt::UserRole).toLongLong(), this);
+            dialog.exec();
         }
     }
 

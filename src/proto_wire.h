@@ -75,6 +75,9 @@ public:
     std::optional<std::pair<int, int>> nextTag();
     std::optional<quint64> readVarint();
     std::optional<QByteArray> readLengthDelimited();
+    /// Raw read of `count` bytes, for fixed-width fields (wire type 5/1)
+    /// which carry no length prefix. Nullopt on truncation.
+    std::optional<QByteArray> readFixedBytes(int count);
     /// Advance past a field body of the given wire type. False on truncation.
     bool skip(int wireType);
     QString error() const;

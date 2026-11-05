@@ -64,6 +64,7 @@ private slots:
     void schedulerAndRenderRoundTrip();
     void apkgExportImportRoundTrip();
     void browserSearchAndRows();
+    void deckConfigRoundTrip();
 };
 
 void TestBackend::bridgeRoundTripsADeck()
@@ -397,6 +398,59 @@ void TestBackend::browserSearchAndRows()
     const QVector<qint64> textHits = backend.searchCards(QStringLiteral("浏览正面"), &error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QVERIFY2(textHits.contains(ids.first()), "field text search must match the probe card");
+
+    backend.shutdown();
+}
+
+// B9: read the deck's config, edit limits/steps, save, read back. Verifies the
+// pass-through re-encode keeps the untouched config fields alive.
+void TestBackend::deckConfigRoundTrip()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), qPrintable(QStringLiteral("backend dll not built: %1").arg(dll)));
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+
+    const QString dir = collectionDir();
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"),
+                           &error), qPrintable(error));
+
+    const QString probeName = QString::fromUtf8(kProbeDeck);
+    const qint64 deckId = backend.addDeck(probeName, &error);
+    QVERIFY2(deckId > 0, qPrintable(error));
+
+    const DeckConfigsForUpdateData before = backend.getDeckConfigsForUpdate(deckId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(before.deckName, probeName);
+    const DeckConfigEntry *config = before.current();
+    QVERIFY2(config != nullptr, "current deck must reference a config");
+    QCOMPARE(config->newPerDay, 20u);   // anki default
+    QCOMPARE(config->reviewsPerDay, 200u);
+    QVERIFY2(config->learnSteps.size() >= 2, "default learning steps [1,10]");
+    const float originalEase = config->initialEase;
+
+    const QByteArray newConfig = ankodec::encodeEditedConfig(
+        config->configRaw, 99, 123, {1.0f, 15.0f}, {10.0f}, originalEase);
+    QVERIFY2(!newConfig.isEmpty(), "edited config must re-encode");
+    const QByteArray wrapped = ankodec::wrapDeckConfig(config->raw, newConfig);
+    QVERIFY2(!wrapped.isEmpty(), "wrapped config must re-encode");
+    QVERIFY2(backend.updateDeckConfigs(deckId, wrapped, &error), qPrintable(error));
+
+    const DeckConfigsForUpdateData after = backend.getDeckConfigsForUpdate(deckId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const DeckConfigEntry *afterConfig = after.current();
+    QVERIFY2(afterConfig != nullptr, "config still attached after update");
+    QCOMPARE(afterConfig->newPerDay, 99u);
+    QCOMPARE(afterConfig->reviewsPerDay, 123u);
+    QCOMPARE(afterConfig->learnSteps.size(), 2);
+    QCOMPARE(afterConfig->learnSteps.at(1), 15.0f);
+    QCOMPARE(afterConfig->relearnSteps.size(), 1);
+    QCOMPARE(afterConfig->relearnSteps.at(0), 10.0f);
+    QCOMPARE(afterConfig->initialEase, originalEase);
 
     backend.shutdown();
 }

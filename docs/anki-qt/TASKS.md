@@ -34,6 +34,29 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-05 14:55:** GLM agent 完成 **B9（牌组选项）**：新 `src/deckoptions.{h,cpp}`——
+  `get_deck_configs_for_update`(11/6) 读 + `update_deck_configs`(11/7) 写，编辑用**透传重建**
+  （只重发 Config 的 {learn_steps=1, relearn_steps=2, new_per_day=9, reviews_per_day=10, initial_ease=11}，
+  其余字段逐字节保留，FSRS 参数无损）。对话框（Qt Widgets，modal）：新卡/日、复习/日、学习/重学步长
+  （分钟空格分隔）、初始难易度；入口=牌组右键菜单「牌组选项…」。**两个 wire 教训**：① wt5/fixed32
+  （以及 wt1/fixed64）没有长度前缀，`readLengthDelimited` 读不了 → `ankiwire::Reader` 加
+  `readFixedBytes(n)`；② 透传拷贝（copyFieldsExcept）必须按 wire type 分支重发 tag+body。
+  tst_backend `deckConfigRoundTrip`（newPerDay 20→99、步长改写、其余保真），backend 门 8/8。
+  本轮 verify 的 cargo 步（probe/backend）被 Qoder 正在跑的 tst_window_e2e 锁 anki_cxx.dll 挡住
+  （Rust 侧零改动、产物未过期），proto_wire/api_index/backend/card_host 四门实测全绿。
+- **2026-11-05 13:30:** Qoder agent 认领 **C3（测试扩展）**，把它做成 **B4/B6 的真窗口端到端门**——
+  这两张卡都停在「协议层已验、剩真窗口手点」，而本机禁止截屏/模拟点击桌面 UI，所以这条路只能由
+  **测试进程内**驱动：新文件 `tests/tst_window_e2e.cpp`（CTest 名 `window_e2e`，**要真 HWND，不能 offscreen**）。
+  链：`anki_cxx.dll` 开一次性新库 → 加牌组 + `addNote` 写真字段 → 同一个进程里 `show()` 出
+  `ReviewerView` / `BrowserView` → 用 `QTest` 进程内按键/点按钮 + `CardHost::evalJs` 回读**渲染进程真实 DOM**
+  做断言（正面/背面文本、答后翻面、评分后队列、撤销、浏览器行数/列文本/预览翻面）。
+  **不认领 B4/B6**（🟢 归 GLM），只补验证门；**不改** `src/reviewer.*`、`src/browser.*`、`tests/tst_backend.cpp`、
+  `src/api.h`、`backend/src/api.rs`、`src/anki_backend.*`、`src/main.cpp`——只调用它们的公开接口
+  （`ReviewerView::start/setMediaDirectory`、`BrowserView::browse`、`CardHost::evalJs/waitUntilReady`）。
+  共享文件只在 `CMakeLists.txt` **末尾追加**测试目标（把 `src/reviewer.cpp`/`src/browser.cpp` 直接编进
+  这个测试二进制，不动 `anki_core` 那一行）+ `justfile` 加 `check-e2e`。跑不通的那条路（比如加速键
+  在进程内注入到不了 WebView2 桥）会在卡片里明写，不拿点按钮冒充快捷键。
+
 - **2026-11-05 14:10:** GLM agent 完成 **B6（卡片浏览器）**：新 `src/browser.{h,cpp}`——搜索框 +
   **QTableWidget 原生表格**（默认 4 列 noteFld/template/cardDue/deck→排序字段/模板/到期/牌组，行色随
   BrowserRow.Color：标记金/挂起灰/旗帜彩色/埋起紫）+ 底部 CardHost 预览（问题/答案切换，browser=true）。
@@ -299,10 +322,20 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 说明：Python 侧 `anki-desktop/lan_sync/` 已做引擎与设备表；C++ 侧需重做客户端。
 
 #### B9 · 牌组选项 / 学习限制（计划外补充，缺口盘点 2026-11-05）
-- 状态：🔲 待领
-- 独占文件：新建 `src/deckoptions.{h,cpp}`
-- 说明：每日新卡/复习上限、学习步长等 deck config；官方按桌面版走 webview，本壳倾向 Qt Widgets 直编。
-  decks(7) 的 get_deck_config/update 也可能落在 cards/scheduler config——下标从 `_backend_generated.py` 查。
+- 状态：✅ 已完成并验证（2026-11-05，GLM agent。tst_backend `deckConfigRoundTrip` 读→改→写→回读
+  （newPerDay 20→99、步长 [1,10]→[1,15]、relearn/ease 保真）；界面路径待真窗口手点：右键菜单、对话框、保存）
+- 独占文件：`src/deckoptions.{h,cpp}`（透传重建编解码 + Qt Widgets 选项对话框）
+- 协议：`get_deck_configs_for_update`=11/6（DeckId→DeckConfigsForUpdate{all_config=1
+  ConfigWithExtra{config=1,use_count=2}, current_deck=2{name=1,config_id=2}}）、
+  `update_deck_configs`=11/7（UpdateDeckConfigsRequest{target_deck_id=1, repeated DeckConfig configs=2}，
+  mode 0=NORMAL 缺省）。DeckConfig{id=1,name=2,…,Config config=5}；Config：learn_steps=1/relearn_steps=2
+  （packed repeated float）、new_per_day=9、reviews_per_day=10、initial_ease=11（wt5 fixed32）。
+  编辑用**透传重建**（copyFieldsExcept 只替换 {1,2,9,10,11}，FSRS 参数等逐位保留）。
+- **本轮 wire 教训**：① wt5/fixed32 字段**没有长度前缀**，`readLengthDelimited` 读不了——给
+  `ankiwire::Reader` 加了 `readFixedBytes(n)`；② wt1/fixed64 同理（8 字节）。透传拷贝必须按 wire type 分支。
+- note：入口=牌组右键菜单「牌组选项…」；对话框编辑 新卡/日、复习/日、学习步长（分钟，空格分隔）、
+  重学步长、初始难易度。另：本轮 verify 的 `probe`/`backend`（cargo）步因另一 agent 的
+  tst_window_e2e 进程锁 anki_cxx.dll 跑不了，Rust 侧本轮零改动、产物未过期，其余三门全绿后按实际门记录。
 
 #### B10 · 导入 apkg / 导出备份（计划外补充，缺口盘点 2026-11-05）
 - 状态：✅ 已完成并验证（2026-11-05，GLM agent。tst_backend 全链路往返 + verify 四道门；

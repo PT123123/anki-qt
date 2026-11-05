@@ -46,6 +46,7 @@ add_library(anki_core STATIC
     src/proto_wire.cpp
     src/deck_codec.cpp
     src/sched_codec.cpp
+    src/deckoptions.cpp
     src/anki_backend.cpp
     src/card_host.cpp
 )

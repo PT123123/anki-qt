@@ -70,6 +70,18 @@ std::optional<QByteArray> Reader::readLengthDelimited()
     return out;
 }
 
+std::optional<QByteArray> Reader::readFixedBytes(int count)
+{
+    const int remaining = m_data.size() - m_pos;
+    if (count < 0 || count > remaining) {
+        m_error = QStringLiteral("fixed-width field overruns buffer");
+        return std::nullopt;
+    }
+    QByteArray out = m_data.mid(m_pos, count);
+    m_pos += count;
+    return out;
+}
+
 bool Reader::skip(int wireType)
 {
     switch (wireType) {

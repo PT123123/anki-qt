@@ -6,6 +6,7 @@
 #include <QVector>
 
 #include "deck_codec.h"
+#include "deckoptions.h"
 #include "sched_codec.h"
 
 /// Loads anki_cxx.dll and talks to the Rust core over the protobuf service
@@ -74,6 +75,10 @@ public:
     bool setActiveBrowserColumns(const QStringList &columns, QString *error);
     QVector<qint64> searchCards(const QString &query, QString *error);
     BrowserRowData browserRowForId(qint64 cardId, QString *error);
+
+    /// Deck options (B9).
+    DeckConfigsForUpdateData getDeckConfigsForUpdate(qint64 deckId, QString *error);
+    bool updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw, QString *error);
 
     /// Raw service call. False leaves a message in *error when the backend
     /// supplied one; an empty *output with true means "no reply body".

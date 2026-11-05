@@ -365,3 +365,21 @@ BrowserRowData AnkiBackend::browserRowForId(qint64 cardId, QString *error)
     }
     return ankodec::decodeBrowserRow(reply, error);
 }
+
+DeckConfigsForUpdateData AnkiBackend::getDeckConfigsForUpdate(qint64 deckId, QString *error)
+{
+    // anki.decks.DeckId { int64 did = 1; } — same wire shape as set_current_deck.
+    const QByteArray request = ankodec::encodeSetCurrentDeck(deckId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigGetForUpdate, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeDeckConfigsForUpdate(reply, error);
+}
+
+bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw, QString *error)
+{
+    const QByteArray request = ankodec::encodeUpdateDeckConfigs(deckId, deckConfigRaw);
+    QByteArray ignored;
+    return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate, request, &ignored, error);
+}

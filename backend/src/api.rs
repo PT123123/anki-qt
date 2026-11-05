@@ -25,6 +25,11 @@ pub const SEARCH_CARDS: u32 = 1;
 pub const BROWSER_ROW_FOR_ID: u32 = 7;
 pub const SET_ACTIVE_BROWSER_COLUMNS: u32 = 8;
 
+/// anki.deckconfig.BackendDeckConfigService
+pub const SVC_DECK_CONFIG: u32 = 11;
+pub const DECK_CONFIG_GET_FOR_UPDATE: u32 = 6;
+pub const DECK_CONFIG_UPDATE: u32 = 7;
+
 /// anki.decks.BackendDeckService
 pub const SVC_DECKS: u32 = 7;
 pub const DECKS_ADD: u32 = 1;
