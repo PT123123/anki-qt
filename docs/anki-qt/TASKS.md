@@ -263,13 +263,9 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 说明：每个新 service 接入补 `tst_backend` 往返用例；B2 后补 WebView2 冒烟（真实窗口）。
 
 #### C4 · CI
-- 状态：✅ 已完成（2026-11-05，Buddy；首跑待验证）
-- 说明：`.github/workflows/ci.yml` —— Windows runner（MSVC 2022 + Qt 6.8.3 msvc2022_64 + Ninja +
-  NuGet 拉 vendored WebView2 SDK），跑 `configure` + `compile` + 离屏 `proto_wire` 门。
-  **范围取舍**：不跑 `just verify` 全量——`backend` 门需真实 `anki_cxx.dll`（anki-desktop rslib ~3.5G Rust 构建）、
-  `card_host` 门需真 HWND，均超出快速 PR 门范畴；`api_index` 门需 anki-desktop 兄弟目录
-  （`_backend_generated.py`），同样未纳入。CI 作"任何 agent 的编译 / 线格式回归"冒烟门。**零重叠**：新文件，
-  不碰 GLM 占的枢纽文件（api.h/anki_backend/card_host/main.cpp/CMakeLists/sched_codec/reviewer）。
+- 状态：❌ 已移除（2026-11-05，用户要求：Windows runner 老失败、邮件太吵）
+- 说明：曾为 `.github/workflows/ci.yml`（Buddy，9920ec8），已整体删除。
+  若日后重立，先解决通知噪音（GitHub Settings→Notifications 关 Actions 邮件，或加 continue-on-error）。
 
 #### C5 · 出包 + 产物冒烟
 - 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
