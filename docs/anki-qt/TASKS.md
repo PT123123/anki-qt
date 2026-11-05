@@ -217,5 +217,10 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 说明：每个新 service 接入补 `tst_backend` 往返用例；B2 后补 WebView2 冒烟（真实窗口）。
 
 #### C4 · CI
-- 状态：🔲 待领
-- 说明：Windows runner，跑 `just verify`。
+- 状态：✅ 已完成（2026-11-05，Buddy；首跑待验证）
+- 说明：`.github/workflows/ci.yml` —— Windows runner（MSVC 2022 + Qt 6.8.3 msvc2022_64 + Ninja +
+  NuGet 拉 vendored WebView2 SDK），跑 `configure` + `compile` + 离屏 `proto_wire` 门。
+  **范围取舍**：不跑 `just verify` 全量——`backend` 门需真实 `anki_cxx.dll`（anki-desktop rslib ~3.5G Rust 构建）、
+  `card_host` 门需真 HWND，均超出快速 PR 门范畴；`api_index` 门需 anki-desktop 兄弟目录
+  （`_backend_generated.py`），同样未纳入。CI 作"任何 agent 的编译 / 线格式回归"冒烟门。**零重叠**：新文件，
+  不碰 GLM 占的枢纽文件（api.h/anki_backend/card_host/main.cpp/CMakeLists/sched_codec/reviewer）。

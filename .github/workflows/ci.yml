@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Anki-qt is a Windows-only C++ Qt6 project. This gate catches compile regressions
+# from any agent. It intentionally does NOT run the backend / card_host gates:
+# those need the real anki_cxx.dll (a Rust build of anki-desktop's rslib, ~3.5 GB)
+# and a real HWND respectively, which are out of scope for a quick PR gate.
+# The pure-C++ `proto_wire` test (offscreen, no DLL) is the smoke gate here.
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC (cl.exe on PATH)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt 6.8.3 (msvc2022_64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.8.3
+          host: windows
+          arch: win64_msvc2022_64
+
+      - name: Setup Ninja
+        uses: seanmiddleditch/gha-setup-ninja@v5
+
+      - name: Setup NuGet
+        uses: nuget/setup-nuget@v2
+
+      # third_party/webview2-sdk is vendored + gitignored; fetch it for configure.
+      - name: Fetch WebView2 SDK (vendored, gitignored)
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -ExcludeVersion -OutputDirectory "$env:RUNNER_TEMP\wv2"
+          $src = "$env:RUNNER_TEMP\wv2\Microsoft.Web.WebView2\build\native"
+          $dst = "third_party/webview2-sdk/build/native"
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Copy-Item -Recurse -Force "$src\*" $dst
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $qtRoot = (Resolve-Path (Join-Path $env:Qt6_DIR '..\..\..')).Path
+          cmake -S . -B out/build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$qtRoot"
+
+      - name: Compile
+        run: cmake --build out/build
+
+      - name: Test (offscreen wire gate, no DLL needed)
+        run: ctest --test-dir out/build -R proto_wire --output-on-failure
