@@ -1,0 +1,487 @@
+#include "sched_codec.h"
+#include "proto_wire.h"
+
+namespace ankodec {
+
+namespace {
+
+void fail(QString *error, const QString &message)
+{
+    if (error) {
+        *error = message;
+    }
+}
+
+QString formatSeconds(quint64 seconds)
+{
+    if (seconds < 60) {
+        return QStringLiteral("<1分钟");
+    }
+    if (seconds < 3600) {
+        return QStringLiteral("%1分钟").arg(seconds / 60);
+    }
+    if (seconds < 86400) {
+        return QStringLiteral("%1小时").arg(seconds / 3600);
+    }
+    const quint64 days = seconds / 86400;
+    if (days < 30) {
+        return QStringLiteral("%1天").arg(days);
+    }
+    if (days < 365) {
+        return QStringLiteral("%1个月").arg(days / 30);
+    }
+    return QStringLiteral("%1年").arg(days / 365);
+}
+
+// Body of the first `field` with wire type 2, or empty when absent/malformed.
+QByteArray findMessage(const QByteArray &body, int field)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return {};
+        }
+        if (tag->first == field && tag->second == 2) {
+            const auto data = reader.readLengthDelimited();
+            return data ? *data : QByteArray();
+        }
+        if (!reader.skip(tag->second)) {
+            return {};
+        }
+    }
+    return {};
+}
+
+std::optional<quint64> findVarint(const QByteArray &body, int field)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return std::nullopt;
+        }
+        if (tag->first == field && tag->second == 0) {
+            return reader.readVarint();
+        }
+        if (!reader.skip(tag->second)) {
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+// RenderedTemplateNode { oneof value { string text = 1;
+//   RenderedTemplateReplacement replacement = 2; } }
+// RenderedTemplateReplacement { string field_name = 1; string current_text = 2; ... }
+bool appendNode(QString *html, const QByteArray &node, QString *error)
+{
+    ankiwire::Reader reader(node);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto text = reader.readLengthDelimited();
+            if (!text) {
+                fail(error, reader.error());
+                return false;
+            }
+            html->append(QString::fromUtf8(*text));
+        } else if (tag->first == 2 && tag->second == 2) {
+            const auto replacement = reader.readLengthDelimited();
+            if (!replacement) {
+                fail(error, reader.error());
+                return false;
+            }
+            // On a full render the final field text is current_text.
+            html->append(QString::fromUtf8(findMessage(*replacement, 2)));
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    return true;
+}
+
+// `normal` is the body of SchedulingState.normal, i.e. the Normal message
+// itself: oneof kind { New new = 1; Learning learning = 2; Review review = 3;
+// Relearning relearning = 4; }
+QString labelFromNormalState(const QByteArray &normal)
+{
+    ankiwire::Reader reader(normal);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return {};
+        }
+        if (tag->second != 2) {
+            if (!reader.skip(tag->second)) {
+                return {};
+            }
+            continue;
+        }
+        const auto body = reader.readLengthDelimited();
+        if (!body) {
+            return {};
+        }
+        switch (tag->first) {
+        case 1: // New — no useful interval to show
+            return QStringLiteral("新卡");
+        case 2: // Learning { uint32 scheduled_secs = 2; }
+            if (const auto secs = findVarint(*body, 2)) {
+                return formatSeconds(*secs);
+            }
+            return {};
+        case 3: // Review { uint32 scheduled_days = 1; }
+            if (const auto days = findVarint(*body, 1)) {
+                return formatSeconds(*days * 86400);
+            }
+            return {};
+        case 4: { // Relearning { Review review = 1; Learning learning = 2; }
+            const QByteArray learning = findMessage(*body, 2);
+            if (!learning.isEmpty()) {
+                if (const auto secs = findVarint(learning, 2)) {
+                    return formatSeconds(*secs);
+                }
+            }
+            return {};
+        }
+        default:
+            return {};
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+QString schedulingIntervalLabel(const QByteArray &stateBody)
+{
+    ankiwire::Reader reader(stateBody);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return {};
+        }
+        if (tag->second != 2) {
+            if (!reader.skip(tag->second)) {
+                return {};
+            }
+            continue;
+        }
+        const auto body = reader.readLengthDelimited();
+        if (!body) {
+            return {};
+        }
+        if (tag->first == 1) { // Normal
+            return labelFromNormalState(*body);
+        }
+        if (tag->first == 2) { // Filtered { Preview preview = 1 { uint32 scheduled_secs = 1; } }
+            const QByteArray preview = findMessage(*body, 1);
+            if (!preview.isEmpty()) {
+                if (const auto secs = findVarint(preview, 1)) {
+                    return formatSeconds(*secs);
+                }
+            }
+            return {};
+        }
+    }
+    return {};
+}
+
+QByteArray encodeEmpty()
+{
+    return {};
+}
+
+QByteArray encodeGetQueuedCards(uint32_t fetchLimit, bool intradayLearningOnly)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, static_cast<qint64>(fetchLimit));
+    ankiwire::appendBool(out, 2, intradayLearningOnly);
+    return out;
+}
+
+QByteArray encodeSetCurrentDeck(qint64 deckId)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, deckId);
+    return out;
+}
+
+QByteArray encodeAnswerCard(qint64 cardId, const QByteArray &statesBody, int rating,
+                            qint64 answeredAtMillis, uint32_t millisecondsTaken)
+{
+    // SchedulingStates { current = 1; again = 2; hard = 3; good = 4; easy = 5; }
+    // matches CardAnswer.Rating AGAIN=0 HARD=1 GOOD=2 EASY=3.
+    const QByteArray currentState = schedulingStateSlot(statesBody, 1);
+    const QByteArray newState = schedulingStateSlot(statesBody, 2 + rating);
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, cardId);
+    // The states pass through verbatim; an empty slot would make the backend
+    // reject the answer, which the callers surface as a normal error.
+    ankiwire::appendMessage(out, 2, currentState);
+    ankiwire::appendMessage(out, 3, newState);
+    ankiwire::appendInt64(out, 4, rating); // proto3: AGAIN(0) is the elided default
+    ankiwire::appendInt64(out, 5, answeredAtMillis);
+    ankiwire::appendInt64(out, 6, millisecondsTaken);
+    return out;
+}
+
+QByteArray encodeRenderExistingCard(qint64 cardId, bool browser)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, cardId);
+    ankiwire::appendBool(out, 2, browser);
+    // partial_render stays false: the shell renders whatever rslib produced.
+    return out;
+}
+
+QByteArray encodeNewNote(qint64 notetypeId)
+{
+    // anki.notetypes.NotetypeId { int64 ntid = 1; }
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, notetypeId);
+    return out;
+}
+
+NoteTemplate decodeNoteTemplate(const QByteArray &reply, QString *error)
+{
+    NoteTemplate note;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            switch (tag->first) {
+            case 1: note.id = static_cast<qint64>(*value); break;
+            case 3: note.notetypeId = static_cast<qint64>(*value); break;
+            case 4: note.mtimeSecs = static_cast<uint32_t>(*value); break;
+            default: break;
+            }
+        } else if (tag->second == 2) {
+            const auto text = reader.readLengthDelimited();
+            if (!text) {
+                fail(error, reader.error());
+                return {};
+            }
+            if (tag->first == 2) {
+                note.guid = QString::fromUtf8(*text);
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return note;
+}
+
+// anki.notes.Note { int64 id = 1; string guid = 2; int64 notetype_id = 3;
+//   uint32 mtime_secs = 4; repeated string tags = 6; repeated string fields = 7; }
+// The template comes from new_note, so guid/mtime are backend-canonical; only
+// the fields are caller-supplied. usn (sint32, zigzag) is left unset on
+// purpose: add_note assigns it.
+QByteArray encodeAddNote(const NoteTemplate &note, qint64 deckId, const QStringList &fields)
+{
+    QByteArray body;
+    ankiwire::appendInt64(body, 1, note.id);
+    ankiwire::appendString(body, 2, note.guid);
+    ankiwire::appendInt64(body, 3, note.notetypeId);
+    ankiwire::appendInt64(body, 4, note.mtimeSecs);
+    for (const QString &tag : note.tags) {
+        ankiwire::appendString(body, 6, tag);
+    }
+    for (const QString &field : fields) {
+        ankiwire::appendString(body, 7, field);
+    }
+
+    QByteArray out;
+    ankiwire::appendMessage(out, 1, body);
+    ankiwire::appendInt64(out, 2, deckId);
+    return out;
+}
+
+QueuedCards decodeQueuedCards(const QByteArray &reply, QString *error)
+{
+    QueuedCards out;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            // QueuedCard { cards.Card card = 1; Queue queue = 2; SchedulingStates states = 3; ... }
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return {};
+            }
+            QueuedCardEntry entry;
+            ankiwire::Reader item(*body);
+            while (!item.atEnd()) {
+                const auto inner = item.nextTag();
+                if (!inner) {
+                    fail(error, item.error());
+                    return {};
+                }
+                if (inner->first == 1 && inner->second == 2) {
+                    const auto cardBody = item.readLengthDelimited();
+                    if (!cardBody) {
+                        fail(error, item.error());
+                        return {};
+                    }
+                    // cards.Card { int64 id = 1; ... uint32 template_idx = 4; }
+                    if (const auto id = findVarint(*cardBody, 1)) {
+                        entry.cardId = static_cast<qint64>(*id);
+                    }
+                    if (const auto ord = findVarint(*cardBody, 4)) {
+                        entry.templateOrd = static_cast<uint32_t>(*ord);
+                    }
+                } else if (inner->first == 2 && inner->second == 0) {
+                    const auto queue = item.readVarint();
+                    if (!queue) {
+                        fail(error, item.error());
+                        return {};
+                    }
+                    entry.queue = static_cast<int>(*queue);
+                } else if (inner->first == 3 && inner->second == 2) {
+                    const auto states = item.readLengthDelimited();
+                    if (!states) {
+                        fail(error, item.error());
+                        return {};
+                    }
+                    entry.states = *states;
+                } else if (!item.skip(inner->second)) {
+                    fail(error, item.error());
+                    return {};
+                }
+            }
+            out.cards.push_back(entry);
+        } else if (tag->second == 0 && tag->first >= 2 && tag->first <= 4) {
+            const auto count = reader.readVarint();
+            if (!count) {
+                fail(error, reader.error());
+                return {};
+            }
+            switch (tag->first) {
+            case 2: out.newCount = static_cast<uint32_t>(*count); break;
+            case 3: out.learningCount = static_cast<uint32_t>(*count); break;
+            case 4: out.reviewCount = static_cast<uint32_t>(*count); break;
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return out;
+}
+
+RenderedCard decodeRenderCardResponse(const QByteArray &reply, QString *error)
+{
+    RenderedCard out;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if ((tag->first == 1 || tag->first == 2) && tag->second == 2) {
+            const auto node = reader.readLengthDelimited();
+            if (!node) {
+                fail(error, reader.error());
+                return {};
+            }
+            QString *target = tag->first == 1 ? &out.questionHtml : &out.answerHtml;
+            if (!appendNode(target, *node, error)) {
+                return {};
+            }
+        } else if (tag->first == 3 && tag->second == 2) {
+            const auto css = reader.readLengthDelimited();
+            if (!css) {
+                fail(error, reader.error());
+                return {};
+            }
+            out.css = QString::fromUtf8(*css);
+        } else if (tag->first == 5 && tag->second == 0) {
+            const auto empty = reader.readVarint();
+            if (!empty) {
+                fail(error, reader.error());
+                return {};
+            }
+            out.isEmpty = *empty != 0;
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return out;
+}
+
+qint64 decodeDefaultNotetypeId(const QByteArray &reply, QString *error)
+{
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return -1;
+        }
+        if (tag->first == 2 && tag->second == 0) {
+            const auto id = reader.readVarint();
+            if (!id) {
+                fail(error, reader.error());
+                return -1;
+            }
+            fail(error, QString());
+            return static_cast<qint64>(*id);
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return -1;
+        }
+    }
+    fail(error, QStringLiteral("回包里找不到 notetype_id 字段"));
+    return -1;
+}
+
+QByteArray schedulingStateSlot(const QByteArray &statesBody, int slot)
+{
+    ankiwire::Reader reader(statesBody);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return {};
+        }
+        if (tag->second == 2 && tag->first >= 1 && tag->first <= 5) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                return {};
+            }
+            if (tag->first == slot) {
+                return *body;
+            }
+        } else if (!reader.skip(tag->second)) {
+            return {};
+        }
+    }
+    return {};
+}
+
+} // namespace ankodec

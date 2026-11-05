@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -60,6 +61,7 @@ class TestBackend : public QObject
 private slots:
     void bridgeRoundTripsADeck();
     void removeDeckRoundTrips();
+    void schedulerAndRenderRoundTrip();
 };
 
 void TestBackend::bridgeRoundTripsADeck()
@@ -150,6 +152,77 @@ void TestBackend::removeDeckRoundTrips()
     const auto afterRemove = backend.deckNames(&error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QVERIFY2(!containsDeck(afterRemove, probeName), "deck still listed after remove");
+
+    backend.shutdown();
+}
+
+// Full study loop against the real DLL: new_note -> add_note -> set_current_deck
+// -> get_queued_cards -> render_existing_card -> answer_card -> queue drains.
+void TestBackend::schedulerAndRenderRoundTrip()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), qPrintable(QStringLiteral("backend dll not built: %1").arg(dll)));
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+
+    const QString dir = collectionDir();
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"),
+                           &error), qPrintable(error));
+
+    const QString probeName = QString::fromUtf8(kProbeDeck);
+    const qint64 deckId = backend.addDeck(probeName, &error);
+    QVERIFY2(deckId > 0, qPrintable(error.isEmpty() ? QStringLiteral("addDeck returned %1").arg(deckId) : error));
+
+    const qint64 notetypeId = backend.defaultNotetypeId(&error);
+    QVERIFY2(notetypeId > 0, qPrintable(error));
+
+    QVERIFY2(backend.addNote(notetypeId, deckId,
+                             {QStringLiteral("cppqt6 正面内容"), QStringLiteral("cppqt6 背面内容")},
+                             &error),
+             qPrintable(error));
+
+    QVERIFY2(backend.setCurrentDeck(deckId, &error), qPrintable(error));
+
+    const QueuedCards queued = backend.getQueuedCards(1, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(queued.cards.size(), 1);
+    const QueuedCardEntry card = queued.cards.first();
+    QVERIFY2(card.cardId > 0, "queued card must carry its id");
+    QVERIFY2(!card.states.isEmpty(), "queued card must carry SchedulingStates");
+    QVERIFY2(queued.newCount >= 1, "the fresh note should be counted as new");
+
+    const RenderedCard rendered = backend.renderExistingCard(card.cardId, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(rendered.questionHtml.contains(QStringLiteral("cppqt6 正面内容")),
+             qPrintable(QStringLiteral("question html was: %1").arg(rendered.questionHtml)));
+    QVERIFY2(rendered.answerHtml.contains(QStringLiteral("cppqt6 背面内容")),
+             qPrintable(QStringLiteral("answer html was: %1").arg(rendered.answerHtml)));
+    QVERIFY2(!rendered.css.isEmpty(), "the default notetype ships css");
+
+    // The states body round-trips verbatim: extract the GOOD slot, label it,
+    // answer the card with it, and the queue must drain (learning card is not
+    // due again right away).
+    QVERIFY2(!ankodec::schedulingStateSlot(card.states, 1).isEmpty(), "current state missing");
+    const QByteArray goodState = ankodec::schedulingStateSlot(card.states, 4);
+    QVERIFY2(!goodState.isEmpty(), "good state missing");
+    qDebug() << "good interval label:" << ankodec::schedulingIntervalLabel(goodState);
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QVERIFY2(backend.answerCard(card.cardId, card.states, 2, now, 5000, &error), qPrintable(error));
+
+    // The schedule advanced New -> Learning. The card stays in the queue (its
+    // 10-minute step falls inside the 20-minute learn-ahead window and the main
+    // queue is empty), but it must no longer be a new card.
+    const QueuedCards after = backend.getQueuedCards(1, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(after.cards.size(), 1);
+    QCOMPARE(after.cards.first().cardId, card.cardId);
+    QCOMPARE(after.cards.first().queue, QueueLearning);
+    QCOMPARE(after.newCount, 0u);
 
     backend.shutdown();
 }

@@ -142,3 +142,68 @@ bool AnkiBackend::removeDeck(qint64 id, QString *error)
     QByteArray ignored;
     return run(ankiapi::kServiceDecks, ankiapi::kDecksRemove, request, &ignored, error);
 }
+
+bool AnkiBackend::setCurrentDeck(qint64 deckId, QString *error)
+{
+    const QByteArray request = ankodec::encodeSetCurrentDeck(deckId);
+    QByteArray ignored;
+    return run(ankiapi::kServiceDecks, ankiapi::kDecksSetCurrent, request, &ignored, error);
+}
+
+QueuedCards AnkiBackend::getQueuedCards(uint32_t fetchLimit, bool intradayLearningOnly, QString *error)
+{
+    const QByteArray request = ankodec::encodeGetQueuedCards(fetchLimit, intradayLearningOnly);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerGetQueuedCards, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeQueuedCards(reply, error);
+}
+
+bool AnkiBackend::answerCard(qint64 cardId, const QByteArray &statesBody, int rating,
+                             qint64 answeredAtMillis, uint32_t millisecondsTaken, QString *error)
+{
+    const QByteArray request = ankodec::encodeAnswerCard(cardId, statesBody, rating,
+                                                         answeredAtMillis, millisecondsTaken);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerAnswerCard, request, &ignored, error);
+}
+
+RenderedCard AnkiBackend::renderExistingCard(qint64 cardId, bool browser, QString *error)
+{
+    const QByteArray request = ankodec::encodeRenderExistingCard(cardId, browser);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCardRendering, ankiapi::kCardRenderingRenderExistingCard,
+             request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeRenderCardResponse(reply, error);
+}
+
+qint64 AnkiBackend::defaultNotetypeId(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotes, ankiapi::kNotesDefaultsForAdding, {}, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeDefaultNotetypeId(reply, error);
+}
+
+bool AnkiBackend::addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error)
+{
+    // new_note returns a Note with backend-canonical guid/mtime; add_note
+    // assigns id and usn.
+    const QByteArray newNoteRequest = ankodec::encodeNewNote(notetypeId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotes, ankiapi::kNotesNewNote, newNoteRequest, &reply, error)) {
+        return false;
+    }
+    NoteTemplate note = ankodec::decodeNoteTemplate(reply, error);
+    if (!error->isEmpty()) {
+        return false;
+    }
+    note.notetypeId = notetypeId;
+    const QByteArray request = ankodec::encodeAddNote(note, deckId, fields);
+    QByteArray ignored;
+    return run(ankiapi::kServiceNotes, ankiapi::kNotesAdd, request, &ignored, error);
+}

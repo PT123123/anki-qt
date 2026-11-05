@@ -16,5 +16,18 @@ inline constexpr uint32_t kServiceDecks = 7;
 inline constexpr uint32_t kDecksAdd = 1;
 inline constexpr uint32_t kDecksGetNames = 13;
 inline constexpr uint32_t kDecksRemove = 16;
+inline constexpr uint32_t kDecksSetCurrent = 22;
+
+inline constexpr uint32_t kServiceScheduler = 13;
+inline constexpr uint32_t kSchedulerGetQueuedCards = 3;
+inline constexpr uint32_t kSchedulerAnswerCard = 4;
+
+inline constexpr uint32_t kServiceCardRendering = 27;
+inline constexpr uint32_t kCardRenderingRenderExistingCard = 6;
+
+inline constexpr uint32_t kServiceNotes = 25;
+inline constexpr uint32_t kNotesNewNote = 0;
+inline constexpr uint32_t kNotesAdd = 1;
+inline constexpr uint32_t kNotesDefaultsForAdding = 3;
 
 } // namespace ankiapi

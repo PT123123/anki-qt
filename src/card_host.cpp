@@ -35,6 +35,7 @@ struct CardHost::Private
 {
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> webview;
+    EventRegistrationToken acceleratorToken{};
 
     // WebView2 can deliver the ExecuteScript callback long after evalJs gave up
     // waiting, so the callback owns a heap slot instead of a stack frame.
@@ -102,6 +103,8 @@ void CardHost::initialize()
                             }
                             d->controller = controller;
                             d->controller->get_CoreWebView2(&d->webview);
+                            mapMediaFolder();
+                            registerAcceleratorBridge();
                             m_ready = true;
                             applyBounds();
                             flushPendingHtml();
@@ -116,6 +119,53 @@ void CardHost::initialize()
         m_initializing = false;
         emit failedToInitialize(hresultMessage(hr));
     }
+}
+
+void CardHost::mapMediaFolder()
+{
+    if (m_mediaDir.isEmpty() || !d->webview) {
+        return;
+    }
+    ComPtr<ICoreWebView2_3> webview3;
+    if (FAILED(d->webview.As(&webview3)) || !webview3) {
+        return;
+    }
+    const std::wstring dir = QDir::toNativeSeparators(m_mediaDir).toStdWString();
+    webview3->SetVirtualHostNameToFolderMapping(
+        // mediaVirtualHost() as a wide string; keep both in sync.
+        L"anki-media.local", dir.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+}
+
+void CardHost::registerAcceleratorBridge()
+{
+    if (!d->controller) {
+        return;
+    }
+    d->controller->add_AcceleratorKeyPressed(
+        Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
+            [this](ICoreWebView2Controller *sender, ICoreWebView2AcceleratorKeyPressedEventArgs *args) -> HRESULT {
+                Q_UNUSED(sender)
+                COREWEBVIEW2_KEY_EVENT_KIND kind;
+                if (FAILED(args->get_KeyEventKind(&kind))
+                    || kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN) {
+                    return S_OK;
+                }
+                UINT key = 0;
+                if (FAILED(args->get_VirtualKey(&key))) {
+                    return S_OK;
+                }
+                // Shell study shortcuts, claimed before the web content acts on
+                // them: 1–4 (main row + numpad), space, return, escape.
+                const bool consumed = (key >= '1' && key <= '4') || (key >= 0x61 && key <= 0x64)
+                    || key == 0x20 || key == 0x0D || key == 0x1B;
+                if (consumed) {
+                    args->put_Handled(TRUE);
+                    emit acceleratorKeyPressed(static_cast<int>(key));
+                }
+                return S_OK;
+            })
+            .Get(),
+        &d->acceleratorToken);
 }
 
 void CardHost::setHtml(const QString &html)

@@ -9,6 +9,7 @@
 #include <QMainWindow>
 #include <QPushButton>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QStandardPaths>
 #include <QVBoxLayout>
@@ -16,6 +17,7 @@
 
 #include "anki_backend.h"
 #include "card_host.h"
+#include "reviewer.h"
 
 #include <memory>
 
@@ -55,21 +57,23 @@ public:
         setWindowTitle(QStringLiteral("Anki Qt"));
         resize(900, 600);
 
-        auto *central = new QWidget(this);
-        auto *layout = new QVBoxLayout(central);
+        // page 0: deck browser (deck list + sample card pane)
+        auto *browserPage = new QWidget(this);
+        auto *layout = new QVBoxLayout(browserPage);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(0);
 
-        auto *split = new QSplitter(Qt::Horizontal, central);
+        auto *split = new QSplitter(Qt::Horizontal, browserPage);
         m_decks = new QListWidget(split);
         m_card = new CardHost(split);
+        m_card->setMediaDirectory(collectionDir() + QStringLiteral("/media"));
         split->addWidget(m_decks);
         split->addWidget(m_card);
         split->setStretchFactor(0, 0);
         split->setStretchFactor(1, 1);
         layout->addWidget(split, 1);
 
-        auto *row = new QWidget(central);
+        auto *row = new QWidget(browserPage);
         auto *rowLayout = new QHBoxLayout(row);
         rowLayout->setContentsMargins(6, 6, 6, 6);
         m_newName = new QLineEdit(row);
@@ -79,13 +83,28 @@ public:
         rowLayout->addWidget(m_add);
         layout->addWidget(row);
 
-        setCentralWidget(central);
+        // page 1: reviewer
+        m_reviewer = new ReviewerView(backend, this);
+        m_reviewer->setMediaDirectory(collectionDir() + QStringLiteral("/media"));
+        m_stack = new QStackedWidget(this);
+        m_stack->addWidget(browserPage);
+        m_stack->addWidget(m_reviewer);
+        setCentralWidget(m_stack);
 
         connect(m_add, &QPushButton::clicked, this, &MainWindow::addDeck);
         connect(m_newName, &QLineEdit::returnPressed, this, &MainWindow::addDeck);
         m_decks->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_decks, &QListWidget::customContextMenuRequested,
                 this, &MainWindow::onDeckContextMenu);
+        connect(m_decks, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+            if (m_reviewer->start(item->data(Qt::UserRole).toLongLong())) {
+                m_stack->setCurrentWidget(m_reviewer);
+            }
+        });
+        connect(m_reviewer, &ReviewerView::finished, this, [this]() {
+            m_stack->setCurrentIndex(0);
+            refresh();
+        });
 
         refresh();
 
@@ -170,6 +189,8 @@ private:
 
 private:
     AnkiBackend *m_backend;
+    QStackedWidget *m_stack = nullptr;
+    ReviewerView *m_reviewer = nullptr;
     QListWidget *m_decks = nullptr;
     CardHost *m_card = nullptr;
     QLineEdit *m_newName = nullptr;

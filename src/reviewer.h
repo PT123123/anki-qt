@@ -1,0 +1,63 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QString>
+#include <QTimer>
+#include <QWidget>
+
+#include "sched_codec.h"
+
+class AnkiBackend;
+class CardHost;
+class QLabel;
+class QPushButton;
+
+/// Study surface: fetch the deck's due card, show it in the CardHost WebView2,
+/// reveal the answer, rate 1–4, move on. Mirrors the official reviewer loop:
+/// one card fetched at a time (fetch_limit = 1), queue refreshed after every
+/// answer, SchedulingStates echoed back verbatim in the CardAnswer.
+class ReviewerView : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit ReviewerView(AnkiBackend *backend, QWidget *parent = nullptr);
+
+    /// Switches the collection's current deck to deckId and renders the first
+    /// due card. False means nothing is due (a message was shown).
+    bool start(qint64 deckId);
+
+    /// Media folder exposed to card HTML under mediaVirtualHost().
+    void setMediaDirectory(const QString &dir);
+
+signals:
+    /// User pressed 返回 / escape. The deck browser re-selects afterwards.
+    void finished();
+
+private:
+    bool fetchQueue();
+    void showQuestion();
+    void showAnswer();
+    void answer(int rating);
+    void showCongrats();
+    void setCardDocument(const QString &bodyHtml, const QString &css, uint32_t ord);
+    void updateCounts(const QueuedCards &queued);
+    void updateTimerLabel();
+    void onAccelerator(int key);
+    void handleAccelerator(int key);
+
+    AnkiBackend *m_backend;
+    CardHost *m_card = nullptr;
+    QLabel *m_status = nullptr;
+    QLabel *m_timerLabel = nullptr;
+    QPushButton *m_back = nullptr;
+    QPushButton *m_showAnswer = nullptr;
+    QPushButton *m_ease[4] = {};
+
+    QTimer m_timer;
+    QElapsedTimer m_questionTime;
+    QueuedCardEntry m_current;
+    RenderedCard m_rendered;
+    qint64 m_deckId = 0;
+    int m_answeredCount = 0;
+    bool m_showingAnswer = false;
+};

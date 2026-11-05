@@ -34,6 +34,22 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-05 12:05:** GLM agent 完成 **A4 第一批**（scheduler 13/3 get_queued_cards、13/4 answer_card +
+  card_rendering 27/6 render_existing_card + notes 25/0 new_note、25/1 add_note、25/3 defaults_for_adding）
+  与 **B4（复习界面）** 主体：新增 `src/sched_codec.{h,cpp}`（QueuedCards/CardAnswer/RenderCardResponse
+  编解码；**CardAnswer.current_state/new_state 用 SchedulingStates 子消息原样透传**，不全量解析）、
+  `src/reviewer.{h,cpp}`（取卡→WebView2 显示→显示答案→评分 1–4→下一张；QElapsedTimer 计时；
+  快捷键 1–4/空格/Esc 走 CardHost 加速键桥）；`api.h`/`api.rs` 补 B3b 遗漏的 remove_decks(7/16) 镜像并
+  新增常量（对账进 tst_api_index）；`anki_backend` 加 6 个门面方法（add_note 走 **new_note 模板**拿
+  后端 guid——rslib `add_note` 不自生成 guid）；`card_host` 加 `add_AcceleratorKeyPressed`→Qt 信号桥 +
+  `SetVirtualHostNameToFolderMapping` 媒体虚拟主机（anki-media.local + 卡面 `<base>`，**B2 遗留的媒体项
+  落地**）；`main.cpp` 双击牌组进入复习。**两条实测事实**：① rslib `learn_ahead`（默认 20 分钟）在队列
+  构建时生效——答 GOOD 后卡进 learning（10 分钟步长），主队列空时立即回流队列（queue=LEARNING、
+  newCount=0），官方语义，测试断言按此写；② `AcceleratorKeyPressed` 挂在 `ICoreWebView2Controller` 上
+  而非 ICoreWebView2，回调 sender 也是 Controller。**`just verify` 全绿**：probe / proto_wire / api_index /
+  backend **5**（新 `schedulerAndRenderRoundTrip` 全链路 new_note→add_note→set_current_deck→
+  get_queued_cards→render_existing_card→answer_card，good 档间隔标签实测「10分钟」）/ card_host 4（真窗口）。
+  遗留：真窗口手点未做（双击进复习、快捷键、评分按钮）；A4 的 cards(5)/sync 批次未动。
 - **2026-11-05 11:25:** Qoder agent 认领 **C5（出包 + 产物冒烟，新任务）**，与 GLM 的 A4/B4 完全错开。
   独占新文件：`scripts/package.ps1`、`tools/smoke_main.cpp`、`docs/anki-qt/PACKAGING.md`；
   共享文件只碰 `justfile`（加 `package` / `smoke` 两条 recipe）和 `CMakeLists.txt`（**末尾追加**
@@ -109,9 +125,9 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 `third_party/webview2-sdk/build/native/x64/` 拷入 `out/build`。
 
 ### 尚未
-- **anki-qt 尚未 git 化**（无 `.git`、无 remote）——见 C1。
-- 真卡 HTML：`render_existing_card`（service 27 / method 6）未接，卡面区当前是示例卡。
-- 复习/编辑/browser/设置/同步的 C++ 侧（B4–B8）、更多 service 接入（A4）。
+- 真卡 HTML `render_existing_card`（27/6）**已接**（2026-11-05 A4 第一批，复习界面走真卡渲染）。
+- 复习 B4 代码完成待真窗口手点；编辑/browser/设置/同步的 C++ 侧（B5–B8）未动；A4 剩 cards(5)/sync。
+- 复习前需 `set_current_deck`(7/22)（已接，`ReviewerView::start` 会先切换当前牌组）。
 
 ---
 
@@ -135,9 +151,9 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 说明：三方（_backend_generated.py / api.rs / api.h）对账测试绿。
 
 #### A4 · 更多 service 接入（scheduling / cards / notes / sync）
-- 状态：🟡 进行中（2026-11-05，GLM agent：本批先落 scheduling + card_rendering + notes/add_note，
+- 状态：🟡 进行中（2026-11-05，GLM agent：第一批 scheduling + card_rendering + notes 已落并验证，
   cards(5) 与 sync 另起批次）
-- 独占文件：`src/api.h` + 对应 codec（新增 `src/sched_codec.{h,cpp}`）
+- 独占文件：`src/api.h` + 对应 codec（已扩为 `src/sched_codec.{h,cpp}`）
 - 依赖：A2
 - 完成标准：按需求加 service/method 常量（与 `api.rs` / `_backend_generated.py` 同步）+ 该消息的
   编解码 + `tst_backend` 往返用例。已确认的可用编号：scheduler(13) 的 get_queued_cards=3、
@@ -169,15 +185,19 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
   - **B3a 显示卡片数** —— 🔲 待领。`get_deck_names_and_counts`（decks 服务，method 待查，
     从 `_backend_generated.py` 拿），解码 DeckNameAndCount 的 new/learning/review 计数。
   - **B3b 删除牌组** —— ✅ 已完成并验证（2026-11-05，Buddy）。`remove_decks`(7,16)，右键菜单 + 确认框。
-  - **B3c 双击进入复习** —— 🔲 待领。依赖 B2 / B4。
+  - **B3c 双击进入复习** —— 🟢 入口已随 B4 落地（`main.cpp` itemDoubleClicked → ReviewerView::start，
+    2026-11-05 GLM agent），待真窗口手点后转 ✅。依赖 B2 / B4。
 - 完成标准：牌组列表显示新/学/复习计数；右键删除（确认对话框）；双击进入复习（B3c 依赖 B4）。
 
 #### B4 · 复习界面 reviewer
-- 状态：🟡 进行中（2026-11-05，GLM agent）
-- 独占文件：新建 `src/reviewer.{h,cpp}`
+- 状态：🟢 代码完成·待验证（2026-11-05，GLM agent。协议层已由 tst_backend 全链路往返验证；
+  剩真窗口手点：双击进入、快捷键 1–4/空格/Esc、评分按钮与计时器）
+- 独占文件：`src/reviewer.{h,cpp}`
 - 依赖：B2 + A4（scheduler：get_queued_cards 13/3、answer_card 13/4、sched_timing_today 13/5）
 - 完成标准：取卡 → 显示（WebView2）→ 显示答案 → 评分(1–4) → 下一张；计时器；快捷键 1–4；
   与官方复习语义对齐。
+- note：间隔按钮显示 rslib 给出的下档间隔（learning 秒级 / review 天级，见 `schedulingIntervalLabel`）；
+  sched_timing_today(13/5) 尚未接入。
 
 #### B5 · 添加 / 编辑卡片 editor
 - 状态：🔲 待领

@@ -6,6 +6,7 @@
 #include <QVector>
 
 #include "deck_codec.h"
+#include "sched_codec.h"
 
 /// Loads anki_cxx.dll and talks to the Rust core over the protobuf service
 /// surface. Buffers handed back by the DLL stay in the DLL's own CRT heap (it
@@ -32,6 +33,17 @@ public:
     QVector<DeckEntry> deckNames(QString *error);
     qint64 addDeck(const QString &name, QString *error);
     bool removeDeck(qint64 id, QString *error);
+
+    /// Reviewing. setCurrentDeck must run before getQueuedCards so the queue
+    /// comes from the intended deck.
+    bool setCurrentDeck(qint64 deckId, QString *error);
+    QueuedCards getQueuedCards(uint32_t fetchLimit, bool intradayLearningOnly, QString *error);
+    bool answerCard(qint64 cardId, const QByteArray &statesBody, int rating,
+                    qint64 answeredAtMillis, uint32_t millisecondsTaken, QString *error);
+    RenderedCard renderExistingCard(qint64 cardId, bool browser, QString *error);
+    qint64 defaultNotetypeId(QString *error);
+    /// Creates the note through new_note (backend-canonical guid) + add_note.
+    bool addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error);
 
     /// Raw service call. False leaves a message in *error when the backend
     /// supplied one; an empty *output with true means "no reply body".

@@ -84,7 +84,7 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
                             .arg(generated)));
 
     const auto rust = parseRustApi(rustApi);
-    QVERIFY2(rust.size() >= 6,
+    QVERIFY2(rust.size() >= 12,
              qPrintable(QStringLiteral("only %1 constants parsed from %2").arg(rust.size()).arg(rustApi)));
 
     struct Expectation
@@ -101,6 +101,14 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"close_collection", "SVC_COLLECTION", "COL_CLOSE", ankiapi::kServiceCollection, ankiapi::kCollectionClose},
         {"add_deck", "SVC_DECKS", "DECKS_ADD", ankiapi::kServiceDecks, ankiapi::kDecksAdd},
         {"get_deck_names", "SVC_DECKS", "DECKS_GET_NAMES", ankiapi::kServiceDecks, ankiapi::kDecksGetNames},
+        {"remove_decks", "SVC_DECKS", "DECKS_REMOVE", ankiapi::kServiceDecks, ankiapi::kDecksRemove},
+        {"set_current_deck", "SVC_DECKS", "DECKS_SET_CURRENT", ankiapi::kServiceDecks, ankiapi::kDecksSetCurrent},
+        {"get_queued_cards", "SVC_SCHEDULER", "SCHED_GET_QUEUED_CARDS", ankiapi::kServiceScheduler, ankiapi::kSchedulerGetQueuedCards},
+        {"answer_card", "SVC_SCHEDULER", "SCHED_ANSWER_CARD", ankiapi::kServiceScheduler, ankiapi::kSchedulerAnswerCard},
+        {"render_existing_card", "SVC_CARD_RENDERING", "CARD_RENDERING_RENDER_EXISTING", ankiapi::kServiceCardRendering, ankiapi::kCardRenderingRenderExistingCard},
+        {"new_note", "SVC_NOTES", "NOTES_NEW_NOTE", ankiapi::kServiceNotes, ankiapi::kNotesNewNote},
+        {"add_note", "SVC_NOTES", "NOTES_ADD", ankiapi::kServiceNotes, ankiapi::kNotesAdd},
+        {"defaults_for_adding", "SVC_NOTES", "NOTES_DEFAULTS_FOR_ADDING", ankiapi::kServiceNotes, ankiapi::kNotesDefaultsForAdding},
     };
 
     for (const auto &want : expectations) {
