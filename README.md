@@ -1,0 +1,107 @@
+# anki-qt
+
+Anki 桌面端的 **C++ Qt6** 重写外壳（代号 cppqt6）。
+
+> 注意：此处的 "cppqt6" 指**真正的 C++ Qt6**，不是 Python/PyQt6。
+> `anki-desktop/` 里那套 `docs/desktop-rewrite/` 的 PyQt6 native 线（T1–T17）是另一条独立线，勿混淆。
+
+## 架构
+
+- **Qt 6 Widgets** 写外壳（牌组浏览器、复习器、设置等）。
+- **卡片内容区用系统 WebView2 渲染**（不是 QtWebEngine）：Windows 上由 Edge 运行时提供，
+  增量体积 ≈ 0。卡片区的 HTML/CSS/JS/KaTeX/媒体必须 webview 级渲染，这是硬要求。
+- **后端走 Rust 核心**：把 anki 的 `rslib` 编成一个 cdylib（`anki_cxx.dll`，crt-static），
+  C++ 侧用 `QLibrary` 动态加载，通过 anki 的 **protobuf service 线**
+  `run(service, method, bytes)` 与 Rust 通信。`Backend::run_service_method` 是通用的——
+  **新增功能只改 C++ 侧（常量 + 编解码），Rust 不动**。
+- 手写 protobuf 线格式在 `src/proto_wire.{h,cpp}`（`ankiwire`）；消息编解码按 service 分文件
+  （`deck_codec`、`sched_codec`…）。与官方 protobuf 的逐字节对账由 `tests/tst_proto_wire.cpp` 保证。
+
+## 工具链要求
+
+| 组件 | 版本 / 路径 |
+|---|---|
+| Qt | `6.8.3 msvc2022_64`（`C:\Qt\6.8.3\msvc2022_64`） |
+| MSVC | Visual Studio 2022（Community / BuildTools，amd64） |
+| CMake | 3.24+ |
+| Ninja | 构建生成器 |
+| Rust | cargo / rustc（由 `anki-desktop/rust-toolchain.toml` pin，约 1.97–1.98） |
+| WebView2 运行时 | 系统 Edge 运行时（Win11 自带；`evalJs` 依赖 `ICoreWebView2_21`） |
+
+### 两个外部依赖（不在本仓库内）
+
+1. **`anki_cxx.dll`**：来自 `anki-desktop` 的 Rust 构建产物
+   `../anki-desktop/out/rust/debug/anki_cxx.dll`（path 依赖 rslib，crt-static）。
+   可用 `-DANKI_CXX_DLL=<绝对路径>` 覆盖。本仓库**不提交**该 dll。
+2. **WebView2 SDK**（vendored，`third_party/webview2-sdk/`，约 49M）：因体积被 `.gitignore` 忽略。
+   本地 `just configure` 需要它（`build/native/x64/WebView2Loader.dll.lib`）。
+   重新获取：下载 `Microsoft.Web.WebView2` NuGet 包，把其中 `build/native/` 解压到
+   `third_party/webview2-sdk/build/native/`。
+
+> 若希望 "clone 即可构建"，可把 `third_party/webview2-sdk/` 从 `.gitignore` 移除并提交的 SDK；
+> 当前选择是忽略它（见任务看板 C1 记录）。
+
+## 构建与运行（justfile）
+
+```powershell
+just backend          # cargo 编 Rust cdylib（首次需要 anki-desktop 的 rslib 缓存）
+just configure        # cmake -S . -B out/build -G Ninja + Qt6 + MSVC
+just compile          # cmake --build out/build
+just run              # 跑 out/build/anki-qt.exe
+```
+
+> 所有需要 `cl.exe` 的命令都通过 `Launch-VsDevShell.ps1` 在 MSVC 开发者 shell 里执行。
+
+## 测试门（CTest）
+
+| 命令 | 门 | 说明 |
+|---|---|---|
+| `just check` | `proto_wire` + `api_index` | 离屏；手写线格式对账 + 三方 service/method 下标对账，**不需要 dll** |
+| `just check-backend` | `backend` | **加载真实 `anki_cxx.dll`**；开新库→加牌组→回读→删除等往返 |
+| `just check-card` | `card_host` | **真窗口**（WebView2 需要 HWND，不能离屏）；断言 DOM 读回 |
+| `just check-all` | 以上全部 | 含真窗口 |
+| `just verify` | 全量 | `probe` + `compile` + 上述所有门 |
+
+约定：`QT_QPA_PLATFORM=offscreen` 用于不需要真实窗口的门；`card_host` 门必须真窗口。
+
+## 目录结构
+
+```
+anki-qt/
+├── CMakeLists.txt          # anki_core 静态库 + anki-qt 可执行 + 4 个测试
+├── justfile                # 构建入口（见上）
+├── src/
+│   ├── proto_wire.{h,cpp}  # ankiwire 手写 protobuf 线格式
+│   ├── api.h               # service/method 协议常量（与 api.rs 对账）
+│   ├── deck_codec.*        # decks 服务编解码
+│   ├── sched_codec.*       # scheduler / card_rendering / notes 编解码
+│   ├── anki_backend.{h,cpp}# AnkiBackend：QLibrary 加载 + 门面方法
+│   ├── card_host.{h,cpp}   # WebView2 卡片宿主 QWidget
+│   └── main.cpp            # 主窗口 / 牌组浏览器雏形
+├── backend/                # Rust cdylib 桥（anki_backend_init/run/close/...）
+│   └── src/{api.rs,lib.rs,bin/anki_probe.rs}
+├── tests/                  # tst_proto_wire / tst_backend / tst_api_index / tst_card_host
+├── third_party/webview2-sdk/  # vendored，gitignore
+└── docs/anki-qt/           # 任务看板 + 决策记录（canonical 单一事实源）
+```
+
+## 任务看板与防撞车协议
+
+- **单一事实源（canonical）**：[`docs/anki-qt/TASKS.md`](docs/anki-qt/TASKS.md)。
+  立项决策见 [`docs/anki-qt/DECISION-2026-11.md`](docs/anki-qt/DECISION-2026-11.md)。
+- 多 agent 协作规则（摘要）：
+  1. 开工前读看板；认领即写 `认领者` + `认领时间`，状态转 🟡。
+  2. **禁止抢锁**：不得认领他人 🟡/🟢 的任务，只领 🔲。
+  3. 超时接管：🟡 任务超 24h 无进展可接管。
+  4. **枢纽/共享文件**（`api.h`、`anki_backend.*`、`proto_wire.*`、`deck_codec.*`、
+     `sched_codec.*`、`main.cpp`、`CMakeLists.txt` 等）改前在 chat + 看板声明。
+     新增 UI 文件（如 `reviewer.cpp`、`settings.cpp`）归对应任务独占。
+  5. 完成即写：转 ✅ + note（做了什么、怎么测的、遗留风险）。
+
+## 当前进度（速览）
+
+- ✅ 已完成并验证：A1（DLL 加载/生命周期）、A3（api 索引对账）、B1（主窗口/牌组浏览器雏形）、
+  B2（WebView2 卡片渲染）、B3b（删除牌组）。
+- 🟡 进行中：A4 + B4（scheduler / card_rendering / notes 接入 + 复习界面）—— 由另一 agent 认领推进。
+- 🔲 待领：B3a（卡片数）、B3c（双击进复习，入口在 main.cpp）、B5（编辑卡片）、B6（浏览器）、
+  B7（设置）、B8（同步）、C2（本文档）、C3（测试扩展）、C4（CI）。
