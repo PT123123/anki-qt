@@ -3,13 +3,23 @@
 #include "anki_backend.h"
 #include "card_host.h"
 
+#include <QApplication>
 #include <QDateTime>
+#include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QMenu>
 #include <QMetaObject>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPalette>
+#include <QPixmap>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QSizePolicy>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -26,14 +36,348 @@ constexpr int VkControlZ = 0x5A; // bridge only forwards Z while Ctrl is held
 
 const char *const kRatingNames[4] = {"忘记", "困难", "良好", "简单"};
 
+bool nightModeActive()
+{
+    return QApplication::palette().color(QPalette::Window).lightness() < 128;
+}
+
+enum class Glyph { Back, Undo, More, Clock };
+
+// Small line icons drawn at 2x so they stay crisp on scaled displays. Using
+// QStyle's stock icons here would pull in the platform's dated bitmap set.
+QPixmap glyphPixmap(Glyph glyph, const QColor &color, int size = 16)
+{
+    constexpr qreal scale = 2.0;
+    QPixmap pixmap(QSize(size, size) * scale);
+    pixmap.setDevicePixelRatio(scale);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(color, 1.7);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+
+    const qreal s = size;
+    switch (glyph) {
+    case Glyph::Back:
+        painter.drawLine(QPointF(s * 0.82, s * 0.50), QPointF(s * 0.20, s * 0.50));
+        painter.drawLine(QPointF(s * 0.20, s * 0.50), QPointF(s * 0.45, s * 0.25));
+        painter.drawLine(QPointF(s * 0.20, s * 0.50), QPointF(s * 0.45, s * 0.75));
+        break;
+    case Glyph::Undo: {
+        QPainterPath tail;
+        tail.moveTo(s * 0.42, s * 0.34);
+        tail.lineTo(s * 0.62, s * 0.34);
+        tail.cubicTo(s * 0.82, s * 0.34, s * 0.86, s * 0.58, s * 0.74, s * 0.70);
+        tail.cubicTo(s * 0.68, s * 0.76, s * 0.58, s * 0.79, s * 0.50, s * 0.79);
+        painter.drawPath(tail);
+
+        QPainterPath head;
+        head.moveTo(s * 0.16, s * 0.34);
+        head.lineTo(s * 0.44, s * 0.17);
+        head.lineTo(s * 0.44, s * 0.51);
+        head.closeSubpath();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.fillPath(head, color);
+        break;
+    }
+    case Glyph::More:
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        for (qreal x : {0.24, 0.50, 0.76}) {
+            painter.drawEllipse(QPointF(s * x, s * 0.50), s * 0.075, s * 0.075);
+        }
+        break;
+    case Glyph::Clock:
+        painter.drawEllipse(QPointF(s * 0.50, s * 0.50), s * 0.34, s * 0.34);
+        painter.drawLine(QPointF(s * 0.50, s * 0.50), QPointF(s * 0.50, s * 0.30));
+        painter.drawLine(QPointF(s * 0.50, s * 0.50), QPointF(s * 0.65, s * 0.59));
+        break;
+    }
+    return pixmap;
+}
+
+QIcon glyphIcon(Glyph glyph, const QColor &color, int size = 16)
+{
+    return QIcon(glyphPixmap(glyph, color, size));
+}
+
+// Same colour language as the deck browser, so the reviewer bar does not look
+// like a default Qt widget strip glued under a dark page.
+QString reviewerStyleSheet()
+{
+    const bool dark = nightModeActive();
+    const QString bg = dark ? QStringLiteral("#1b1e23") : QStringLiteral("#f4f5f7");
+    const QString surface = dark ? QStringLiteral("#24282f") : QStringLiteral("#ffffff");
+    const QString border = dark ? QStringLiteral("#333941") : QStringLiteral("#e3e6ea");
+    const QString text = dark ? QStringLiteral("#e7eaef") : QStringLiteral("#1f2933");
+    const QString muted = dark ? QStringLiteral("#98a1ad") : QStringLiteral("#7b8794");
+    const QString hover = dark ? QStringLiteral("#2e343c") : QStringLiteral("#eceff3");
+    const QString accent = dark ? QStringLiteral("#6c97ff") : QStringLiteral("#2f6fed");
+    const QString accentHover = dark ? QStringLiteral("#82a5ff") : QStringLiteral("#2560d8");
+    const QString ease0 = dark ? QStringLiteral("#f08a82") : QStringLiteral("#c0392b");
+    const QString ease1 = dark ? QStringLiteral("#e8ab5f") : QStringLiteral("#a8661c");
+    const QString ease2 = dark ? QStringLiteral("#7fcf9f") : QStringLiteral("#2f7d4f");
+    const QString ease3 = dark ? QStringLiteral("#8fb8f2") : QStringLiteral("#2f6fed");
+    const QString ease0Border = dark ? QStringLiteral("#5a3533") : QStringLiteral("#e3c0bc");
+    const QString ease1Border = dark ? QStringLiteral("#5b4630") : QStringLiteral("#e0cbaa");
+    const QString ease2Border = dark ? QStringLiteral("#35533f") : QStringLiteral("#b9d9c5");
+    const QString ease3Border = dark ? QStringLiteral("#2f4459") : QStringLiteral("#b9cbe2");
+    const QString ease0Bg = dark ? QStringLiteral("#332528") : QStringLiteral("#fdf1ef");
+    const QString ease1Bg = dark ? QStringLiteral("#332b22") : QStringLiteral("#fbf4e9");
+    const QString ease2Bg = dark ? QStringLiteral("#223028") : QStringLiteral("#eef8f2");
+    const QString ease3Bg = dark ? QStringLiteral("#222e3d") : QStringLiteral("#eef3fd");
+    const QString ease0Hover = dark ? QStringLiteral("#3d2b2e") : QStringLiteral("#fbe3df");
+    const QString ease1Hover = dark ? QStringLiteral("#3d3327") : QStringLiteral("#f7ead3");
+    const QString ease2Hover = dark ? QStringLiteral("#293a30") : QStringLiteral("#ddf0e4");
+    const QString ease3Hover = dark ? QStringLiteral("#293949") : QStringLiteral("#dde8fb");
+
+    return QStringLiteral(R"(
+#reviewPage { background: %1; }
+QWidget#reviewTop { background: transparent; }
+QFrame#reviewDock { background: %2; border: 1px solid %3; border-radius: 14px; }
+QLabel#reviewTitle { color: %4; font-size: 14px; font-weight: 600; }
+QLabel#reviewStatus, QLabel#reviewTimer { color: %5; font-size: 13px; }
+QPushButton#reviewIcon { background: transparent; border: none; border-radius: 17px; padding: 0; }
+QPushButton#reviewIcon:hover { background: %6; }
+QPushButton#reviewIcon:pressed { background: %3; }
+QPushButton#reviewUndo, QPushButton#reviewMore { background: transparent; border: none; border-radius: 15px; padding: 0; }
+QPushButton#reviewUndo:hover, QPushButton#reviewMore:hover { background: %6; }
+QPushButton#reviewUndo:pressed, QPushButton#reviewMore:pressed { background: %3; }
+QPushButton#reviewUndo:disabled { background: transparent; }
+QPushButton#reviewMore::menu-indicator { image: none; width: 0px; }
+QPushButton#showAnswer { background: %7; color: #ffffff; border: none; border-radius: 10px; padding: 12px 48px; font-size: 15px; font-weight: 600; }
+QPushButton#showAnswer:hover, QPushButton#showAnswer:pressed { background: %8; }
+QPushButton#ease0, QPushButton#ease1, QPushButton#ease2, QPushButton#ease3 { border: 1px solid %3; border-radius: 10px; padding: 11px 16px; font-size: 13px; font-weight: 600; }
+QPushButton#ease0 { color: %10; border-color: %11; background: %18; }
+QPushButton#ease1 { color: %12; border-color: %13; background: %19; }
+QPushButton#ease2 { color: %14; border-color: %15; background: %20; }
+QPushButton#ease3 { color: %16; border-color: %17; background: %21; }
+QPushButton#ease0:hover { background: %22; }
+QPushButton#ease1:hover { background: %23; }
+QPushButton#ease2:hover { background: %24; }
+QPushButton#ease3:hover { background: %25; }
+)")
+        .arg(bg)
+        .arg(surface)
+        .arg(border)
+        .arg(text)
+        .arg(muted)
+        .arg(hover)
+        .arg(accent)
+        .arg(accentHover)
+        .arg(ease0)
+        .arg(ease0Border)
+        .arg(ease1)
+        .arg(ease1Border)
+        .arg(ease2)
+        .arg(ease2Border)
+        .arg(ease3)
+        .arg(ease3Border)
+        .arg(ease0Bg)
+        .arg(ease1Bg)
+        .arg(ease2Bg)
+        .arg(ease3Bg)
+        .arg(ease0Hover)
+        .arg(ease1Hover)
+        .arg(ease2Hover)
+        .arg(ease3Hover);
+}
+
+// Page chrome injected around the user's card. The app background fills the
+// viewport, so a template that paints a white .card reads as a centred sheet
+// instead of a full-window white flash.
+QString cardPageStyle()
+{
+    const bool dark = nightModeActive();
+    const QString bg = dark ? QStringLiteral("#1b1e23") : QStringLiteral("#f4f5f7");
+    const QString border = dark ? QStringLiteral("#3d444d") : QStringLiteral("#cfd5dc");
+    const QString buttonBg = dark ? QStringLiteral("#2a2f37") : QStringLiteral("#ffffff");
+    const QString buttonHover = dark ? QStringLiteral("#343b44") : QStringLiteral("#e9edf2");
+    const QString text = dark ? QStringLiteral("#e7eaef") : QStringLiteral("#1f2933");
+    QString style = QStringLiteral(R"(
+html { background: %1; color-scheme: %2; }
+body { margin: 0; padding: 20px 24px; box-sizing: border-box; min-height: 100vh; }
+/* Auto margins centre short cards and collapse to zero when the content is
+   taller than the viewport, so long cards still start at the top and scroll. */
+#qt-stage { min-height: calc(100vh - 40px); display: flex; flex-direction: column; }
+#qa { margin-top: auto; margin-bottom: auto; width: 100%; }
+.qt-audio { display: inline-flex; align-items: center; vertical-align: middle; margin: 0 4px; }
+.qt-audio audio { display: none; }
+.qt-audio-btn { width: 30px; height: 30px; padding: 0; border-radius: 15px; border: 1px solid %3; background: %4; color: %5; font: 600 13px/1 "Segoe UI", "Microsoft YaHei", sans-serif; cursor: pointer; }
+.qt-audio-btn:hover { background: %6; }
+)")
+                       .arg(bg)
+                       .arg(dark ? QStringLiteral("dark") : QStringLiteral("light"))
+                       .arg(border)
+                       .arg(buttonBg)
+                       .arg(text)
+                       .arg(buttonHover);
+    if (dark) {
+        // Only applied by kForceDarkScript to templates with no night rules of
+        // their own; night-aware templates keep the palette they shipped with.
+        style += QStringLiteral(
+            "body.qt-force-dark { background-color: %1 !important; color: %2 !important; }\n"
+            "body.qt-force-dark a { color: #8ab4ff; }\n")
+                     .arg(bg, text);
+    }
+    return style;
+}
+
+// Dark theme fallback: shared decks whose stylesheet never mentions a night
+// class keep a white .card, which is what makes the reviewer glare. Detect that
+// case and hand the body to the dark rule in cardPageStyle(). Runs at body
+// start (the head stylesheets are already parsed) so there is no white flash.
+const char *const kForceDarkScript = R"JS(
+(function () {
+  var supported = false;
+  for (var i = 0; i < document.styleSheets.length && !supported; i++) {
+    var rules;
+    try { rules = document.styleSheets[i].cssRules; } catch (e) { continue; }
+    if (!rules) continue;
+    for (var j = 0; j < rules.length; j++) {
+      if (rules[j].selectorText && /night/i.test(rules[j].selectorText)) {
+        supported = true;
+        break;
+      }
+    }
+  }
+  if (!supported) document.body.classList.add('qt-force-dark');
+})();
+)JS";
+
+// Second half of the fallback, run once the card DOM exists: a body-level rule
+// leaves light plates inside the template (e.g. a white .kanjipopup behind a
+// sentence) glaring. Repaint those inline, and lift near-black text, but keep
+// deliberate accent colours (anything with some luminance left).
+const char *const kForceDarkElementsScript = R"JS(
+(function () {
+  if (!document.body.classList.contains('qt-force-dark')) return;
+  var surface = '#2a2f37';
+  var fg = '#e7eaef';
+  function lum(rgb) {
+    var m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(rgb);
+    if (!m) return -1;
+    return 0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3];
+  }
+  var els = document.body.querySelectorAll('*');
+  for (var i = 0; i < els.length; i++) {
+    var cs = getComputedStyle(els[i]);
+    if (lum(cs.backgroundColor) > 170) {
+      els[i].style.setProperty('background-color', surface, 'important');
+    }
+    if (lum(cs.color) >= 0 && lum(cs.color) < 80) {
+      els[i].style.setProperty('color', fg, 'important');
+    }
+  }
+})();
+)JS";
+
+// Card fields keep [sound:file] as literal text; the official client turns
+// those into replay buttons with its own card JS. This is the minimal
+// equivalent: replace each tag with a hidden <audio> plus a play button.
+const char *const kSoundTagScript = R"JS(
+(function () {
+  var re = /\[sound:([^\]\r\n]+)\]/g;
+  var root = document.getElementById('qa') || document.body;
+  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+  var targets = [];
+  while (walker.nextNode()) {
+    var node = walker.currentNode;
+    if (re.test(node.nodeValue)) targets.push(node);
+    re.lastIndex = 0;
+  }
+  targets.forEach(function (node) {
+    var text = node.nodeValue;
+    var frag = document.createDocumentFragment();
+    var last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text))) {
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      var audio = document.createElement('audio');
+      audio.preload = 'none';
+      audio.src = encodeURIComponent(m[1]);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qt-audio-btn';
+      btn.textContent = '\u25B6';
+      btn.title = m[1];
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (audio.paused) {
+          audio.play().then(function () { btn.textContent = '\u23F8'; },
+                            function () { btn.textContent = '\u25B6'; });
+        } else {
+          audio.pause();
+          btn.textContent = '\u25B6';
+        }
+      });
+      audio.addEventListener('ended', function () { btn.textContent = '\u25B6'; });
+      var wrap = document.createElement('span');
+      wrap.className = 'qt-audio';
+      wrap.appendChild(audio);
+      wrap.appendChild(btn);
+      frag.appendChild(wrap);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    node.parentNode.replaceChild(frag, node);
+  });
+  var first = root.querySelector('audio');
+  if (first) { first.play().catch(function () {}); }
+})();
+)JS";
+
 } // namespace
 
 ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     : QWidget(parent), m_backend(backend)
 {
+    setObjectName(QStringLiteral("reviewPage"));
+    setStyleSheet(reviewerStyleSheet());
+
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
+
+    const QColor muted = nightModeActive() ? QColor(QStringLiteral("#98a1ad"))
+                                           : QColor(QStringLiteral("#7b8794"));
+
+    // Top: only two things, a back affordance and the deck name. Both sit on
+    // the same centred column as the dock below, not against the window edges.
+    m_topBar = new QWidget(this);
+    m_topBar->setObjectName(QStringLiteral("reviewTop"));
+    auto *topLayout = new QHBoxLayout(m_topBar);
+    topLayout->setContentsMargins(16, 10, 16, 6);
+    topLayout->setSpacing(10);
+
+    m_back = new QPushButton(m_topBar);
+    m_back->setObjectName(QStringLiteral("reviewIcon"));
+    m_back->setCursor(Qt::PointingHandCursor);
+    m_back->setFixedSize(34, 34);
+    m_back->setIcon(glyphIcon(Glyph::Back, muted, 17));
+    m_back->setIconSize(QSize(17, 17));
+    m_back->setToolTip(QStringLiteral("返回牌组列表 (Esc)"));
+    m_back->setAccessibleName(QStringLiteral("返回"));
+    connect(m_back, &QPushButton::clicked, this, &ReviewerView::finished);
+    topLayout->addWidget(m_back, 0, Qt::AlignLeft | Qt::AlignVCenter);
+
+    m_deckTitle = new QLabel(m_topBar);
+    m_deckTitle->setObjectName(QStringLiteral("reviewTitle"));
+    m_deckTitle->setAlignment(Qt::AlignCenter);
+    topLayout->addWidget(m_deckTitle, 1, Qt::AlignCenter);
+
+    // Balances the back button so the title is centred on the column, not
+    // offset by the width of the control on its left.
+    auto *titleBalance = new QWidget(m_topBar);
+    titleBalance->setFixedWidth(34);
+    topLayout->addWidget(titleBalance);
+    layout->addWidget(m_topBar);
 
     m_card = new CardHost(this);
     connect(m_card, &CardHost::acceleratorKeyPressed, this, &ReviewerView::onAccelerator);
@@ -42,26 +386,55 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     });
     layout->addWidget(m_card, 1);
 
-    auto *bar = new QWidget(this);
-    auto *barLayout = new QHBoxLayout(bar);
-    barLayout->setContentsMargins(6, 6, 6, 6);
-    barLayout->setSpacing(6);
+    // Floating control dock: one centred surface for everything that is not
+    // the card. Meta line on top, the primary action (or the four ratings)
+    // underneath, so no control lives alone in a window corner.
+    m_dock = new QFrame(this);
+    m_dock->setObjectName(QStringLiteral("reviewDock"));
+    m_dock->setMaximumWidth(760);
+    auto *dockLayout = new QVBoxLayout(m_dock);
+    dockLayout->setContentsMargins(16, 10, 16, 12);
+    dockLayout->setSpacing(10);
 
-    m_back = new QPushButton(QStringLiteral("返回 (Esc)"), bar);
-    connect(m_back, &QPushButton::clicked, this, &ReviewerView::finished);
+    auto *meta = new QWidget(m_dock);
+    auto *metaLayout = new QHBoxLayout(meta);
+    metaLayout->setContentsMargins(0, 0, 0, 0);
+    metaLayout->setSpacing(10);
 
-    m_status = new QLabel(bar);
-    m_timerLabel = new QLabel(bar);
+    m_status = new QLabel(meta);
+    m_status->setObjectName(QStringLiteral("reviewStatus"));
+    metaLayout->addWidget(m_status, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    metaLayout->addStretch(1);
 
-    m_showAnswer = new QPushButton(QStringLiteral("显示答案 (空格)"), bar);
-    connect(m_showAnswer, &QPushButton::clicked, this, &ReviewerView::showAnswer);
+    m_timerIcon = new QLabel(meta);
+    m_timerIcon->setPixmap(glyphPixmap(Glyph::Clock, muted, 14));
+    m_timerIcon->setFixedSize(14, 14);
+    m_timerIcon->setVisible(false);
+    m_timerLabel = new QLabel(meta);
+    m_timerLabel->setObjectName(QStringLiteral("reviewTimer"));
+    metaLayout->addWidget(m_timerIcon, 0, Qt::AlignVCenter);
+    metaLayout->addWidget(m_timerLabel, 0, Qt::AlignVCenter);
 
-    m_undo = new QPushButton(QStringLiteral("撤销"), bar);
+    m_undo = new QPushButton(meta);
+    m_undo->setObjectName(QStringLiteral("reviewUndo"));
+    m_undo->setAccessibleName(QStringLiteral("撤销"));
+    m_undo->setCursor(Qt::PointingHandCursor);
+    m_undo->setFixedSize(30, 30);
+    m_undo->setIcon(glyphIcon(Glyph::Undo, muted, 16));
+    m_undo->setIconSize(QSize(16, 16));
     m_undo->setEnabled(false);
     m_undo->setToolTip(QStringLiteral("撤销上一步 (Ctrl+Z)"));
     connect(m_undo, &QPushButton::clicked, this, &ReviewerView::undoLastAnswer);
+    metaLayout->addWidget(m_undo, 0, Qt::AlignVCenter);
 
-    m_more = new QPushButton(QStringLiteral("更多"), bar);
+    m_more = new QPushButton(meta);
+    m_more->setObjectName(QStringLiteral("reviewMore"));
+    m_more->setAccessibleName(QStringLiteral("更多"));
+    m_more->setCursor(Qt::PointingHandCursor);
+    m_more->setFixedSize(30, 30);
+    m_more->setIcon(glyphIcon(Glyph::More, muted, 16));
+    m_more->setIconSize(QSize(16, 16));
+    m_more->setToolTip(QStringLiteral("更多操作"));
     auto *moreMenu = new QMenu(m_more);
     moreMenu->addAction(QStringLiteral("暂停/恢复当前卡"), this, &ReviewerView::toggleSuspend);
     auto *flagMenu = moreMenu->addMenu(QStringLiteral("标记旗帜"));
@@ -71,24 +444,72 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     flagMenu->addAction(QStringLiteral("绿"), this, [this]() { setFlagOnCurrent(3); });
     flagMenu->addAction(QStringLiteral("蓝"), this, [this]() { setFlagOnCurrent(4); });
     m_more->setMenu(moreMenu);
+    metaLayout->addWidget(m_more, 0, Qt::AlignVCenter);
 
-    barLayout->addWidget(m_back);
-    barLayout->addWidget(m_status, 1);
-    barLayout->addWidget(m_timerLabel);
-    barLayout->addWidget(m_showAnswer);
+    dockLayout->addWidget(meta);
+
+    m_showAnswerRow = new QWidget(m_dock);
+    auto *answerRow = new QHBoxLayout(m_showAnswerRow);
+    answerRow->setContentsMargins(0, 0, 0, 0);
+    answerRow->setSpacing(10);
+    m_showAnswer = new QPushButton(QStringLiteral("显示答案 (空格)"), m_showAnswerRow);
+    m_showAnswer->setObjectName(QStringLiteral("showAnswer"));
+    m_showAnswer->setCursor(Qt::PointingHandCursor);
+    m_showAnswer->setMinimumSize(320, 46);
+    connect(m_showAnswer, &QPushButton::clicked, this, &ReviewerView::showAnswer);
+    answerRow->addStretch(1);
+    answerRow->addWidget(m_showAnswer);
+    answerRow->addStretch(1);
+    dockLayout->addWidget(m_showAnswerRow);
+
+    m_ratingRow = new QWidget(m_dock);
+    auto *ratingLayout = new QHBoxLayout(m_ratingRow);
+    ratingLayout->setContentsMargins(0, 0, 0, 0);
+    ratingLayout->setSpacing(10);
     for (int rating = 0; rating < 4; ++rating) {
-        auto *button = new QPushButton(bar);
-        button->setVisible(false);
+        auto *button = new QPushButton(m_ratingRow);
+        button->setObjectName(QStringLiteral("ease%1").arg(rating));
+        button->setCursor(Qt::PointingHandCursor);
+        button->setMinimumHeight(46);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(button, &QPushButton::clicked, this, [this, rating]() { answer(rating); });
         m_ease[rating] = button;
-        barLayout->addWidget(button);
+        ratingLayout->addWidget(button, 1);
     }
-    barLayout->addWidget(m_undo);
-    barLayout->addWidget(m_more);
-    layout->addWidget(bar);
+    m_ratingRow->setVisible(false);
+    dockLayout->addWidget(m_ratingRow);
+
+    auto *dockRow = new QWidget(this);
+    auto *dockRowLayout = new QHBoxLayout(dockRow);
+    dockRowLayout->setContentsMargins(16, 8, 16, 16);
+    dockRowLayout->setSpacing(0);
+    dockRowLayout->addStretch(1);
+    dockRowLayout->addWidget(m_dock);
+    dockRowLayout->addStretch(1);
+    layout->addWidget(dockRow);
+
+    auto *shadow = new QGraphicsDropShadowEffect(m_dock);
+    shadow->setBlurRadius(28);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(0, 0, 0, nightModeActive() ? 110 : 35));
+    m_dock->setGraphicsEffect(shadow);
 
     m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, &ReviewerView::updateTimerLabel);
+}
+
+void ReviewerView::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (!m_dock || !m_topBar || !m_topBar->layout()) {
+        return;
+    }
+    // One centred column for the header and the dock. The card keeps its own
+    // max width, the controls line up with the header's back button.
+    const int dockWidth = std::max(320, std::min(760, width() - 32));
+    m_dock->setFixedWidth(dockWidth);
+    const int side = std::max(16, (width() - dockWidth) / 2);
+    m_topBar->layout()->setContentsMargins(side, 10, side, 6);
 }
 
 void ReviewerView::setMediaDirectory(const QString &dir)
@@ -100,6 +521,17 @@ bool ReviewerView::start(qint64 deckId)
 {
     m_deckId = deckId;
     m_answeredCount = 0;
+
+    QString titleError;
+    m_deckTitle->setText(QStringLiteral("复习"));
+    const QVector<DeckEntry> decks = m_backend->deckNames(&titleError);
+    for (const DeckEntry &deck : decks) {
+        if (deck.id == deckId) {
+            m_deckTitle->setText(deck.name);
+            break;
+        }
+    }
+
     QString error;
     if (!m_backend->setCurrentDeck(deckId, &error)) {
         QMessageBox::warning(this, QStringLiteral("进入复习"),
@@ -145,7 +577,8 @@ void ReviewerView::showQuestion()
     }
 
     m_showingAnswer = false;
-    m_showAnswer->setVisible(true);
+    m_showAnswerRow->setVisible(true);
+    m_ratingRow->setVisible(false);
     for (auto *button : m_ease) {
         button->setVisible(false);
     }
@@ -160,7 +593,8 @@ void ReviewerView::showAnswer()
         return;
     }
     m_showingAnswer = true;
-    m_showAnswer->setVisible(false);
+    m_showAnswerRow->setVisible(false);
+    m_ratingRow->setVisible(true);
     setCardDocument(m_rendered.answerHtml, m_rendered.css, m_current.templateOrd);
 
     for (int rating = 0; rating < 4; ++rating) {
@@ -202,12 +636,14 @@ void ReviewerView::answer(int rating)
 
 void ReviewerView::showCongrats()
 {
-    m_showAnswer->setVisible(false);
+    m_showAnswerRow->setVisible(false);
+    m_ratingRow->setVisible(false);
     for (auto *button : m_ease) {
         button->setVisible(false);
     }
     m_timer.stop();
     m_timerLabel->clear();
+    m_timerIcon->setVisible(false);
     m_status->setText(QStringLiteral("全部完成：本次复习 %1 张").arg(m_answeredCount));
     setCardDocument(QStringLiteral(
                         "<div style=\"text-align:center;margin-top:48px;font-size:22px\">本次复习完成</div>"
@@ -218,38 +654,59 @@ void ReviewerView::showCongrats()
 
 void ReviewerView::setCardDocument(const QString &bodyHtml, const QString &css, uint32_t ord)
 {
-    QString html = QStringLiteral("<!doctype html><html><head><meta charset=\"utf-8\">"
-                                  "<base href=\"http://%1/\">")
-                       .arg(mediaVirtualHost());
+    const bool dark = nightModeActive();
+    const QString htmlClass = dark
+        ? QStringLiteral(" class=\"night-mode nightMode\" data-bs-theme=\"dark\"")
+        : QString();
+    QString bodyClasses = QStringLiteral("card card%1").arg(ord + 1);
+    if (dark) {
+        // Both spellings are in the wild: current Anki uses nightMode on the
+        // card/body, older templates and some shared decks use night_mode.
+        bodyClasses += QStringLiteral(" nightMode night_mode");
+    }
+
+    QString html = QStringLiteral("<!doctype html><html%1><head><meta charset=\"utf-8\">"
+                                  "<base href=\"http://%2/\">")
+                       .arg(htmlClass, mediaVirtualHost());
     if (!css.isEmpty()) {
         html += QStringLiteral("<style>") + css + QStringLiteral("</style>");
     }
-    html += QStringLiteral("</head><body class=\"card card%1\"><div id=\"qa\">").arg(ord + 1);
+    html += QStringLiteral("<style>") + cardPageStyle() + QStringLiteral("</style>");
+    html += QStringLiteral("</head><body class=\"%1\">").arg(bodyClasses);
+    if (dark) {
+        html += QStringLiteral("<script>") + QString::fromLatin1(kForceDarkScript)
+                + QStringLiteral("</script>");
+    }
+    html += QStringLiteral("<div id=\"qt-stage\"><div id=\"qa\">");
     html += bodyHtml;
-    html += QStringLiteral("</div></body></html>");
+    html += QStringLiteral("</div></div>");
+    if (dark) {
+        html += QStringLiteral("<script>") + QString::fromLatin1(kForceDarkElementsScript)
+                + QStringLiteral("</script>");
+    }
+    html += QStringLiteral("<script>") + QString::fromLatin1(kSoundTagScript)
+            + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }
 
 void ReviewerView::updateCounts(const QueuedCards &queued)
 {
-    QString today;
-    if (!m_todayString.isEmpty()) {
-        today = QStringLiteral(" · %1").arg(m_todayString);
-    }
-    m_status->setText(QStringLiteral("新 %1 · 学 %2 · 复习 %3 · 已答 %4%5")
+    m_status->setText(QStringLiteral("新 %1 · 学习中 %2 · 待复习 %3 · 已答 %4")
                           .arg(queued.newCount)
                           .arg(queued.learningCount)
                           .arg(queued.reviewCount)
-                          .arg(m_answeredCount)
-                          .arg(today));
+                          .arg(m_answeredCount));
+    m_status->setToolTip(m_todayString);
 }
 
 void ReviewerView::updateTimerLabel()
 {
     if (!m_questionTime.isValid()) {
         m_timerLabel->clear();
+        m_timerIcon->setVisible(false);
         return;
     }
+    m_timerIcon->setVisible(true);
     m_timerLabel->setText(QStringLiteral("耗时 %1 秒").arg(m_questionTime.elapsed() / 1000));
 }
 

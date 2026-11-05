@@ -60,23 +60,27 @@ Step "cmake build -> anki-qt.exe + anki-qt-smoke.exe"
 & cmake --build $Build --target anki-qt anki-qt-smoke
 if ($LASTEXITCODE -ne 0) { throw "cmake build failed with $LASTEXITCODE" }
 
-# Freshness: ninja prints "no work to do" as easily as it rebuilds, and a dist
-# made from last run's binaries would still look complete. Each exe is compared
-# against the sources that actually go into it - a tools/ edit must not mark
-# anki-qt.exe stale, or the gate is red on a correctly rebuilt tree.
-# tests/ is out of scope: test binaries are not packaged.
-$shared = @(Get-ChildItem -Recurse -File -Include *.cpp, *.h, *.hpp -Path src) + @(Get-Item CMakeLists.txt)
-$exeSources = @(
-    [pscustomobject]@{ Exe = "$Build/anki-qt.exe"; Sources = $shared },
-    [pscustomobject]@{ Exe = "$Build/anki-qt-smoke.exe"; Sources = @($shared + @(Get-ChildItem -Recurse -File -Include *.cpp -Path tools)) }
-)
-foreach ($target in $exeSources) {
-    $newestSource = ($target.Sources | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
-    $item = Get-Item $target.Exe
-    if ($item.LastWriteTime -lt $newestSource.LastWriteTime) {
-        throw "$($item.Name) ($($item.LastWriteTime)) is older than $($newestSource.FullName) ($($newestSource.LastWriteTime)) - stale artifact, rebuild it"
-    }
+# Freshness, asked of the build system itself: after the build above, ninja must have
+# nothing left to do for the two packaged targets. The mtime-vs-source-list version of
+# this gate was wrong: src/main.cpp is not an input of anki-qt-smoke.exe, so the B7
+# settings edit (2026-11-05 18:46) reded the gate on a tree ninja had just correctly
+# relinked. Ninja's graph knows each target's real inputs (headers, generated MOC, the
+# vendored WebView2 SDK), so it can answer per target. -n is a dry run: it prints the
+# commands it would run instead of running them.
+if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+    throw "ninja is not on PATH - run 'just package', which enters Launch-VsDevShell first."
 }
+Step "freshness: ninja must have no work left for the packaged targets"
+$dry = @(& ninja -C $Build -n anki-qt anki-qt-smoke 2>&1 | ForEach-Object { "$_" })
+# Flatten before matching. On an array, -notmatch is a *filter*: it returns the
+# elements that do not match, so the always-present "ninja: Entering directory" line
+# made this throw on a tree that had just printed "no work to do" (2026-11-05 19:38,
+# PACKAGE_EXIT=1 with the passing text quoted inside the failure message).
+$dryText = $dry -join "`n"
+if ($dryText -notmatch 'no work to do') {
+    throw ("ninja still has work for the packaged targets, so the exe about to be shipped is not current:`n{0}" -f $dryText)
+}
+Write-Host "  ninja: no work to do (anki-qt + anki-qt-smoke both current)"
 
 Step "assemble $Dist"
 if (Test-Path $Dist) { Remove-Item -Recurse -Force $Dist }

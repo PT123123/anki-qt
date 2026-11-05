@@ -29,7 +29,7 @@ probe: backend
 configure:
     {{devshell}} cmake -S . -B {{BUILD}} -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH={{QT}}
 
-# Compile the Qt shell and the four test binaries
+# Compile the Qt shell and every registered test binary
 compile:
     {{devshell}} cmake --build {{BUILD}}
 
@@ -82,16 +82,37 @@ check-card:
 check-e2e:
     {{devshell}} ctest --test-dir {{BUILD}} -R "window_e2e" --output-on-failure
 
+# Gate for the LAN sync v2 protocol core: recomputes docs/lan-sync/vectors.json with a
+# third implementation (C++), so it is the interop check between Python and Kotlin.
+check-lansync:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^lansync$" --output-on-failure
+
+# Gate for the LAN sync trust table (SPEC-v2 §4.5) and the pairing code book (§4.1):
+# on-disk sidecar semantics only, everything runs on a QTemporaryDir, so it never
+# touches a real collection.
+check-lansync-store:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "lansync_store" --output-on-failure
+
+# Gate for the pairing session orchestration (SPEC-v2 §4.1, both ends): mint a code,
+# run commit through both C++ halves, then assert both trust tables landed on the same
+# secret. Holds the one-shot boundary — the code is burned before the envelope is opened.
+check-lansync-pairing:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "lansync_pairing" --output-on-failure
+
 # Everything, including the windowed card gate
 check-all:
     {{devshell}} ctest --test-dir {{BUILD}} --output-on-failure
 
-# Everything that can fail offline
-verify: probe compile check check-backend check-card check-e2e
+# Everything that can fail offline. Deliberately *not* a hand-written list of
+# gates: `ir_card` / `card_ir_store` landed and `just verify` kept printing green
+# while skipping them, because verify enumerated the old four. Anything registered
+# with add_test() now runs, so a new gate cannot be forgotten by the entry point.
+verify: probe compile check-all check-layout
 
-# Launch the built app only; never falls back to building
-run:
-    $env:PATH = "{{QT}}/bin;" + $env:PATH; & "{{BUILD}}/anki-qt.exe"
+# Launch the built app only; never falls back to building. An optional
+# package path is passed through, so `just run deck.apkg` imports on startup.
+run *args:
+    $env:PATH = "{{QT}}/bin;" + $env:PATH; & "{{BUILD}}/anki-qt.exe" {{args}}
 
 # Assemble out/dist/anki-qt (Release) and prove it self-contained by running
 # anki-qt-smoke.exe from inside it with Qt's bin dir stripped from PATH.

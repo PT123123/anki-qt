@@ -2,15 +2,17 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMenu>
 #include <QMainWindow>
+#include <QPalette>
 #include <QProgressDialog>
 #include <QPushButton>
-#include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStandardPaths>
@@ -20,10 +22,10 @@
 
 #include "anki_backend.h"
 #include "browser.h"
-#include "card_host.h"
 #include "deckoptions.h"
 #include "editor.h"
 #include "reviewer.h"
+#include "settings.h"
 
 #include <memory>
 #include <thread>
@@ -53,6 +55,66 @@ QString collectionDir()
     return base;
 }
 
+/// Deck-browser styling. Colors follow the current palette so the light and
+/// dark themes stay coherent; nothing here touches the reviewer or browser.
+QString deckPageStyleSheet()
+{
+    const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+    const QString bg = dark ? QStringLiteral("#1b1e23") : QStringLiteral("#f4f5f7");
+    const QString surface = dark ? QStringLiteral("#24282f") : QStringLiteral("#ffffff");
+    const QString border = dark ? QStringLiteral("#333941") : QStringLiteral("#e3e6ea");
+    const QString text = dark ? QStringLiteral("#e7eaef") : QStringLiteral("#1f2933");
+    const QString muted = dark ? QStringLiteral("#98a1ad") : QStringLiteral("#7b8794");
+    const QString hover = dark ? QStringLiteral("#2e343c") : QStringLiteral("#eceff3");
+    const QString selected = dark ? QStringLiteral("#2b3d5c") : QStringLiteral("#e3edff");
+    const QString accent = dark ? QStringLiteral("#6c97ff") : QStringLiteral("#2f6fed");
+    const QString accentHover = dark ? QStringLiteral("#82a5ff") : QStringLiteral("#2560d8");
+    const QString danger = dark ? QStringLiteral("#ff8080") : QStringLiteral("#c0392b");
+    const QString tile = dark ? QStringLiteral("#2a2f37") : QStringLiteral("#f8f9fb");
+
+    return QStringLiteral(R"(
+#deckPage { background: %1; }
+#deckPage QFrame#topBar { background: %2; border: none; border-bottom: 1px solid %3; }
+#deckPage QLabel#pageTitle { color: %4; font-size: 22px; font-weight: 600; }
+#deckPage QLabel#pageSubtitle { color: %5; font-size: 12px; }
+#deckPage QFrame#deckPanel, #deckPage QFrame#detailPanel { background: %2; border: 1px solid %3; border-radius: 12px; }
+#deckPage QLabel#panelTitle { color: %5; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+#deckPage QListWidget#deckList { background: transparent; border: none; outline: 0; }
+#deckPage QListWidget#deckList::item { color: %4; padding: 11px 12px; margin: 1px 0; border-radius: 8px; }
+#deckPage QListWidget#deckList::item:hover { background: %6; }
+#deckPage QListWidget#deckList::item:selected { background: %7; color: %8; font-weight: 600; }
+#deckPage QLineEdit { background: %2; color: %4; border: 1px solid %3; border-radius: 8px; padding: 8px 10px; selection-background-color: %8; }
+#deckPage QLineEdit:focus { border-color: %8; }
+#deckPage QLabel#deckBadge { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 %8, stop:1 %9); color: #ffffff; border-radius: 14px; font-size: 24px; font-weight: 600; }
+#deckPage QLabel#deckTitle { color: %4; font-size: 26px; font-weight: 600; }
+#deckPage QLabel#deckHint { color: %5; font-size: 13px; }
+#deckPage QFrame#statTile { background: %11; border: 1px solid %3; border-radius: 10px; }
+#deckPage QLabel#statValue { color: %4; font-size: 24px; font-weight: 600; }
+#deckPage QLabel#statLabel { color: %5; font-size: 12px; }
+#deckPage QFrame#divider { background: %3; border: none; min-height: 1px; max-height: 1px; }
+#deckPage QPushButton#primary { background: %8; color: #ffffff; border: none; border-radius: 8px; padding: 10px 24px; font-weight: 600; }
+#deckPage QPushButton#primary:hover { background: %9; }
+#deckPage QPushButton#primary:disabled { background: %3; color: %5; }
+#deckPage QPushButton#secondary { background: transparent; color: %4; border: 1px solid %3; border-radius: 8px; padding: 9px 16px; }
+#deckPage QPushButton#secondary:hover { background: %6; }
+#deckPage QPushButton#secondary:disabled { color: %5; border-color: %3; }
+#deckPage QPushButton#danger { background: transparent; color: %10; border: 1px solid %3; border-radius: 8px; padding: 9px 16px; }
+#deckPage QPushButton#danger:hover { border-color: %10; }
+#deckPage QPushButton#danger:disabled { color: %5; }
+)")
+        .arg(bg)
+        .arg(surface)
+        .arg(border)
+        .arg(text)
+        .arg(muted)
+        .arg(hover)
+        .arg(selected)
+        .arg(accent)
+        .arg(accentHover)
+        .arg(danger)
+        .arg(tile);
+}
+
 } // namespace
 
 class MainWindow : public QMainWindow
@@ -61,46 +123,172 @@ public:
     explicit MainWindow(AnkiBackend *backend, QWidget *parent = nullptr)
         : QMainWindow(parent), m_backend(backend)
     {
-        setWindowTitle(QStringLiteral("Anki Qt"));
+        setWindowTitle(QStringLiteral("anki-qt"));
         resize(900, 600);
+        SettingsDialog::applyTheme();
 
-        // page 0: deck browser (deck list + sample card pane)
+        // page 0: deck browser. Native Qt only: no WebView, no sample card.
         auto *browserPage = new QWidget(this);
+        browserPage->setObjectName(QStringLiteral("deckPage"));
+        browserPage->setStyleSheet(deckPageStyleSheet());
         auto *layout = new QVBoxLayout(browserPage);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(0);
 
-        auto *split = new QSplitter(Qt::Horizontal, browserPage);
-        m_decks = new QListWidget(split);
-        m_card = new CardHost(split);
-        m_card->setMediaDirectory(collectionDir() + QStringLiteral("/media"));
-        split->addWidget(m_decks);
-        split->addWidget(m_card);
-        split->setStretchFactor(0, 0);
-        split->setStretchFactor(1, 1);
-        layout->addWidget(split, 1);
+        auto *topBar = new QFrame(browserPage);
+        topBar->setObjectName(QStringLiteral("topBar"));
+        auto *topLayout = new QHBoxLayout(topBar);
+        topLayout->setContentsMargins(24, 14, 18, 14);
+        topLayout->setSpacing(10);
 
-        auto *row = new QWidget(browserPage);
-        auto *rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(6, 6, 6, 6);
-        m_newName = new QLineEdit(row);
-        m_newName->setPlaceholderText(QStringLiteral("新牌组名"));
-        m_add = new QPushButton(QStringLiteral("新建牌组"), row);
-        m_import = new QPushButton(QStringLiteral("导入 apkg"), row);
+        auto *titleColumn = new QVBoxLayout;
+        titleColumn->setSpacing(2);
+        auto *pageTitle = new QLabel(QStringLiteral("牌组"), topBar);
+        pageTitle->setObjectName(QStringLiteral("pageTitle"));
+        m_pageSubtitle = new QLabel(topBar);
+        m_pageSubtitle->setObjectName(QStringLiteral("pageSubtitle"));
+        titleColumn->addWidget(pageTitle);
+        titleColumn->addWidget(m_pageSubtitle);
+        topLayout->addLayout(titleColumn);
+        topLayout->addStretch(1);
+
+        m_import = new QPushButton(QStringLiteral("导入 apkg"), topBar);
+        m_import->setObjectName(QStringLiteral("secondary"));
+        m_import->setCursor(Qt::PointingHandCursor);
         m_import->setToolTip(QStringLiteral("把 .apkg/.colpkg 牌组包导入当前牌库"));
-        m_export = new QPushButton(QStringLiteral("导出备份"), row);
+        m_export = new QPushButton(QStringLiteral("导出备份"), topBar);
+        m_export->setObjectName(QStringLiteral("secondary"));
+        m_export->setCursor(Qt::PointingHandCursor);
         m_export->setToolTip(QStringLiteral("全库导出为 .apkg（含调度与媒体）"));
-        m_browse = new QPushButton(QStringLiteral("浏览卡片"), row);
-        m_browse->setToolTip(QStringLiteral("搜索并预览所有卡片"));
-        m_addNote = new QPushButton(QStringLiteral("添加卡片"), row);
+        m_settings = new QPushButton(QStringLiteral("设置"), topBar);
+        m_settings->setObjectName(QStringLiteral("secondary"));
+        m_settings->setCursor(Qt::PointingHandCursor);
+        topLayout->addWidget(m_import);
+        topLayout->addWidget(m_export);
+        topLayout->addWidget(m_settings);
+        layout->addWidget(topBar);
+
+        auto *body = new QWidget(browserPage);
+        auto *bodyLayout = new QHBoxLayout(body);
+        bodyLayout->setContentsMargins(18, 18, 18, 18);
+        bodyLayout->setSpacing(16);
+
+        auto *deckPanel = new QFrame(body);
+        deckPanel->setObjectName(QStringLiteral("deckPanel"));
+        deckPanel->setMinimumWidth(250);
+        deckPanel->setMaximumWidth(320);
+        auto *deckLayout = new QVBoxLayout(deckPanel);
+        deckLayout->setContentsMargins(12, 14, 12, 12);
+        deckLayout->setSpacing(8);
+
+        auto *deckHeading = new QLabel(QStringLiteral("我的牌组"), deckPanel);
+        deckHeading->setObjectName(QStringLiteral("panelTitle"));
+        deckLayout->addWidget(deckHeading);
+
+        m_decks = new QListWidget(deckPanel);
+        m_decks->setObjectName(QStringLiteral("deckList"));
+        m_decks->setFrameShape(QFrame::NoFrame);
+        m_decks->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_decks->setSelectionMode(QAbstractItemView::SingleSelection);
+        deckLayout->addWidget(m_decks, 1);
+
+        auto *newDeckRow = new QHBoxLayout;
+        newDeckRow->setSpacing(6);
+        m_newName = new QLineEdit(deckPanel);
+        m_newName->setPlaceholderText(QStringLiteral("输入牌组名…"));
+        m_add = new QPushButton(QStringLiteral("新建"), deckPanel);
+        m_add->setObjectName(QStringLiteral("secondary"));
+        m_add->setCursor(Qt::PointingHandCursor);
+        newDeckRow->addWidget(m_newName, 1);
+        newDeckRow->addWidget(m_add);
+        deckLayout->addLayout(newDeckRow);
+
+        auto *detailPanel = new QFrame(body);
+        detailPanel->setObjectName(QStringLiteral("detailPanel"));
+        auto *detailLayout = new QVBoxLayout(detailPanel);
+        detailLayout->setContentsMargins(32, 28, 32, 24);
+        detailLayout->setSpacing(10);
+
+        auto *heroRow = new QHBoxLayout;
+        heroRow->setSpacing(16);
+        m_deckBadge = new QLabel(QStringLiteral("—"), detailPanel);
+        m_deckBadge->setObjectName(QStringLiteral("deckBadge"));
+        m_deckBadge->setAlignment(Qt::AlignCenter);
+        m_deckBadge->setFixedSize(56, 56);
+        auto *heroText = new QVBoxLayout;
+        heroText->setSpacing(4);
+        m_detailTitle = new QLabel(QStringLiteral("选择一个牌组"), detailPanel);
+        m_detailTitle->setObjectName(QStringLiteral("deckTitle"));
+        m_detailTitle->setWordWrap(true);
+        m_detailHint = new QLabel(
+            QStringLiteral("从左侧选择牌组，双击或点「开始复习」进入学习。"), detailPanel);
+        m_detailHint->setObjectName(QStringLiteral("deckHint"));
+        m_detailHint->setWordWrap(true);
+        heroText->addWidget(m_detailTitle);
+        heroText->addWidget(m_detailHint);
+        heroRow->addWidget(m_deckBadge);
+        heroRow->addLayout(heroText, 1);
+        detailLayout->addLayout(heroRow);
+
+        auto *divider = new QFrame(detailPanel);
+        divider->setObjectName(QStringLiteral("divider"));
+        detailLayout->addSpacing(8);
+        detailLayout->addWidget(divider);
+        detailLayout->addSpacing(8);
+
+        auto *statsLayout = new QHBoxLayout;
+        statsLayout->setSpacing(12);
+        auto addStat = [&](const QString &label, QLabel **value) {
+            auto *tile = new QFrame(detailPanel);
+            tile->setObjectName(QStringLiteral("statTile"));
+            auto *tileLayout = new QVBoxLayout(tile);
+            tileLayout->setContentsMargins(16, 12, 16, 12);
+            tileLayout->setSpacing(2);
+            *value = new QLabel(QStringLiteral("—"), tile);
+            (*value)->setObjectName(QStringLiteral("statValue"));
+            auto *keyLabel = new QLabel(label, tile);
+            keyLabel->setObjectName(QStringLiteral("statLabel"));
+            tileLayout->addWidget(*value);
+            tileLayout->addWidget(keyLabel);
+            statsLayout->addWidget(tile, 1);
+        };
+        addStat(QStringLiteral("牌组总数"), &m_infoDeckCount);
+        addStat(QStringLiteral("新卡"), &m_countNew);
+        addStat(QStringLiteral("学习中"), &m_countLearning);
+        addStat(QStringLiteral("待复习"), &m_countReview);
+        detailLayout->addLayout(statsLayout);
+        detailLayout->addStretch(1);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(10);
+        m_startReview = new QPushButton(QStringLiteral("开始复习"), detailPanel);
+        m_startReview->setObjectName(QStringLiteral("primary"));
+        m_startReview->setCursor(Qt::PointingHandCursor);
+        m_addNote = new QPushButton(QStringLiteral("添加卡片"), detailPanel);
+        m_addNote->setObjectName(QStringLiteral("secondary"));
+        m_addNote->setCursor(Qt::PointingHandCursor);
         m_addNote->setToolTip(QStringLiteral("新建一张卡片"));
-        rowLayout->addWidget(m_newName, 1);
-        rowLayout->addWidget(m_add);
-        rowLayout->addWidget(m_addNote);
-        rowLayout->addWidget(m_import);
-        rowLayout->addWidget(m_export);
-        rowLayout->addWidget(m_browse);
-        layout->addWidget(row);
+        m_browse = new QPushButton(QStringLiteral("浏览卡片"), detailPanel);
+        m_browse->setObjectName(QStringLiteral("secondary"));
+        m_browse->setCursor(Qt::PointingHandCursor);
+        m_browse->setToolTip(QStringLiteral("搜索并预览所有卡片"));
+        m_deckOptions = new QPushButton(QStringLiteral("牌组选项…"), detailPanel);
+        m_deckOptions->setObjectName(QStringLiteral("secondary"));
+        m_deckOptions->setCursor(Qt::PointingHandCursor);
+        m_delete = new QPushButton(QStringLiteral("删除牌组"), detailPanel);
+        m_delete->setObjectName(QStringLiteral("danger"));
+        m_delete->setCursor(Qt::PointingHandCursor);
+        actions->addWidget(m_startReview);
+        actions->addWidget(m_addNote);
+        actions->addWidget(m_browse);
+        actions->addWidget(m_deckOptions);
+        actions->addStretch(1);
+        actions->addWidget(m_delete);
+        detailLayout->addLayout(actions);
+
+        bodyLayout->addWidget(deckPanel);
+        bodyLayout->addWidget(detailPanel, 1);
+        layout->addWidget(body, 1);
 
         // page 1: reviewer
         m_reviewer = new ReviewerView(backend, this);
@@ -124,9 +312,17 @@ public:
                 refresh();
             }
         });
+        connect(m_startReview, &QPushButton::clicked, this, &MainWindow::startSelectedDeck);
+        connect(m_deckOptions, &QPushButton::clicked, this, &MainWindow::showDeckOptions);
+        connect(m_delete, &QPushButton::clicked, this, &MainWindow::deleteCurrentDeck);
         connect(m_browse, &QPushButton::clicked, this, [this]() {
             m_stack->setCurrentWidget(m_browser);
             m_browser->browse(QStringLiteral("deck:*"));
+        });
+        connect(m_settings, &QPushButton::clicked, this, [this, browserPage]() {
+            SettingsDialog dialog(this);
+            dialog.exec();
+            browserPage->setStyleSheet(deckPageStyleSheet());
         });
         connect(m_browser, &BrowserView::finished, this, [this]() {
             m_stack->setCurrentIndex(0);
@@ -134,10 +330,10 @@ public:
         m_decks->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_decks, &QListWidget::customContextMenuRequested,
                 this, &MainWindow::onDeckContextMenu);
+        connect(m_decks, &QListWidget::currentItemChanged, this,
+                [this](QListWidgetItem *, QListWidgetItem *) { updateDetail(); });
         connect(m_decks, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
-            if (m_reviewer->start(item->data(Qt::UserRole).toLongLong())) {
-                m_stack->setCurrentWidget(m_reviewer);
-            }
+            startDeck(item);
         });
         connect(m_reviewer, &ReviewerView::finished, this, [this]() {
             m_stack->setCurrentIndex(0);
@@ -157,27 +353,82 @@ public:
         });
 
         refresh();
-
-        m_card->setHtml(QStringLiteral(
-            "<!doctype html><meta charset=\"utf-8\">"
-            "<style>body{font-family:'Microsoft YaHei',sans-serif;margin:16px;color:#222}"
-            ".card{border:1px solid #ddd;border-radius:8px;padding:16px;max-width:520px}"
-            ".hint{color:#888;font-size:12px;margin-top:12px}</style>"
-            "<div class=\"card\"><div style=\"font-size:20px\">示例卡面</div>"
-            "<p>这块是 WebView2 渲染的内容区，真卡内容接上后端后替换这里。</p>"
-            "<div class=\"hint\">左边的牌组列表仍是 Qt Widgets。</div></div>"));
     }
 
 private:
+    qint64 selectedDeckId() const
+    {
+        QListWidgetItem *item = m_decks->currentItem();
+        return item ? item->data(Qt::UserRole).toLongLong() : 0;
+    }
+
+    void updateDetail()
+    {
+        QListWidgetItem *item = m_decks->currentItem();
+        const bool hasDeck = item != nullptr;
+        m_detailTitle->setText(hasDeck ? item->text() : QStringLiteral("还没有牌组"));
+        m_detailHint->setText(hasDeck
+            ? QStringLiteral("双击左侧牌组，或点「开始复习」进入学习。")
+            : QStringLiteral("在左下角输入名字，新建第一个牌组。"));
+        if (hasDeck && !item->text().isEmpty()) {
+            const QString name = item->text();
+            m_deckBadge->setText(name.left(name.at(0).isHighSurrogate() && name.size() > 1 ? 2 : 1));
+        } else {
+            m_deckBadge->setText(QStringLiteral("—"));
+        }
+        m_infoDeckCount->setText(QString::number(m_decks->count()));
+
+        QueuedCards queued;
+        bool countsKnown = false;
+        if (hasDeck) {
+            QString error;
+            // Selecting a deck sets it as the collection's current deck, which
+            // is also what double-clicking does; the counts then describe the
+            // queue the user is about to study.
+            if (m_backend->setCurrentDeck(item->data(Qt::UserRole).toLongLong(), &error)) {
+                queued = m_backend->getQueuedCards(1, false, &error);
+                countsKnown = error.isEmpty();
+            }
+        }
+        m_countNew->setText(countsKnown ? QString::number(queued.newCount) : QStringLiteral("—"));
+        m_countLearning->setText(countsKnown ? QString::number(queued.learningCount) : QStringLiteral("—"));
+        m_countReview->setText(countsKnown ? QString::number(queued.reviewCount) : QStringLiteral("—"));
+
+        m_startReview->setEnabled(hasDeck);
+        m_addNote->setEnabled(hasDeck);
+        m_browse->setEnabled(hasDeck);
+        m_deckOptions->setEnabled(hasDeck);
+        m_delete->setEnabled(hasDeck);
+    }
+
     void refresh()
     {
+        const qint64 previous = selectedDeckId();
+        m_decks->blockSignals(true);
+        m_decks->clear();
+
         QString error;
         const auto decks = m_backend->deckNames(&error);
-        m_decks->clear();
         for (const auto &deck : decks) {
-            QListWidgetItem *item = new QListWidgetItem(deck.name, m_decks);
+            auto *item = new QListWidgetItem(deck.name, m_decks);
             item->setData(Qt::UserRole, deck.id);
         }
+        if (m_decks->count() > 0) {
+            int row = 0;
+            for (int i = 0; i < m_decks->count(); ++i) {
+                if (m_decks->item(i)->data(Qt::UserRole).toLongLong() == previous) {
+                    row = i;
+                    break;
+                }
+            }
+            m_decks->setCurrentRow(row);
+        }
+        m_decks->blockSignals(false);
+
+        m_pageSubtitle->setText(QStringLiteral("共 %1 个牌组 · 双击牌组直接开始复习")
+                                    .arg(static_cast<int>(decks.size())));
+        updateDetail();
+
         if (!error.isEmpty()) {
             statusBar()->showMessage(QStringLiteral("读取牌组失败：%1").arg(error));
             return;
@@ -185,6 +436,39 @@ private:
         statusBar()->showMessage(QStringLiteral("牌组 %1 个 · backend %2")
                                      .arg(static_cast<int>(decks.size()))
                                      .arg(m_backend->buildhash()));
+    }
+
+    void startDeck(QListWidgetItem *item)
+    {
+        if (!item) {
+            return;
+        }
+        if (m_reviewer->start(item->data(Qt::UserRole).toLongLong())) {
+            m_stack->setCurrentWidget(m_reviewer);
+        }
+    }
+
+    void startSelectedDeck()
+    {
+        startDeck(m_decks->currentItem());
+    }
+
+    void showDeckOptions()
+    {
+        QListWidgetItem *item = m_decks->currentItem();
+        if (!item) {
+            return;
+        }
+        DeckOptionsDialog dialog(m_backend, item->data(Qt::UserRole).toLongLong(), this);
+        dialog.exec();
+    }
+
+    void deleteCurrentDeck()
+    {
+        QListWidgetItem *item = m_decks->currentItem();
+        if (item) {
+            deleteDeck(item);
+        }
     }
 
     void addDeck()
@@ -211,11 +495,14 @@ private:
             return;
         }
         QMenu menu(this);
+        QAction *studyAction = menu.addAction(QStringLiteral("开始复习"));
         QAction *removeAction = menu.addAction(QStringLiteral("删除牌组"));
         menu.addSeparator();
         QAction *optionsAction = menu.addAction(QStringLiteral("牌组选项…"));
         QAction *chosen = menu.exec(m_decks->viewport()->mapToGlobal(pos));
-        if (chosen == removeAction) {
+        if (chosen == studyAction) {
+            startDeck(item);
+        } else if (chosen == removeAction) {
             deleteDeck(item);
         } else if (chosen == optionsAction) {
             DeckOptionsDialog dialog(m_backend, item->data(Qt::UserRole).toLongLong(), this);
@@ -227,12 +514,14 @@ private:
     {
         const qint64 id = item->data(Qt::UserRole).toLongLong();
         const QString name = item->text();
-        const QMessageBox::StandardButton reply = QMessageBox::question(
-            this, QStringLiteral("删除牌组"),
-            QStringLiteral("删除「%1」及其所有卡片？此操作不可撤销。").arg(name),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (reply != QMessageBox::Yes) {
-            return;
+        if (SettingsDialog::confirmDeckDeletion()) {
+            const QMessageBox::StandardButton reply = QMessageBox::question(
+                this, QStringLiteral("删除牌组"),
+                QStringLiteral("删除「%1」及其所有卡片？此操作不可撤销。").arg(name),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (reply != QMessageBox::Yes) {
+                return;
+            }
         }
         QString error;
         if (!m_backend->removeDeck(id, &error)) {
@@ -244,25 +533,12 @@ private:
     }
 
 public:
-    ~MainWindow() override
+    /// Imports a package through the normal worker-thread path and shows the
+    /// progress dialog. Used by the import button and by the command line,
+    /// which passes a path so double-clicking an .apkg lands in the app.
+    void importPackage(const QString &path)
     {
-        // The window owns the worker thread; join before members die so the
-        // queued completion is dropped instead of touching dead state.
-        if (m_jobThread.joinable()) {
-            m_jobThread.join();
-        }
-    }
-
-private slots:
-    void importApkg()
-    {
-        if (m_jobThread.joinable()) {
-            return;
-        }
-        const QString path = QFileDialog::getOpenFileName(
-            this, QStringLiteral("导入 Anki 牌组包"), QString(),
-            QStringLiteral("Anki 牌组包 (*.apkg *.colpkg);;所有文件 (*)"));
-        if (path.isEmpty()) {
+        if (m_jobThread.joinable() || path.isEmpty()) {
             return;
         }
         QString error;
@@ -290,6 +566,42 @@ private slots:
                 }
             }, Qt::QueuedConnection);
         });
+    }
+
+    ~MainWindow() override
+    {
+        // The window owns the worker thread; join before members die so the
+        // queued completion is dropped instead of touching dead state.
+        if (m_jobThread.joinable()) {
+            m_jobThread.join();
+        }
+    }
+
+    /// Opens the reviewer on deckId. Reached from the command line
+    /// (`--review <deck id>`), which gives a deterministic way to land on a
+    /// card without driving the UI.
+    bool startReview(qint64 deckId)
+    {
+        if (!m_reviewer->start(deckId)) {
+            return false;
+        }
+        m_stack->setCurrentWidget(m_reviewer);
+        return true;
+    }
+
+private slots:
+    void importApkg()
+    {
+        if (m_jobThread.joinable()) {
+            return;
+        }
+        const QString path = QFileDialog::getOpenFileName(
+            this, QStringLiteral("导入 Anki 牌组包"), QString(),
+            QStringLiteral("Anki 牌组包 (*.apkg *.colpkg);;所有文件 (*)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        importPackage(path);
     }
 
     void exportApkg()
@@ -365,13 +677,24 @@ private:
     ReviewerView *m_reviewer = nullptr;
     BrowserView *m_browser = nullptr;
     QListWidget *m_decks = nullptr;
-    CardHost *m_card = nullptr;
+    QLabel *m_pageSubtitle = nullptr;
+    QLabel *m_detailTitle = nullptr;
+    QLabel *m_detailHint = nullptr;
+    QLabel *m_deckBadge = nullptr;
+    QLabel *m_infoDeckCount = nullptr;
+    QLabel *m_countNew = nullptr;
+    QLabel *m_countLearning = nullptr;
+    QLabel *m_countReview = nullptr;
     QLineEdit *m_newName = nullptr;
     QPushButton *m_add = nullptr;
     QPushButton *m_import = nullptr;
     QPushButton *m_export = nullptr;
     QPushButton *m_browse = nullptr;
     QPushButton *m_addNote = nullptr;
+    QPushButton *m_settings = nullptr;
+    QPushButton *m_startReview = nullptr;
+    QPushButton *m_deckOptions = nullptr;
+    QPushButton *m_delete = nullptr;
     QTimer *m_progressTimer = nullptr;
     QProgressDialog *m_progressDialog = nullptr;
     std::thread m_jobThread;
@@ -400,6 +723,19 @@ int main(int argc, char *argv[])
 
     MainWindow window(backend.get());
     window.show();
+
+    const QStringList arguments = app.arguments();
+    if (arguments.size() > 2 && arguments.at(1) == QLatin1String("--review")) {
+        bool ok = false;
+        const qint64 deckId = arguments.at(2).toLongLong(&ok);
+        if (ok) {
+            QTimer::singleShot(0, &window, [&window, deckId]() { window.startReview(deckId); });
+        }
+    } else if (arguments.size() > 1 && QFileInfo::exists(arguments.at(1))) {
+        const QString package = arguments.at(1);
+        QTimer::singleShot(0, &window, [&window, package]() { window.importPackage(package); });
+    }
+
     const int result = app.exec();
     backend->shutdown();
     return result;

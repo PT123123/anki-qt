@@ -34,6 +34,257 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-05 23:1x:** Qoder agent 按用户「有没有设计意识」的反馈，把复习页从「上下两条通栏 + 四个角落
+  各放一个控件」改成**居中阅读列 + 悬浮控制台**。
+  ① **卡片垂直居中**：`setCardDocument` 在 `#qa` 外包一层 `#qt-stage`（flex column，
+  `min-height: calc(100vh - 40px)`），`#qa` 用上下 `margin:auto` 居中；内容比视口高时 auto margin
+  自动退化为 0，长卡仍从顶部开始滚动，不会裁掉开头。上一版卡片贴在顶部、下方一大片空。
+  ② **控制台**：删掉通栏 `QFrame#reviewBar`，换成居中的 `QFrame#reviewDock`（最大 760px、圆角 14、
+  surface 底 + 1px 描边 + 柔和阴影）。里面两行：meta 行（左计数，右时钟 + 耗时 + 撤销/更多两颗
+  30px 圆图标按钮）和动作行（`显示答案` 320×46；答后换成四颗等宽 46px 评级纸片，平分面板宽度）。
+  不再有点击目标孤零零落在 2545px 窗口的左右下角。
+  ③ **顶栏**：只保留左上返回 + 居中牌组名；`resizeEvent` 里按 `dockWidth = clamp(width-32, 320, 760)`
+  同时设置顶栏左右边距和 dock 宽度，使返回键与 dock 左边缘在同一条竖线上；右侧补 34px 平衡块，
+  让标题相对列居中而不是被返回键推偏。计时从顶栏移进 dock。
+  ④ **测试**：撤销/更多改成图标按钮后，`window_e2e` 改用 `objectName`（`reviewUndo` / `reviewMore`）
+  查找，其余「显示答案」「(1)~(4)」「已答」断言不动。`just check-all` = **10/10 门 100% 通过，
+  29.50 s**，`window_e2e` 9 个用例全 PASS。
+  ⑤ **证据**：问答题面 `%TEMP%\anki-shot4.png`；答案面用一次性环境变量触发 `showAnswer()` 拍过
+  （四颗等宽色块在 dock 内无裁切），拍完**已删除该开关并重编**。
+  本轮**没有** commit / push / 装机。
+
+- **2026-11-05 22:5x:** Qoder agent 按用户第二轮反馈再收一遍**复习页外壳**：返回键挪到左上角、
+  底栏按钮严格居中、补矢量图标、窗口标题改 `anki-qt`。
+  ① **顶栏**（新 `QFrame#reviewTop`）：左上角 34×34 圆形 `←` 返回键（tooltip / accessible name
+  保留「返回」，不再占底栏），中间牌组名（`start()` 从 `deckNames()` 查，查不到回落「复习」），
+  右侧时钟图标 + 耗时。卡片区因此比上一版少 40px 高，视觉上不再像「底栏挂着一排控件」。
+  ② **底栏**改 1/0/1 三列 `QGridLayout`：左计数、中间「显示答案 / 四颗评级」、右撤销 + 更多。
+  两侧 stretch 相等，所以中间那组是**几何居中**，不会因为左右宽度不同偏几像素；评级按钮改成
+  带色底的纸片（红/橙/绿/蓝，深色下文字提亮），高度 40px。
+  ③ **图标**：不再用 `QStyle` 自带位图，`glyphPixmap()` 用 QPainter 在 2× 画返回 / 撤销 / 更多 /
+  时钟四种线稿，16–17px 下不发虚；`更多` 是 `setMenu()` 按钮，用
+  `QPushButton#reviewSecondary::menu-indicator { image:none; width:0 }` 去掉 Qt 自带的第二个小三角。
+  ④ **标题**：`MainWindow` 的 `setWindowTitle` 从「Anki Qt」改成「anki-qt」（`QSettings`
+  的组织/应用名没动，避免丢配置）。
+  ⑤ **实测**：`just check-all` = **10/10 门 100% 通过，22.19 s**；`window_e2e` 的 9 个用例全 PASS。
+  问答题面截图 `%TEMP%\anki-shot4.png`（2545×1356）；答案面用一次性环境变量触发 `showAnswer()`
+  拍过一张（四颗色块按钮居中，无裁切），拍完**已把该开关从源码删掉**再重编。
+  本轮**没有** commit / push / 装机。
+
+- **2026-11-05 22:35:** Qoder agent 按用户截图重做**复习页（B4）的视觉与交互**，并补第 8 个
+  `window_e2e` 用例。用户原话：「比例、黑暗模式，还有按键啥的，你自己再改一下」——原图里牌面
+  是白底 800px 纸片贴在浅色窗口正中、`[sound:xxx.mp3]` 原样当文字、底栏只有几颗小型灰按钮。
+  ① **暗色**：`ReviewerView` 按 `QApplication::palette()` 的 Window 亮度判明暗（阈值 128），
+  深色时给 `<html>` 加 `night-mode nightMode` + `data-bs-theme="dark"`、给 `<body>` 加
+  `nightMode night_mode`（对齐 `aqt/webview.py`/`aqt/theme.py` 的约定）；外层 html/body 补
+  palette 底色，800px 卡面居中成纸片而不是整窗白。**兜底**：模板没有 `night` 规则时（默认
+  notetype 的 `styling.css` 就没有），在 body 顶部跑脚本扫 `document.styleSheets` 的
+  `selectorText`，找不到就加 `qt-force-dark`，再由第二个脚本把亮背景（亮度 >170）和深文字
+  （亮度 <80）逐个元素改写——上一轮残留的白色 `div.kanjipopup` 条带就是这一步修掉的。
+  ② **音频**：`CardHost` 没有官方客户端那段 `[sound:]` 转换 JS，所以标签直接露出来。现在在
+  `#qa` 之后跑 TreeWalker，把每个 `[sound:name]` 换成 `<audio preload=none>` + 30px 圆形按钮，
+  点击播放/暂停，`ended` 复位；首个音频 `play().catch()` 不阻塞。
+  ③ **底栏**：`← 返回 (Esc)` + 紧凑状态「新 · 学习中 · 待复习 · 已答」（今天的学习时长挪进
+  tooltip）+ 居中的主按钮「显示答案 (空格)」（强调色、15px 粗体、11×38 padding）+ 答后换成
+  四颗 38px 高评级按钮（红/橙/绿/蓝描边，`ease0..3`）+ 计时 + 撤销 / 更多（次要按钮），
+  两端 stretch 让主按钮真正居中；整栏是 `QFrame#reviewBar` 的 surface 色 + 上边框。
+  ④ **入口**：`main()` 新增 `--review <deckId>`，`MainWindow::startReview(deckId)` 直接落到
+  复习页，取证不需要模拟点表。新增 `tst_window_e2e::reviewerRendersSoundTagsAndNightModeClasses`：
+  同一张卡在浅色下断言 `false,false,1,false,false`（无 night 类、无 force-dark、1 颗音频按钮、
+  DOM 里没有 `[sound:` 原文），切深色 palette + 点显示答案后断言 `true,true,1,false,true`；
+  `PaletteGuard` 保证用例结束恢复全局调色板。
+  ⑤ **实测**：`just check-all` = **10/10 门 100% 通过，33.24 s**；`just verify` 里
+  `check-layout` 10 passed / 3 passed / 1 doc-test passed。`window_e2e` 的 8 个用例全 PASS
+  （junit XML 读出，不走管道 stdout）。证据图 `%TEMP%\anki-shot4.png`（2545×1356，`PrintWindow`
+  抓的深色复习页，含圆形播放键与居中主按钮）。答案侧四颗评级键由门验证，**没有**再拍像素图。
+  本轮**没有** commit / push / 装机。
+
+- **2026-11-05 22:3x:** Qoder agent 对导入结果做**只读回读**，补齐上一条的「还没看卡片」这一半。
+  把运行中程序占用的 `collection.anki2` 复制成临时快照（`%TEMP%/anki-col-snap`）后用 Python 直读：
+  ① `decks` 表 **51 行**，`cards` 合计 **29,639**（与导入前 `cards` 计数一致）；按牌组抽样：
+   日语::Japanese V2K 3974、日语::标日初级(假名到中文)新背 2082、JLPT NEW-N1-核心 3662、
+   日语::原子::Core2.3k v3 1972、正在::Kaishi 1.5k 1500 等；父牌组（如「日语」「NEW-JLPT」）本身
+   计数为 0，卡片都挂在叶子牌组上，和 Anki 的存储模型一致。
+  ② `notetypes` **27 种**（Basic / 问答题 / 填空题 / JLPT-NEW / Kaishi 1.5k / Japanese (Furigana1,
+   Kanji2 V2K) 等），`fields` 表与之一一可解。
+  ③ 抽样 note 内容正常：`私 | わたし | I (polite, general)`、`具 | ⓪①`、`する | する | to do`，
+   字段分隔符/HTML 都没有被导入打乱。
+  ④ 列表里 `日语::自制` 的双冒号做过像素级确认（15× 最近邻放大，CJK 字体下两个 `:` 的点对会并成
+   两条横杠，不是单冒号）：后端 `get_all_deck_names` 已把 `\x1f` 换成 `::`，Qt 侧无需再改。
+  本轮仍是只读；完成框留给用户自己关，未点任何 UI，**没有** commit。
+
+- **2026-11-05 22:2x:** Qoder agent 给主窗口补**命令行导入**，并用真实牌组包做了一次端到端导入。
+  `src/main.cpp` 把导入逻辑抽成 `MainWindow::importPackage(path)`（按钮与命令行共用同一条工作线程 +
+  进度对话框路径）；`main()` 发现 `argv[1]` 是存在的文件就 `QTimer::singleShot(0, …)` 调它；
+  `justfile` 的 `run` 改成 `run *args`，所以 `just run deck.apkg` 可用。
+  ① **实测数据**：`work/import-src/collection-20261105.colpkg`（830 MB）→ 完成框回读
+  **新增 25046 · 更新 0 · 重复 0 · 其他 0**；牌组页 **51 个牌组**（日语:自制、日语:语法、
+  JLPT-NEW 等）；媒体目录 38,592 个文件 / 880 MB；`collection.anki2` 17 MB（WAL 同期 17 MB）。
+  ② **通道**：导入在 UI 线程外跑，进度对话框全程可响应；完成后 `refresh()` 先刷新牌组再弹完成框。
+  两张证据图由 `PrintWindow` 分别拍完成框与主窗口（导入期间未做任何点击自动化）。
+  ③ **边界**：这次只证明了牌组与计数列表加载；导入后的牌组还没逐个点开看卡片（完成框是模态的，
+  留在屏幕上给用户自己关）。复习页仍走 WebView2，理由见上一条。
+  本轮**没有** commit，**没有**装机。
+
+- **2026-11-05 22:0x:** Qoder agent 重做**主窗口（B1 牌组浏览器）**：删掉 WebView2 示例卡面，改成
+  纯原生 Qt 界面；`src/main.cpp` 现在是「顶栏 + 牌组侧栏 + 牌组详情」三段式，页面根节点
+  `#deckPage` **不再创建 `CardHost`**。左侧牌组列表保留双击进复习、右键菜单（开始复习 / 删除 / 牌组选项）；
+  右侧详情显示牌组首字徽标、牌组名、四个统计块（牌组总数 / 新卡 / 学习中 / 待复习）、主次操作按钮
+  （开始复习 / 添加卡片 / 浏览卡片 / 牌组选项 / 删除）。样式表按当前 palette 亮度生成明暗两套颜色，
+  设置里改主题后关闭对话框会即时重刷。
+  ① **计数语义**：选中牌组会调用 `setCurrentDeck` 再 `getQueuedCards(1,false)`，统计的是该牌组的
+  到期队列；这与双击进复习时设置当前牌组一致。后端报错时统计块显示 `—`，不弹窗打断浏览。
+  ② **证据**：`just compile` 后启动，`PrintWindow(hwnd, hdc, 2)` 实拍 916×639（深色，用户 `theme=dark`）；
+  临时把主题切成 `light` 再拍一张确认浅色配色，随后把注册表值恢复为 `dark`。
+  ③ **门禁**：`just verify` 全绿 **10/10 passed、`Total = 32.49 sec`**；`check-layout` 10+3+1 通过。
+  ④ **还没换的 WebView 面**：`ReviewerView`（复习页）和 `BrowserView` 的预览条仍是 `CardHost`。
+  原因是运行时没有 IR 产线（编译器是离线 headless Chromium，见 `docs/native-card-render/PLAN.md` §0），
+  `CardIrStore` 的回落契约仍指向 WebView；等 IR 编译接线完成后再切。主窗口这一页现在已经完全没有 WebView。
+  本轮**没有** commit，**没有**装机。
+
+- **2026-11-05 21:1x:** Qoder agent 落 **B8 第四刀：配对会话编排（§4.1 双端，C++）+ 第 10 道 CTest 门**。
+  新建 `src/lansync_pairing.{h,cpp}`（`PeerInfo` 编解码 + `PairingSession` 的 `begin` / `makeCommit` /
+  `finishCommit` / `handleCommit`）、`tests/tst_lansync_pairing.cpp`（门名 `lansync_pairing`）；
+  `CMakeLists.txt` 仍然追加式（只往 `anki_lansync` 源列表加一行、末尾加门）；`justfile` 加
+  `check-lansync-pairing`。这一刀**不碰网络**：输入输出就是 §4.1 钉死的
+  `{"pair_code","peer_info","envelope"}` / `{"peer_info","envelope"}`，§5 的 HTTP 与 429 限流另做。
+  ① **读数**：`-o rep_pairing.xml,junitxml` 回读 `tests=11 failures=0 skipped=0`
+  （11 槽 = init + cleanup + **9 条真用例**，名字带 `control` 的 1 条）；
+  `just verify` 复跑 **10/10 passed、`Total = 22.15 sec`**（`lansync_pairing` 0.57s，`check-layout` 10+3+1）。
+  ② **本刀的核心规矩**：`handleCommit` 里 `take()` 必须排在 `envelopeFromJson` / `openEnvelope` /
+  `parsePeerInfo` 之前。畸形信封、解不开的密文、缺 `device_id` 的 `peer_info` 都会把码烧掉，同码再来
+  正确报文只能得到 `pair_consumed`；错码则什么会话都不烧。反着写就是 §4.1 所说 20-bit 活码的**在线**穷举。
+  ③ **与桌面对齐的三处**：`added_via` 展示端 `pair`、输入端 `manual`（`engine.py:339-353` 的
+  `register_peer` + `_finish_pairing`，以及 sqlite `CASE WHEN added_via='manual'` 的粘住语义）；
+  `endpoints` 留空（对端地址只能从 socket 拿，`engine.py:340` 注释）；响应里的 `security_code` / `peer_id`
+  是桌面同样多给的本地字段，**输入端不采信**——SPEC 钉死的形状只有 `peer_info` + `envelope`。
+  ④ **首跑即绿，所以红腿离树自证**：把 `lansync_pairing.cpp` 复制到
+  `%TEMP%\lansync-pairing-red\`，用 ninja 原样参数重编，临时对象换进 `anki_lansync.lib` 后链接测试：
+  control（逐字节相同，SHA-256 `a726c4f5…33b6` 与共享源文件相等）**11 槽 0 失败**；
+  mutant（把 `take()` 挪到解包成功之后）**11 槽 3 失败**，红的正是
+  `controlCommitBurnsTheCodeBeforeUnwrap` / `peerInfoWithoutDeviceIdBurnsTheCode` /
+  `malformedEnvelopeIsBadEnvelopeAndBurnsTheCode`；另两条与顺序无关的用例保持绿（排除「整条通道坏了」）。
+  事后回读共享源文件 SHA-256 仍为 `a726c4f5627ad8572eadce0470ddabef4af27fa5e66fe5c026c45595b69233b6`。
+  ⑤ **仍未做**：§5 HTTP 路由与状态码映射、§3 mDNS、§6.1 apkg 数据面、§6.2 hub、配对界面
+  （出码 / 扫码 / 安全码并排核对浮条）、§7 剩下的 `meta`/`sync_log`/`config`。
+  本轮**没有** commit，**没有**装机。已同步 `docs/lan-sync/CHANGELOG.md` 与 `README.md`。
+
+- **2026-11-05 21:2x:** Qoder agent 落 **B8 第三刀：配对码本（§4.1 服务端半边，C++）**。
+  新建 `src/lansync_paircodes.{h,cpp}`（`PairCodeBook`，并进已有的 `anki_lansync` 静态库），
+  覆盖 §4.1 的出码（6 位十进制 + 32B 贡献值）/ TTL 300s / 一次性消费 / 过期清扫；
+  **不含** `/pair/begin` 的 127.0.0.1 限制（那是传输层规矩，本层没有 socket）、§5 传输、§6 数据面、界面。
+  存储是独立 JSON 侧车 `pair_codes.json`，与 `trust.json` 分文件——配对成功那一瞬「消费码」和「写设备表」
+  是两条写路径，共用文件必然出现后写覆盖先写。
+  ① **读数**：`-o rep_store.xml,junitxml` 回读 `tests=34 failures=0 skipped=0`
+  （34 槽 = init + cleanup + **32 条真用例**：19 条互信表 + 13 条码本）。
+  `ctest --test-dir out/build` 复跑 **9/9 passed、Total = 20.23 sec**（`lansync_store` 1.50s，
+  `check-layout` 10+3+1 绿）。
+  ② **门的可红性（本轮新做的实测）**：这一刀第一次跑就全绿，没有现成红腿。于是照 ninja 原样的
+  编译/链接命令，把 `lansync_paircodes.cpp` 复制到 `%TEMP%\lansync-pair-red\` 后改一处比较符
+  （`take()` 的 `nowSecs > expiresAt` → `>=`），链临时 `tst_red.exe`，不碰 `out/build`：
+  control（逐字节相同的副本）**34 槽 0 失败**；mutant **34 槽 2 失败**，红的正是
+  `pairExpiryBoundaryIsStrictlyAfter` + `pairExpireKeepsCodeAtItsOwnExpiry`（两条「恰好落在
+  `expires_at` 上」的边界用例），其余一条没动。事后源文件 SHA-256 =
+  `0617d171a164b654c10bbe066d1fbbbf17b1851468042f2cc41411a077884d15`，与动手前相等。
+  ③ **行为与桌面逐行对齐**（`anki-desktop/lan_sync/store.py:267-284`）：错码/码不存在同一个
+  `pair_invalid`（不写盘、不泄露存在性）→ 已消费 `pair_consumed`（**先于**过期判断）→
+  `now > expires_at` 才 `pair_expired` 并删行（`now == expires_at` 仍有效）→ 否则**先落盘**
+  `consumed=true`，再交出贡献值。`take()` 只负责烧码；「先 take 再 unwrap」的调用顺序写在头注释里，
+  因为反过来就是 §4.1 说的在线穷举。
+  ④ **本端钉住的三处规格没写的地方**（照桌面行为，不新增规矩）：同码已有行时 `issue` 回
+  `code_exists` 而不是覆盖（桌面是主键冲突）；过期未清扫的行照样占着码；`generateCode()` 用拒绝采样
+  去掉 `2^32 % 10^6` 的取模偏置。已同步 `docs/lan-sync/CHANGELOG.md`。
+  本轮**没有** commit，**没有**往 `%LOCALAPPDATA%\Programs\anki-qt` 装机。
+
+- **2026-11-05 20:40:** Qoder agent 落 **B8 第二刀：互信表落盘（SPEC-v2 §4.5，C++）+ 第 9 道 CTest 门**。
+  新建 `src/lansync_store.{h,cpp}`（并进已有的 `anki_lansync` 静态库）、`tests/tst_lansync_store.cpp`
+  （门名 `lansync_store`）；`CMakeLists.txt` 仍然**只在末尾追加**；`justfile` 追加 `check-lansync-store`，
+  并把 `check-lansync` 的选择器收紧成 `-R "^lansync$"`——`-R lansync` 会把 store 门一起捞进来，
+  两道门的读数从此互相污染，看不出是谁红的。覆盖 §4.5 全部读写规矩（换 IP **不重置** `paired`/`first_seen`、
+  `endpoints` 新地址在前且封顶 8、`manual` 来历粘住、重装只贴 `superseded_by` **不自动折叠**、
+  损坏绝不报成空表）；**不含** §5 传输 / §6 apkg 数据面与 hub / §3 mDNS / 界面。
+  ① **读数**：`-o rep.xml,junitxml` 回读 `tests=21 failures=0`（21 槽 = init + cleanup + 19 条真用例）；
+  `just verify` 复跑 **9/9 passed、Total Test time (real) = 22.84 sec**（cargo dev 重链 37.00s，
+  `check-layout` 10+3+1 绿，`anki-probe` PASS）；`ctest --test-dir out/build -N` 现列 9 道。
+  ② **红腿是真红出来的**：第一次跑 19 槽**红 2 条**，回读规格后确认**两条都是我的期望写错、实现没错**——
+  一条是我自己的封顶算术前后矛盾（11 个地址封顶 8，被挤掉的是最旧的 0/1/2 三个，我却断言 `10.0.0.2` 还在）；
+  另一条是我把「重复报告同一个地址不许挪到队首」当成 §4.5 的要求，而 §4.5 那两行**只写了「新地址在前、最多
+  留 8 个」**，重复怎么排规格没写。处理：改测试，并把重复地址排序**显式钉成本端选择（LRU）**，注释与
+  `LAN-SYNC.md` 都写明「这不是规格原文」。这一步的判别只有一条依据——回读 SPEC，不是我的直觉。
+  ③ **密钥的存放位置**：权威桌面 `anki-desktop/lan_sync/store.py:35` 把它单独放进 `device_secrets` 表，
+  理由写在它的文件头里（`store.py:3`：任何 `/devices` 响应都不带密钥；删设备时 `store.py:191` 连密钥一起删）。
+  本刀照抄这个意图：密钥**不进设备行**，
+  改放顶层 `secrets` 段；门 `secretIsNotStoredInADeviceRow` 读的是**磁盘字节**，并带一条正腿
+  （手工把 `secret_hex` 塞回设备行，检查器必须认出来——没这条，`!contains("secret")` 可能只是我筛错了字段名）；
+  `removePeerTakesTheSecretWithIt` 钉「删设备连密钥一起删，别人的密钥不许连坐」，否则「取消配对」其实没取消。
+  ④ **与 §7 的偏离已声明**：§7 给桌面写的是 `<profile>/lansync/sync.db`（SQLite）。这一版是 JSON 侧车。
+  这张表**不参与跨端字节对账**（互操作由 `vectors.json` 管），所以换介质不影响协议；但代价写清楚：
+  **cppqt6 读不了 PyQt6 那份 `sync.db`**，两边配对历史各存各的，而真要统一介质就得给 dist 多带
+  `QtSql` + `plugins/sqldrivers/qsqlite.dll`。这是**口径问题**，没在竖切里自己换，已同步到
+  `docs/lan-sync/CHANGELOG.md` 等另一端表态。
+  本轮**没有** commit，**没有**往 `%LOCALAPPDATA%\Programs\anki-qt` 装机。
+
+- **2026-11-05 20:1x:** Qoder agent 落 **B8 第一刀：LAN sync v2 协议核心的第三份实现（C++）+ 互操作向量门**。
+  新建 `src/lansync.{h,cpp}`（`anki_lansync` 静态库）、`tests/tst_lansync.cpp`（门名 `lansync`，第 8 道 CTest 门）、
+  `docs/anki-qt/LAN-SYNC.md`；`CMakeLists.txt` **只在末尾追加**（不碰 `anki_core` 与 Codex 在改的
+  `add_executable(anki-qt …)`），`justfile` 追加 `check-lansync`。覆盖 SPEC-v2 §4.1 协商 / §4.2 信封 /
+  §4.6 向量 / §4.7 配对二维码票据；**不含**传输（§5）、信任表（§4.5）、apkg 数据面（§6.1）、hub（§6.2）、
+  mDNS（§3）、界面。AES-256-GCM 走 Windows CNG（`bcrypt.lib`），HKDF/HMAC/SHA-256 走 Qt，
+  **没引 OpenSSL、出包链没有新 dll**。
+  ① **读数**：`-o rep.xml,junitxml` 自己落文件 → `tests=21 failures=0`；`just verify` 复跑
+  **8/8 passed**（`lansync` 0.20s，其余七道 0.12–11.01s），`check-layout` 10+3+1 绿，`anki-probe` PASS。
+  ② **门的可红性实测**（不碰三方共享的权威文件，走重编）：ninja 原样吐出的编译/链接命令，只替换
+  `-DANKI_QT_LANSYNC_VECTORS` 指向的 JSON，产物落 `%TEMP%\lansync-redctrl\`。逐字节相同的副本
+  `21 passed, 0 failed`（先自证我的读写编码不撒谎），`kid` 末位改一个十六进制字符（3 处）→
+  **`19 passed, 2 failed`**，红的正是 `kidAndSecurityCodeMatchVectors()` + `sealedEnvelopeMatchesVectors()`。
+  两轮源码与命令完全一致，唯一变量是那份 JSON。回读 `docs/lan-sync/vectors.json` SHA-256
+  = `29E60BE86D064C6BAF1E18BA0C1E0879A5D46192CFEA3F1C5B3A3AB15951D431`，与动手前相等 → 权威文件未被改。
+  ③ **门内 7 条 `control*`**（每次绿都执行过）：AAD 分隔符参与认证（带一条正腿证明通道本来能解）、
+  密文搬路由解不开、时间戳窗外 301s 红/窗内 299s 绿、重放（含换 kid / 换 nonce / 窗口过期三条边界）、
+  kid 不匹配、定序不是装饰、密文翻 1 个 bit 检测。另有 `randomNonceIsActuallyRandom` 钉「nonce 留空真的随机」。
+  ④ **本轮踩到的取证坑**（都写进 `LAN-SYNC.md`）：PowerShell 在 byte[] 上找模式的循环 2 分钟没跑完、
+  烧 152s CPU，按 PID 杀掉（`vectors.json` 当时已复原，事后复核）；改文件用 `String.Replace` +
+  `[IO.File]::WriteAllText`（UTF-8 无 BOM），**不要** `Get-Content`+`Set-Content`（会把里面中文写坏）；
+  `-o rep.xml` 不带 `,junitxml` 时 QTest 落的是**文本**日志（扩展名骗人）；`BCRYPT_CHAINING_MODE` 是属性名、
+  `BCRYPT_CHAIN_MODE_GCM` 是值，写成 `BCRYPT_CHAINING_MODE_GCM` 直接 C2065。
+  本轮**没有** commit，**没有**往 `%LOCALAPPDATA%\Programs\anki-qt` 装机。
+
+- **2026-11-05 19:50:** Qoder agent 修 **C5 出包门的 C++ 侧新鲜度断言**（它自己假红两次）+ **入口门别再手写清单**，整链复跑绿。
+  ① **`just verify` 漏门**：`ir_card`/`card_ir_store` 落地后 verify 仍手写四道门的名单，**照印绿却跳过了两道**。
+  改成 `verify = probe compile check-all check-layout`——`check-all` 走 ctest，`add_test()` 注册的**全部**跑，
+  新门不可能再被入口漏掉。实测七道 CTest 门 19.04s、Rust `check-layout` 10+3+1 绿、整条 **1m10.665s**（冷 cargo +33s），
+  `anki-probe` PASS。规则同步进根 `AGENTS.md`（明写「verify 不得枚举单道门」）+ TESTING.md 新章节。
+  ② **旧 mtime 门把自己的正确构建判成失败**（19:30，`PACKAGE_EXIT=1`）：`src/main.cpp` 不是
+  `anki-qt-smoke.exe` 的输入，B7 在 18:46 改 `main.cpp` 后 ninja 已正确重链，门却报「产物过期」。
+  改成问构建系统本身：`ninja -C <build> -n anki-qt anki-qt-smoke` 必须回 `no work to do`（依赖图知道每颗 exe
+  真正的输入，`tools/` 改动不会把 `anki-qt.exe` 判旧）。**control 实录**：`touch tools/smoke_main.cpp` 后
+  smoke target 打 `[1/4] Automatic MOC … [4/4] Linking … anki-qt-smoke.exe`（throw），单独问 `anki-qt` 回
+  `no work to do`（放行）。
+  ③ **改完的新门自己又假红一次**（19:38，报错正文里明明白白带着 `ninja: no work to do`）：PS 里
+  `-notmatch` 左边是数组时是**筛选器**不是布尔，那句恒存在的 `ninja: Entering directory` 让 `if` 恒真。
+  先 `$lines -join "\`n"` 压成标量再匹配；两种输入都单独验过才敢接进链。
+  ④ 全量复跑（带 cargo，release 58.17s）：dist 32 文件 / **76,836,304 B = 73.3 MB**（比 15:29 那轮多 14,848 B，
+  全在 `anki-qt.exe`；`anki_cxx.dll` 仍是 31,951,872 B，**别拿 dist 总字节当 Rust 侧变没变的依据**）、
+  冒烟 `PASS`（`deck round-trip ok id=1793879000117`）、control 删 dll exit 2 / 删 `qwindows.dll` exit
+  `0xC0000409` 且最后一行为空（fastfail 前没机会写字节，这道门认退出码）、GUI `(pid 97924)`；
+  `just install -Target %TEMP%\anki-qt-inst-1930` → `anki-qt-5f07756-dirty-20261105-1945.zip`
+  **30,436,999 B = 29.0 MB**、sha256 `C34FDE9AB82EBB2C…EA70A`、解压件 32/32 逐文件一致、解压件冒烟 `PASS`、
+  装机位 `smoke PASS` + GUI `(pid 99128)`。**`buildhash` 第三次照旧印 `2ef2f7ca`**（19:43:12 确实重链过）。
+  ⑤ 清理门复验：这轮冒烟一共起 **5** 次，`%TEMP%` 里 `anki-qt-smoke-*` **目录数仍是 0**（只剩 5 对取证日志）；
+  `anki-qt-control-*` 目录也没留。**数残留要数目录**——glob `anki-qt-smoke-*` 会把 `.log` 一起算进来（我先数出「10」就是这个）。
+  ⑥ 机器上另有**不属于本轮**的 `anki-qt-smoke`（pid 82084，19:44:51，CPU 0s，映像路径已读不出）和 19:44:29 起的
+  `cargo.exe`：并发写者在这棵树上跑（判据=我这轮 5 次起跑的日志 ts 里没有 19:44:51），**没按镜像名杀别人的进程**。
+  文档同步：PACKAGING.md §2（两条新鲜度门 + 两次假红 + control 实录）/§3/§4/§5/§7/§8（「五道门」改七道）、
+  TESTING.md 门表与「入口门别再手写清单」、README 门表、根 `AGENTS.md` 路障。
+  **本轮没往 `%LOCALAPPDATA%\Programs\anki-qt` 装**（装机要点头），也没 commit。
+  下一处真实空缺（已核对，未动他人文件）：Card IR 渲染器**还没接线**——`src/card_ir_store.*` 在 `src/**` 里
+  **零调用者**，`add_executable(anki-qt WIN32 …)` 只链 `anki_core`（没链 `anki_ir`），IR 又由构建期 Node +
+  headless Chromium 产出。这条缝横跨两块看板且要动 `src/reviewer.cpp`（GLM）与 `CMakeLists.txt`（Codex dirty），
+  **先认领再动手**；真接了还要给 packaging 补 Qt6Svg + svg 插件的部署断言。
+
+
+- **2026-11-05 18:46:** Codex 完成 B7 设置对话框与入口：系统/浅色/深色主题、删除牌组确认开关，QSettings 持久化。`just compile` 成功；未跑测试或手动 GUI 验证，留待验证。
+
 - **2026-11-05 15:36:** Qoder agent 给 **C5 出包门补了第二条新鲜度断言（Rust 侧）**并整链复跑。
   起因：15:29 检查发现 `out/dist/anki_cxx.dll` 还是 11:51 那份，而 `backend/src/api.rs` 13:52 被 B9
   加了方法索引——那轮 `just package -SkipCargo` 复用共享 target-dir 的旧桥，C++ 照样重编，**冒烟全绿**
@@ -251,13 +502,31 @@
   实测 7 用例：牌组增删 / 调度渲染评分撤销旗帜暂停 / apkg 导出导入 / 浏览器列与搜索 / 牌组配置 /
   notetype 字段读取，`failures=0 skipped=0`）、`tst_api_index`（三方下标对账）、`tst_card_host`
   （真窗口 + DOM 读回，**不能离屏**）、**`tst_window_e2e`（C3：真窗口里进程内驱动 reviewer/browser，
-  8 用例 6–9 秒，见 `TESTING.md`）**；`proto_ground_truth.py`（Python 对照）。
+  8 用例 6–9 秒，见 `TESTING.md`）**、`tst_ir_card` + `tst_card_ir_store`（Card IR 与侧车存储）、
+  **`tst_lansync`（B8 第一刀：LAN sync v2 协议核心与 `docs/lan-sync/vectors.json` 逐字节对账，
+  21 槽 = 19 条用例（含 7 条 `control*`）、0.20 秒，见 `LAN-SYNC.md`）**、
+  **`tst_lansync_store`（B8 第二/三刀：互信表 §4.5 + 配对码本 §4.1 的读写规矩，34 槽 = 32 条用例
+  （19 条互信表 + 13 条码本，含 5 条名字带 `control` 的用例）、1.50 秒，整表跑在 `QTemporaryDir`）**；`proto_ground_truth.py`（Python 对照）。
+
+- `src/lansync.{h,cpp}`：**LAN sync v2 字节层**（§4.1 协商 / §4.2 信封 / §4.6 可复现 seal / §4.7 票据），
+  AES-256-GCM 走 Windows CNG，HKDF/HMAC/SHA 走 Qt，不引 OpenSSL。
+- `src/lansync_store.{h,cpp}`：**互信表 `TrustStore`**（§4.5）——JSON 侧车 + `QSaveFile` 原子替换，
+  损坏/版本不对一律报错（**绝不**报成空表），`paired`/`first_seen` 不被地址变更重置、`manual` 来历粘住、
+  重装只贴 `superseded_by` 不折叠；密钥不进设备行（对齐桌面 `device_secrets` 分表）。
+- `src/lansync_paircodes.{h,cpp}`：**配对码本 `PairCodeBook`**（§4.1 服务端半边）——6 位十进制出码 +
+  32B 贡献值、TTL 300s、一次性消费（`pair_invalid`/`pair_consumed`/`pair_expired`）、过期清扫；
+  独立 `pair_codes.json` 侧车，与互信表分文件。
 
 ### 构建（justfile）
 `backend`（cargo 编 cdylib）/ `configure`（cmake + Ninja + MSVC + Qt6.8.3）/ `compile` /
 `check`（proto_wire + api_index，离屏）/ `check-backend`（真 DLL，离屏）/ `check-card`（真窗口
-WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `check-all`（**5** 道门）/
-`verify`（`probe` + `compile` + 五道门）/ `run` / `package` / `install`。
+WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `check-ir` + `check-layout`（Card IR、
+Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN sync v2 协议核心与
+`docs/lan-sync/vectors.json` 逐字节对账，2026-11-05 20:1x，见 `LAN-SYNC.md`）**/
+**`check-lansync-store`（B8 第二/三刀：互信表 §4.5 与配对码本 §4.1 的落盘规矩，2026-11-05 21:2x，见 `LAN-SYNC.md`）**/
+`check-all`（**`ctest` 跑全部注册的门**；门数与名单以 `ctest --test-dir out/build -N` 为准，
+别在文档里手写数量——手写数字落后于实际已经发生过两次）/
+`verify`（`probe` + `compile` + `check-all` + `check-layout`，实测 1m10s）。
 `anki_cxx.dll` 已编好：`anki-desktop/out/rust/debug/anki_cxx.dll`（path 依赖 rslib，crt-static）。
 `out/build` 已有编译产物（`anki-qt.exe` 等）；`WebView2Loader.dll` 由 configure 阶段从
 `third_party/webview2-sdk/build/native/x64/` 拷入 `out/build`。
@@ -267,7 +536,10 @@ WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `
 - B4 复习 / B6 浏览器的**界面路径**已由 `just check-e2e` 在真窗口里机器断言（2026-11-05，C3）；
   仍未覆盖的是物理按键进 `AcceleratorKeyPressed` 桥那半截、菜单弹层绘制、像素（`TESTING.md`）。
 - 编辑 B5 刚起步（13:55 实测 `tst_backend` 已含 `notetypeNamesAndFields` 用例，GLM 在做）；
-  设置 B7、同步 B8 未动；A4 剩 sync 批次。
+  设置 B7 代码完成·待验证（Codex）；同步 B8 落了三刀（协议核心 + 互操作向量门 20:1x，
+  互信表落盘 §4.5 20:40，配对码本 §4.1 21:2x），传输 §5 / 数据面 §6.1 / hub §6.2 / mDNS §3 / 界面仍未动，
+  互信表与码本都还没接进任何界面（`TrustStore` / `PairCodeBook` 目前在 `src/` 里**零调用者**，
+  只有两道门链它们）；A4 剩 sync 批次。
 - 复习前需 `set_current_deck`(7/22)（已接，`ReviewerView::start` 会先切换当前牌组）。
 
 ---
@@ -323,8 +595,20 @@ WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `
 - 状态：🟡 进行中（B3b 已完成·B3a/B3c 待领）
 - 独占文件：`src/main.cpp`（牌组列表部分）+ `src/deck_codec.{h,cpp}` + `src/api.h`
 - 子项：
-  - **B3a 显示卡片数** —— 🔲 待领。`get_deck_names_and_counts`（decks 服务，method 待查，
-    从 `_backend_generated.py` 拿），解码 DeckNameAndCount 的 new/learning/review 计数。
+  - **B3a 显示卡片数** —— ⛔ 卡在一个事实：**这版 rslib 的 wire 面上没有「牌组队列计数」这个方法**
+    （2026-11-05 19:2x 现查 `anki-desktop/out/pylib/anki/_backend_generated.py` + `proto/anki/*.proto`）：
+    decks(7) 只有 `get_deck_names`(7/13) 与 `get_deck_and_child_names`(7/14)，返回的是
+    `DeckNames{entries: DeckNameId{id,name}}`，**没有计数**；scheduling(13) 里最像的
+    `counts_for_deck_today`(13/9) 返回 `CountsForDeckTodayResponse{new=1, review=2}`，
+    那是**今日配额**、没有 learn 档、也不是队列待学数；`SearchResponse` 只有 `repeated int64 ids = 1`，
+    **没有 total**（`proto/anki/search.proto:118`），想用 `deck:X is:new` 数就得把整个 id 列表拉回来自己数；
+    collection.proto 这一版**没有 DbQuery 之类的 rpc**（官方桌面端是在 `pylib` 里直接跑 SQL 数出来的，
+    而 `pylib/anki` 与 DB 都是本项目的禁区）。
+    所以 B3a 有两条路，得先选一条：① 在 `backend/`（我们自己的 Rust cdylib，允许改）暴露一个计数门面，
+    用 rslib 的 Rust API 拿 `Scheduling` 的计数，线格式仍走我们的 `run(service,method,bytes)`；
+    ② 客户端按 `deck:X is:new|is:learn|is:review` 三次搜索取 `ids.Count()`，代价是 N 个牌组 ×3 次全量 id。
+    ① 更对，但它要动 `backend/src/api.rs` + `src/api.h` 这对枢纽，且那颗数**不在 `_backend_generated.py` 里**，
+    `tst_api_index` 的三方对账口径要先说清（自定义门面走不走同一张表）。
   - **B3b 删除牌组** —— ✅ 已完成并验证（2026-11-05，Buddy）。`remove_decks`(7,16)，右键菜单 + 确认框。
   - **B3c 双击进入复习** —— 🟢 入口已随 B4 落地（`main.cpp` itemDoubleClicked → ReviewerView::start，
     2026-11-05 GLM agent），待真窗口手点后转 ✅。依赖 B2 / B4。
@@ -375,14 +659,79 @@ WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `
   实测：红旗 → `BrowserRow.color = 3` → item 背景 `#ef9a9a`。像素级「颜色看得见」仍未验。
 
 #### B7 · 设置
-- 状态：🔲 待领
+- 状态：🟢 代码完成·待验证
+- 认领者：Codex
+- 认领时间：2026-11-05 18:46（UTC+8）
 - 独占文件：新建 `src/settings.{h,cpp}`
+- 共享文件：`src/main.cpp`（仅添加设置入口和对话框调用）
+- 完成标准：提供可打开的设置对话框，偏好值持久化并能即时应用；不触碰 B3a 牌组计数逻辑。
+- 说明：已实现主题选择与删除确认开关，偏好写入用户级 QSettings；`just compile` 成功。未做测试或真实窗口手动验证。
 
 #### B8 · 同步（LAN sync 的 C++ 侧）
-- 状态：🔲 待领
-- 独占文件：新建 `src/sync.{h,cpp}`
-- 依赖：A4 + 网络
+- 状态：🟡 前四刀已完成并验证（2026-11-05 21:1x，Qoder agent。协议核心 + 互操作向量门 + 互信表落盘 +
+  配对码本 + 配对会话编排；门的可红性四刀都有实测；传输 / 数据面 / 界面另开刀）。认领：2026-11-05 19:55（UTC+8）
+- 认领者：Qoder agent
+- 独占文件：新建 `src/lansync.{h,cpp}` + `src/lansync_store.{h,cpp}` + `src/lansync_paircodes.{h,cpp}` +
+  `src/lansync_pairing.{h,cpp}` + `tests/tst_lansync.cpp` + `tests/tst_lansync_store.cpp` +
+  `tests/tst_lansync_pairing.cpp` + `docs/anki-qt/LAN-SYNC.md`
+- 共享文件：`CMakeLists.txt` **只在末尾追加** `anki_lansync` 静态库与 `lansync` / `lansync_store` /
+  `lansync_pairing` 三道门（不动 `anki_core` 那行、不动第 56 行 Codex 在改的 `add_executable(anki-qt …)`）；
+  `justfile` 追加 `check-lansync` / `check-lansync-store` / `check-lansync-pairing`
+- 依赖：A4 + 网络（**前四刀不需要**：三道门都纯离屏，状态层整表跑在 `QTemporaryDir` 上）
 - 说明：Python 侧 `anki-desktop/lan_sync/` 已做引擎与设备表；C++ 侧需重做客户端。
+  规格 `docs/lan-sync/SPEC-v2.md` §4.1/§4.2/§4.5/§4.6/§4.7，权威向量 `docs/lan-sync/vectors.json`
+  （生成器 `anki-desktop/tools/lansync_vectors.py`，两端各自重算必须逐字节一致）。
+- 完成标准（第一刀）：HKDF/AES-256-GCM/HMAC/定序/信封/pair-QR 全部由**第三份实现**（C++）重算出
+  与 `vectors.json` 相同的字节，且门带 control（改 AAD 分隔符、改定序、改票据转义、改 route 都会红）。
+- 第一刀交付：门名 `lansync`（offscreen，`just check-lansync`），`tests/tst_lansync.cpp` **全绿**
+  （`-o rep.xml,junitxml` 读回 `tests=21 failures=0`——21 是 QTest 的槽数，含 `initTestCase`/`cleanupTestCase`，
+  真用例 19 条，其中 7 条 `control*`；读数靠自己落盘的文件，不是靠管道里的空 stdout）。AES-GCM 走
+  Windows CNG（`bcrypt.lib`），HKDF/HMAC/SHA 走 Qt —— 没引 OpenSSL，出包链没有新 dll。
+  实现细节与取证纪律都写在 `docs/anki-qt/LAN-SYNC.md`。
+- 可红性实测（权威向量是三方共享规格，不许为自证改它，所以走**重编**）：用 ninja 原样吐出的
+  编译/链接命令，只换 `-DANKI_QT_LANSYNC_VECTORS` 指向的文件，产物落 `%TEMP%\lansync-redctrl\`。
+  逐字节相同的副本 → `21 passed, 0 failed`；把 `kid` 末位 `6d77a43d`→`6d77a43e`（3 处）→
+  **`19 passed, 2 failed`**，红的正是 `kidAndSecurityCodeMatchVectors()` 与 `sealedEnvelopeMatchesVectors()`。
+  两轮源码/命令完全一致，唯一变量是那份 JSON。事后回读 `docs/lan-sync/vectors.json` 的 SHA-256
+  = `29E60BE8…D431`，与动手前相等 → 权威文件没被碰过。
+- 第二刀交付：门名 `lansync_store`（offscreen，`just check-lansync-store`），
+  `tests/tst_lansync_store.cpp` 全绿（`tests=21 failures=0` = init + cleanup + **19 条真用例**，
+  含 4 条 `control*` 与 3 条自带正腿的用例）。落的是 `TrustStore`（`src/lansync_store.{h,cpp}`）：
+  JSON 侧车 + `QSaveFile` 原子替换，`load()` 把「文件不存在 / 空文件 / 半截 JSON / 版本不认识 /
+  行缺 `peer_id`」四种情况分成四种返回，损坏**绝不**报成空表（报成空表 = 静默清空用户的配对历史）。
+  §4.5 的每条规矩各有一条用例钉住，对应表写在 `LAN-SYNC.md`「互信表」一节。
+  密钥不进设备行（照桌面 `device_secrets` 分表的意图），删除设备连密钥一起删。
+- 第二刀的红腿是**真红出来的**：第一次跑 19 槽红 2 条，回读 SPEC 后确认**两条都是我的期望写错**
+  （封顶算术自己前后矛盾；把「重复地址不许挪队首」当成了 §4.5 的要求——那两行只写了「新地址在前、最多 8 个」）。
+  处理是改测试并把重复排序显式钉成本端选择（LRU），而不是改实现去迎合我的错觉。
+- **对 §7 的偏离（已声明，等口径）**：§7 给桌面写的是 `<profile>/lansync/sync.db`（SQLite + 六张表），
+  本刀落的是 JSON 侧车且只覆盖 `devices`/`device_secrets` 的语义；第三刀把 `pair_codes` 也做成了
+  独立 JSON 侧车（`pair_codes.json`），`meta`/`sync_log`/`config` 仍未做。
+  这些表不参与跨端字节对账，协议不受影响；代价是 cppqt6 读不了 PyQt6 那份 `sync.db`，
+  且真换 SQLite 要给 dist 多带 `QtSql` + `qsqlite.dll`。已同步 `docs/lan-sync/CHANGELOG.md`。
+- 第三刀交付：`src/lansync_paircodes.{h,cpp}` 的 `PairCodeBook`（§4.1 服务端半边）——
+  `generateCode()`（6 位十进制，拒绝采样去偏）/ `generateContribution()`（32B）/
+  `issue()`（TTL 300s，`code_exists` 拒绝覆盖）/ `take()`（错码与不存在同答 `pair_invalid`；
+  已消费先于过期答 `pair_consumed`；`now > expires_at` 删行后答 `pair_expired`；成功先落盘
+  `consumed=true` 再交贡献值）/ `expire()`（只删 `expires_at < now`，无改动不碰文件）。
+  13 条用例加进 `lansync_store` 门（门数仍是 9），`tests=34 failures=0`。
+  红腿实测：控制副本 34/0，把 `>` 改成 `>=` 的 mutant 34/**2**，红的恰好是两条边界用例；
+  源文件 SHA-256 事先事后相等。
+- 第四刀交付：`src/lansync_pairing.{h,cpp}`（门名 `lansync_pairing`，`tests=11 failures=0`
+  = init + cleanup + **9 条真用例**）。`PeerInfo` 与桌面 `protocol.py:57-101` 同字段、吃 v1 别名、
+  `protocol<2` 收窄；`PairingSession` 四步 `begin` / `makeCommit` / `handleCommit` / `finishCommit`。
+  **顺序是全部理由**：`take()` 排在解包与 `peer_info` 解析之前，畸形信封 / `decrypt_failed` /
+  `bad_peer_info` 都会烧码（同码再来只得 `pair_consumed`），错码不烧活码。
+  双端用同一份 C++ 的两半 API 走完配对，比较两根互信表的 `secret_hex` / kid / 安全码；
+  响应里的 `security_code` 被注入 `"dead"` 也不采信，一律本端重算。
+  `added_via` 展示端 `pair` / 输入端 `manual`，`endpoints` 留空（地址归传输层）。
+  红腿：control（源码逐字节相同）11/0；mutant（take 挪到解包后）11/**3**，红的正是三条顺序用例；
+  共享源文件 SHA-256 事先事后相等。
+- 未做（留给后续刀）：HTTP 路由与传输（§5，含 `/pair/begin` 的 127.0.0.1 限制、错误码→状态码映射、
+  429 限流）、`apkg` 数据面（§6.1，核心侧 `envelopeUrlSafeHeader` 已备好）、hub（§6.2）、mDNS 发现（§3）、
+  界面（二维码显示 / 扫描 / 安全码并排核对浮条）、把互信表 / 码本 / 会话接进 `anki-qt.exe`
+  （`PairingSession` 是 `TrustStore` 与 `PairCodeBook` 的第一个调用者，但目前只在测试里，
+  生产代码仍零调用者）、§7 剩下的 `meta`/`sync_log`/`config`。
 
 #### B9 · 牌组选项 / 学习限制（计划外补充，缺口盘点 2026-11-05）
 - 状态：✅ 已完成并验证（2026-11-05，GLM agent。tst_backend `deckConfigRoundTrip` 读→改→写→回读
@@ -448,7 +797,8 @@ WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `
 - 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
 - 说明：`just package`（`scripts/package.ps1`）出 `out/dist/anki-qt`（Release，独立 `out/build-rel`）——
   exe ×2 + `anki_cxx.dll` + vendored `WebView2Loader.dll` + windeployqt（`--no-compiler-runtime`）+
-  侧载 10 个 VC143 CRT dll，实测 32 文件 / 73.3 MB（76,821,456 B；11:45 那轮读到 73.1 是因为
+  侧载 10 个 VC143 CRT dll，实测 32 文件 / 73.3 MB（19:43 那轮 76,836,304 B，15:29 那轮 76,821,456 B，
+  差的 14,848 B 全在 `anki-qt.exe`；11:45 那轮读到 73.1 是因为
   当时 `anki-qt.exe` 还是 11:36 的旧链接，B4 改动后长了 27 KB）。产物门 `tools/smoke_main.cpp`（**Qt bin 摘出 PATH**
   后从产物目录里跑）：dll 只从 exe 同目录解析 → 新库开库 → 牌组往返 → `CardHost` 真窗口 + `evalJs`
   回读 DOM 并在 C++ 侧比对（日志只打 ASCII，防控制台编码假证据）→ `PASS`。
@@ -458,18 +808,23 @@ WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `
   `anki_cxx.dll`，而 C++ 照样重编——`backend/src/api.rs` 13:52 加 B9 方法索引、dll 停在 11:51 时
   **冒烟照旧 PASS**（它不调那颗方法），出包门原来看不见这种「新壳配旧桥」。现在拿
   `backend/src/**`+`Cargo.toml` 的最新 mtime 比 dll，旧了就 throw；实测这条会红（exit 1，还没进 cmake）。
-  顺带钉一条事实：`buildhash` 是 rslib 带的串，重链桥之后**照旧不变**（两轮都印 `2ef2f7ca`），
+  19:4x 把**第一条（C++ 侧）**从「`src/**` 最新源文件 mtime vs 两颗 exe」换成问构建系统本身：
+  `ninja -C <build> -n anki-qt anki-qt-smoke` 必须回 `no work to do`。旧写法**把自己的正确构建判成失败**
+  （`src/main.cpp` 不是 smoke exe 的输入，B7 改 `main.cpp` 后门红但树是新的）；新写法的 control 是
+  `touch tools/smoke_main.cpp` → smoke target 报 `[1/4] … [4/4] Linking` 而 `anki-qt` 单独问仍 `no work to do`。
+  **两道门的教训一样**：门判错的代价比漏判大，因为人会开始绕开门（详见 PACKAGING.md §2）。
+  顺带钉一条事实：`buildhash` 是 rslib 带的串，重链桥之后**照旧不变**（19:43 又重链一次仍印 `2ef2f7ca`），
   不能拿来当「桥是本轮的」证据。另：`Invoke-AnkiSmoke` 现在跑完删掉自己写的一次性库目录
-  （以前一条链留 3~5 份 ×0.1 MB 在 `%TEMP%`），日志留着当证据。
+  （以前一条链留 3~5 份 ×0.1 MB 在 `%TEMP%`），日志留着当证据——19:45 那轮 5 次起跑后目录数仍为 **0**。
   细节与实测数字：[PACKAGING.md](PACKAGING.md)。
-- 未做：安装包（MSI/NSIS）/ 代码签名；`just verify` 五道门没有并进 package（源码树门与产物门分开）。
+- 未做：安装包（MSI/NSIS）/ 代码签名；`just verify` 那七道 CTest 门（+ `check-layout`）没有并进 package（源码树门与产物门分开）。
   （zip 归档已由下面的 C6 做掉。）
 
 #### C6 · 产物归档 + 装机验证
 - 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
 - 说明：`just install`（`scripts/install.ps1`，不进 dev shell、不构建，缺 `out/dist/anki-qt` 直接 throw）——
-  把 C5 的裸目录压成 `out/zip/anki-qt-<git short>-<dirty>-<时间>.zip`（15:32 那轮
-  `anki-qt-bef1679-dirty-20261105-1532.zip`，实测 30,432,461 B = **29.0 MB**，目录 73.3 MB）+ `<zip>.sha256`；解到 `%TEMP%` 后**逐文件 SHA-256 对账**（32 个全一致、文件数相等）证明归档**完整**，
+  把 C5 的裸目录压成 `out/zip/anki-qt-<git short>-<dirty>-<时间>.zip`（19:45 那轮
+  `anki-qt-5f07756-dirty-20261105-1945.zip`，实测 30,436,999 B = **29.0 MB**，目录 73.3 MB；15:32 那轮 30,432,461 B）+ `<zip>.sha256`；解到 `%TEMP%` 后**逐文件 SHA-256 对账**（32 个全一致、文件数相等）证明归档**完整**，
   再从**解压出来的那份**跑冒烟（PATH 摘掉 Qt bin）证明归档**够用**；装到 `-Target`（默认
   `%LOCALAPPDATA%\Programs\anki-qt`）后重跑冒烟 + GUI 6 秒存活。旧副本 **`Move-Item` 隔离**成同级
   `.quarantine-anki-qt-<ts>`，不 `Remove-Item`。三段起跑逻辑收进 `scripts/smoke-lib.ps1`，

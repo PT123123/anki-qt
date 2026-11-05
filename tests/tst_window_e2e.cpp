@@ -3,12 +3,14 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
+#include <QColor>
 #include <QDir>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPalette>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTableWidget>
@@ -69,15 +71,9 @@ QPushButton *visibleButtonWithText(QWidget *root, const QString &needle)
     return nullptr;
 }
 
-QPushButton *buttonByText(QWidget *root, const QString &exact)
+QPushButton *buttonByObjectName(QWidget *root, const QString &name)
 {
-    const auto buttons = root->findChildren<QPushButton *>();
-    for (QPushButton *button : buttons) {
-        if (button->text() == exact) {
-            return button;
-        }
-    }
-    return nullptr;
+    return root->findChild<QPushButton *>(name);
 }
 
 QAction *actionWithText(QMenu *menu, const QString &text)
@@ -113,6 +109,19 @@ const char *const kQaTextScript =
     "document.getElementById('qa')"
     " ? document.getElementById('qa').textContent : '__NO_QA__'";
 
+// Reviews one card with the palette forced, then puts the old palette back even
+// when an assertion fails and QVERIFY returns early.
+struct PaletteGuard
+{
+    QPalette saved;
+    explicit PaletteGuard(const QPalette &replacement)
+        : saved(QApplication::palette())
+    {
+        QApplication::setPalette(replacement);
+    }
+    ~PaletteGuard() { QApplication::setPalette(saved); }
+};
+
 } // namespace
 
 class TestWindowE2E : public QObject
@@ -126,6 +135,7 @@ private slots:
 
     void reviewerRevealsAnswerWithSpaceAndExitsWithEscape();
     void reviewerEaseButtonAnswersAndCtrlZUndoes();
+    void reviewerRendersSoundTagsAndNightModeClasses();
     void reviewerRefusesADeckWithNothingDue();
     void reviewerMoreMenuFlagsAndSuspendsTheCurrentCard();
     void browserRowClickPreviewsAndFlipShowsBack();
@@ -369,7 +379,7 @@ void TestWindowE2E::reviewerEaseButtonAnswersAndCtrlZUndoes()
     QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("(3)")),
              "ease buttons are still up after the answer");
 
-    QPushButton *undo = buttonByText(&reviewer, QStringLiteral("撤销"));
+    QPushButton *undo = buttonByObjectName(&reviewer, QStringLiteral("reviewUndo"));
     QVERIFY2(undo != nullptr, "no undo button");
     QVERIFY2(undo->isEnabled(),
              qPrintable(QStringLiteral("undo stayed disabled after an answer (tooltip %1)")
@@ -388,6 +398,64 @@ void TestWindowE2E::reviewerEaseButtonAnswersAndCtrlZUndoes()
     QVERIFY2(status->text().contains(QStringLiteral("已答 1")),
              qPrintable(QStringLiteral("answered counter unexpectedly moved on undo: %1")
                             .arg(status->text())));
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// A card field keeps [sound:file] as literal text until the client turns it
+// into a player. This asserts that conversion for both faces, and that the
+// night classes follow the palette: the light face is the control for the dark
+// one, so a document that always claims night mode cannot pass.
+void TestWindowE2E::reviewerRendersSoundTagsAndNightModeClasses()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("sound-night"), QStringLiteral("E2EDeckSound"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("[sound:E2ESOUND.mp3] E2ESOUNDFRONT"),
+                     QStringLiteral("E2ESOUNDBACK")), qPrintable(m_failure));
+
+    const PaletteGuard lightGuard(QApplication::style()->standardPalette());
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2ESOUNDFRONT"), QStringLiteral("[sound:"), 30000),
+             qPrintable(m_failure));
+
+    const QString probe = QStringLiteral(
+        "document.documentElement.classList.contains('night-mode') + ',' +"
+        "document.body.classList.contains('nightMode') + ',' +"
+        "document.querySelectorAll('.qt-audio-btn').length + ',' +"
+        "(document.getElementById('qa').textContent.indexOf('[sound:') >= 0) + ',' +"
+        "document.body.classList.contains('qt-force-dark')");
+
+    QString observed;
+    QString error;
+    QVERIFY2(card->evalJs(probe, &observed, &error), qPrintable(error));
+    QVERIFY2(observed.contains(QStringLiteral("false,false,1,false,false")),
+             qPrintable(QStringLiteral("light face: %1").arg(observed)));
+
+    QPalette dark;
+    dark.setColor(QPalette::Window, QColor(40, 40, 40));
+    dark.setColor(QPalette::WindowText, Qt::white);
+    {
+        const PaletteGuard darkGuard(dark);
+        QPushButton *showAnswer = visibleButtonWithText(&reviewer, QStringLiteral("显示答案"));
+        QVERIFY2(showAnswer != nullptr, "no show-answer button");
+        QTest::mouseClick(showAnswer, Qt::LeftButton);
+        QVERIFY2(waitQa(card, QStringLiteral("E2ESOUNDBACK"), QStringLiteral("[sound:"), 30000),
+                 qPrintable(m_failure));
+        observed.clear();
+        QVERIFY2(card->evalJs(probe, &observed, &error), qPrintable(error));
+    }
+    QVERIFY2(observed.contains(QStringLiteral("true,true,1,false,true")),
+             qPrintable(QStringLiteral("dark face: %1").arg(observed)));
 
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
@@ -436,7 +504,7 @@ void TestWindowE2E::reviewerMoreMenuFlagsAndSuspendsTheCurrentCard()
     QCOMPARE(ids.size(), 1);
     const qint64 cardId = ids.first();
 
-    QPushButton *more = buttonByText(&reviewer, QStringLiteral("更多"));
+    QPushButton *more = buttonByObjectName(&reviewer, QStringLiteral("reviewMore"));
     QVERIFY2(more != nullptr, "no more button");
     QAction *red = actionWithText(more->menu(), QStringLiteral("红"));
     QVERIFY2(red != nullptr, "no 红 entry under the more menu");

@@ -11,6 +11,7 @@ class AnkiBackend;
 class CardHost;
 class QLabel;
 class QPushButton;
+class QResizeEvent;
 
 /// Study surface: fetch the deck's due card, show it in the CardHost WebView2,
 /// reveal the answer, rate 1–4, move on. Mirrors the official reviewer loop:
@@ -33,6 +34,9 @@ signals:
     /// User pressed 返回 / escape. The deck browser re-selects afterwards.
     void finished();
 
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+
 private:
     bool fetchQueue();
     void showQuestion();
@@ -54,6 +58,12 @@ private:
     CardHost *m_card = nullptr;
     QLabel *m_status = nullptr;
     QLabel *m_timerLabel = nullptr;
+    QLabel *m_timerIcon = nullptr;
+    QLabel *m_deckTitle = nullptr;
+    QWidget *m_topBar = nullptr;
+    QWidget *m_dock = nullptr;
+    QWidget *m_showAnswerRow = nullptr;
+    QWidget *m_ratingRow = nullptr;
     QPushButton *m_back = nullptr;
     QPushButton *m_showAnswer = nullptr;
     QPushButton *m_undo = nullptr;

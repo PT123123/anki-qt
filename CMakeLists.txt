@@ -53,7 +53,7 @@ add_library(anki_core STATIC
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp)
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp)
 target_link_libraries(anki-qt PRIVATE anki_core Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 
@@ -167,3 +167,42 @@ set_tests_properties(window_e2e PROPERTIES
     ENVIRONMENT "ANKI_QT_DATA_DIR=${CMAKE_BINARY_DIR}/window-e2e-profile;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/window-e2e-collection"
     TIMEOUT 420
 )
+
+# B8 · 局域网同步 v2 的协议核心（docs/anki-qt/LAN-SYNC.md）。不链 anki_core：
+# 这一层只碰字节，将来挂 UI / 传输时再决定链哪儿。AES-GCM 走系统 CNG（bcrypt），
+# HKDF / HMAC / SHA-256 走 Qt，不引 OpenSSL 也不引新的运行时。
+set(ANKI_LAN_SYNC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../docs/lan-sync")
+file(TO_CMAKE_PATH "${ANKI_LAN_SYNC_ROOT}" ANKI_LAN_SYNC_ROOT)
+
+add_library(anki_lansync STATIC
+    src/lansync.cpp
+    src/lansync_store.cpp
+    src/lansync_paircodes.cpp
+    src/lansync_pairing.cpp
+)
+target_include_directories(anki_lansync PUBLIC src)
+target_link_libraries(anki_lansync PUBLIC Qt6::Core bcrypt)
+
+# 第三方实现门：C++ 自己从固定输入重算，与 docs/lan-sync/vectors.json（由桌面 Python
+# 生成、安卓 JVM 测试也吃同一份）逐字节对账。权威文件读不到就 FAIL —— 静默跳过等于没有门。
+add_executable(tst_lansync tests/tst_lansync.cpp)
+target_link_libraries(tst_lansync PRIVATE anki_lansync Qt6::Test)
+target_compile_definitions(tst_lansync PRIVATE
+    ANKI_QT_LANSYNC_VECTORS="${ANKI_LAN_SYNC_ROOT}/vectors.json")
+anki_test(lansync tst_lansync)
+set_tests_properties(lansync PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# B8 第二刀 · 互信表落盘（SPEC-v2 §4.5，docs/anki-qt/LAN-SYNC.md）。整表跑在 QTemporaryDir 上，
+# 不碰收集目录也不碰库，所以 offscreen 就够；它守的是「损坏绝不报成空表」这类静默丢历史的坑。
+add_executable(tst_lansync_store tests/tst_lansync_store.cpp)
+target_link_libraries(tst_lansync_store PRIVATE anki_lansync Qt6::Test)
+anki_test(lansync_store tst_lansync_store)
+set_tests_properties(lansync_store PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# B8 第四刀 · 配对会话编排（SPEC-v2 §4.1 双端）：出码 → commit → 双端同密钥入库。
+# 不需要网络：请求/响应就是 §4.1 钉死的那两个 JSON 形状，传输层（§5）另做。
+# 它守的是「码一匹配就烧，然后再解包裹」这条一次性边界。
+add_executable(tst_lansync_pairing tests/tst_lansync_pairing.cpp)
+target_link_libraries(tst_lansync_pairing PRIVATE anki_lansync Qt6::Test)
+anki_test(lansync_pairing tst_lansync_pairing)
+set_tests_properties(lansync_pairing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
