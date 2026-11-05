@@ -39,7 +39,7 @@ build target="all":
 
 # Gate: the Card IR reader and the QPainter renderer (no browser involved)
 check-ir:
-    {{devshell}} ctest --test-dir {{BUILD}} -R "ir_card" --output-on-failure
+    {{devshell}} ctest --test-dir {{BUILD}} -R "ir_card|card_ir_store" --output-on-failure
 
 # Build the native layout kernel (Rust + Taffy, standalone crate)
 layout:

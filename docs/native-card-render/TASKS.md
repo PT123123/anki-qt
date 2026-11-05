@@ -89,7 +89,7 @@ P0.1 追加：9 套真实模板批量编译通过、加权覆盖 92.7% 笔记、
 
 ---
 
-## [AND] Android 原生渲染器 — 🔜 下一棒（建议 owner: `android-renderer`）
+## [AND] Android 原生渲染器 — ✅ P2 内核完成（出图与三方比对待补）
 
 **目标**：在 `anki-droid/anki-android` 新增 Compose `CardIrView`，能画同一份 fixture。
 
@@ -110,6 +110,20 @@ P0.1 追加：9 套真实模板批量编译通过、加权覆盖 92.7% 笔记、
 新增代码不引入 WebView 依赖、不增加 APK 里的浏览器内核；**不要改 `BuildMemoryBudgetTest` 的预算值来掩盖回归**。
 
 **依赖**：`IR`。**可与 `WIN` / `QA` 并行。**
+
+**已交付**（2026-11-05，见 `PLAN.md` §14）：
+
+`anki-droid/anki-android/AnkiDroid/src/main/java/com/ichi2/anki/pages/cardir/`
+—— `CardIr.kt`（IR 模型 + 版本门禁 + 变体选择）、`CardIrStyle.kt`（继承白名单 / 颜色 / 长度 / 字体栈）、
+`CardIrFonts.kt`（媒体目录字体匹配）、`CardIrView.kt`（Compose `Canvas` → `android.graphics.Canvas` 直绘）、
+`CardIrStore.kt`（sidecar 读取，失败 = 回落信号）、`CardIrScreen.kt` / `CardIrFragment.kt` / `CardIrDestination.kt`、
+`res/layout/page_card_ir.xml`。
+
+门禁：`compileFullDebugKotlin` 通过；`CardIrTest` **12 个测试全绿**。
+**新屏，未接线**：`AbstractFlashcardViewer` 一行未动。
+
+**待补**：Android 侧 instrumented test 出图（喂给 `QA` 做三方比对）、接进复习流程、
+woff2 字体转换（IR3）、行内重排（IR v1.1）。
 
 ---
 

@@ -367,7 +367,7 @@ Android 侧（P2）还没出图；回落契约已实现但**尚未在真实复�
 
 | 项 | 状态 | 归属 |
 |---|---|---|
-| P2 Android Compose `CardIrView` + IR JSON 模型 + `CardViewerFragment` | 未开始 | `AND` |
+| P2 Android Compose `CardIrView` + IR JSON 模型 + `CardViewerFragment` | **内核完成**（见 §14），三方比对与接线待补 | `AND` |
 | P5 Taffy 动态布局 crate（独立 Rust crate + C ABI） | **内核完成**，行内重排待 IR v1.1 | `LAY` |
 | hover 弹层插件动态 DOM / `::after` 伪元素冻结 | 未开始 | `IR3` |
 | woff2 → otf/ttf 构建期转换 | 未开始 | `IR3` |
@@ -441,3 +441,65 @@ Android 侧（P2）还没出图；回落契约已实现但**尚未在真实复�
 内核**不参与**当前渲染路径：Windows 端仍是 `IRCardWidget` 直接用编译期 rect 绘制
 （36 张截图全 PASS）。内核是 v1 的预留件，等 IR v1.1 补上行盒后才会接管。
 
+
+---
+
+## 14. P2 实测结果：Android 原生渲染器（2026-11-05，第五轮）
+
+交付 `anki-droid/anki-android/AnkiDroid/src/main/java/com/ichi2/anki/pages/cardir/`：
+**Android 侧的 Card IR 渲染器**，与 Windows 端（§12.1）对称 —— 同一份 IR，
+两个原生渲染器，中间没有任何 HTML。
+
+### 14.1 组成
+
+| 文件 | 内容 |
+|---|---|
+| `CardIr.kt` | IR 的 kotlinx.serialization 模型 + `CardIrParser`（版本门禁、变体选择） |
+| `CardIrStyle.kt` | 已求值 CSS 的取值助手（继承白名单、颜色、长度、字体栈） |
+| `CardIrFonts.kt` | 字体解析：扫媒体目录的 otf/ttf/ttc，按 CSS 栈顺序匹配 |
+| `CardIrView.kt` | `Canvas` + `drawIntoCanvas` → `android.graphics.Canvas` 绘制 + 命中测试 |
+| `CardIrStore.kt` | sidecar 读取（`card_ir/cards/<id>.json`），失败返回 null = 回落信号 |
+| `CardIrScreen.kt` | Compose 屏：`Loading` / `Unavailable` / `Ready` 三态 |
+| `CardIrFragment.kt` | Fragment + ViewModel（IO 线程读 IR、选变体、载字体与媒体目录） |
+| `CardIrDestination.kt` | 入口：`cardIrIntent(context, cardId, title)` |
+| `res/layout/page_card_ir.xml` | Toolbar + ComposeView（照 `page_card_info.xml`） |
+
+**不碰 `AbstractFlashcardViewer`**：这是**新屏**，不替换现有复习流程，不动旧屏的
+60+ JS API、MathJax、手势与崩溃恢复。IR 缺失 / 损坏 / 版本不兼容时返回
+`Unavailable`，调用方据此回落 WebView 复习器。
+
+### 14.2 绘制模型
+
+和 Windows 端一样是「绝对坐标直绘」：IR 的 `rect` 就是最终位置，
+`Canvas` 整体 `scale` 到设备宽度，节点不参与二次布局。
+
+- 背景 / 边框 / 圆角：`drawBox` + `drawBorders`（四边独立线宽）；
+- 文本：**逐 run** `drawText`，基线在行盒内垂直居中；
+- 图片：`BitmapFactory` 从媒体目录解码，`HashMap` 缓存；
+- 音频：自绘 ▶ 三角（Windows 端同款，避开 SVG 光栅化）；
+- ruby：`rt` 读音在 `rb` 上方居中，尺寸为基准的 0.5 倍；
+- 命中测试：`hitTargets` 逆序命中（后画的在上面），tap 触发 `onAction`。
+
+### 14.3 门禁
+
+```
+./gradlew :AnkiDroid:compileFullDebugKotlin        # 主源码
+./gradlew :AnkiDroid:testFullDebugUnitTest \
+    --tests "com.ichi2.anki.pages.cardir.CardIrTest"  # 12 个测试全绿
+```
+
+覆盖：IR 解析、版本拒绝、坏 JSON、变体选择（深色/宽度回退）、
+继承白名单（几何属性**不可**继承）、颜色、长度、字体栈、sidecar 读写。
+
+**跨平台颜色一致性**：Android 与 Windows 两端都用**四舍五入**把 `rgba()` 的
+alpha 映射到 0-255（早期两处都是截断，`rgba(0,0,0,0.5)` 会得到 127 而不是 128），
+否则同一张卡在两端会差一个 alpha 档，三方比对必然失败。
+
+### 14.4 尚未完成
+
+| 项 | 说明 |
+|---|---|
+| Android 侧三方比对 | `QA` 目前只有 WIN 侧出图；Android 需要 instrumented test 出图 |
+| 复习流程接线 | 回落契约已实现，但**尚未在真实复习流程里接线**（同 §12.5 的前置条件） |
+| 行内重排 | 同 §13.2：IR 缺行盒，Android 端同样是「编译期坐标锚定」，不是动态重排 |
+| woff2 字体 | `CardIrFonts` 只认 otf/ttf/ttc；卡片自带的 woff2 需先转换（IR3） |

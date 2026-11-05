@@ -352,7 +352,9 @@ QColor parseColor(const QString &value, bool *ok)
             bool okA = false;
             const double alpha = parts[3].trimmed().toDouble(&okA);
             if (okA) {
-                a = static_cast<int>(qBound(0.0, alpha * 255.0, 255.0));
+                // CSS rounds the alpha to the nearest 0-255 step; truncating
+                // would make `rgba(0, 0, 0, 0.5)` one step too transparent.
+                a = qRound(qBound(0.0, alpha * 255.0, 255.0));
             }
         }
         if (ok) {
