@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QMetaObject>
 #include <QMessageBox>
 #include <QPushButton>
@@ -21,6 +22,7 @@ constexpr int VkReturn = 0x0D;
 constexpr int VkEscape = 0x1B;
 constexpr int VkDigit1 = 0x31;
 constexpr int VkNumpad1 = 0x61;
+constexpr int VkControlZ = 0x5A; // bridge only forwards Z while Ctrl is held
 
 const char *const kRatingNames[4] = {"忘记", "困难", "良好", "简单"};
 
@@ -54,6 +56,22 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     m_showAnswer = new QPushButton(QStringLiteral("显示答案 (空格)"), bar);
     connect(m_showAnswer, &QPushButton::clicked, this, &ReviewerView::showAnswer);
 
+    m_undo = new QPushButton(QStringLiteral("撤销"), bar);
+    m_undo->setEnabled(false);
+    m_undo->setToolTip(QStringLiteral("撤销上一步 (Ctrl+Z)"));
+    connect(m_undo, &QPushButton::clicked, this, &ReviewerView::undoLastAnswer);
+
+    m_more = new QPushButton(QStringLiteral("更多"), bar);
+    auto *moreMenu = new QMenu(m_more);
+    moreMenu->addAction(QStringLiteral("暂停/恢复当前卡"), this, &ReviewerView::toggleSuspend);
+    auto *flagMenu = moreMenu->addMenu(QStringLiteral("标记旗帜"));
+    flagMenu->addAction(QStringLiteral("无旗帜"), this, [this]() { setFlagOnCurrent(0); });
+    flagMenu->addAction(QStringLiteral("红"), this, [this]() { setFlagOnCurrent(1); });
+    flagMenu->addAction(QStringLiteral("橙"), this, [this]() { setFlagOnCurrent(2); });
+    flagMenu->addAction(QStringLiteral("绿"), this, [this]() { setFlagOnCurrent(3); });
+    flagMenu->addAction(QStringLiteral("蓝"), this, [this]() { setFlagOnCurrent(4); });
+    m_more->setMenu(moreMenu);
+
     barLayout->addWidget(m_back);
     barLayout->addWidget(m_status, 1);
     barLayout->addWidget(m_timerLabel);
@@ -65,6 +83,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
         m_ease[rating] = button;
         barLayout->addWidget(button);
     }
+    barLayout->addWidget(m_undo);
+    barLayout->addWidget(m_more);
     layout->addWidget(bar);
 
     m_timer.setInterval(1000);
@@ -102,7 +122,9 @@ bool ReviewerView::fetchQueue()
         QMessageBox::warning(this, QStringLiteral("获取复习队列"), error);
         return false;
     }
+    m_todayString = m_backend->studiedToday(&error);
     updateCounts(queued);
+    refreshUndoAction();
     if (queued.cards.isEmpty()) {
         return false;
     }
@@ -210,11 +232,16 @@ void ReviewerView::setCardDocument(const QString &bodyHtml, const QString &css, 
 
 void ReviewerView::updateCounts(const QueuedCards &queued)
 {
-    m_status->setText(QStringLiteral("新 %1 · 学 %2 · 复习 %3 · 已答 %4")
+    QString today;
+    if (!m_todayString.isEmpty()) {
+        today = QStringLiteral(" · %1").arg(m_todayString);
+    }
+    m_status->setText(QStringLiteral("新 %1 · 学 %2 · 复习 %3 · 已答 %4%5")
                           .arg(queued.newCount)
                           .arg(queued.learningCount)
                           .arg(queued.reviewCount)
-                          .arg(m_answeredCount));
+                          .arg(m_answeredCount)
+                          .arg(today));
 }
 
 void ReviewerView::updateTimerLabel()
@@ -244,7 +271,65 @@ void ReviewerView::handleAccelerator(int key)
         if (!m_showingAnswer) {
             showAnswer();
         }
+    } else if (key == VkControlZ) {
+        undoLastAnswer();
     } else if (key == VkEscape) {
         emit finished();
+    }
+}
+
+void ReviewerView::undoLastAnswer()
+{
+    QString error;
+    if (!m_backend->undo(&error)) {
+        QMessageBox::warning(this, QStringLiteral("撤销"),
+                             error.isEmpty() ? QStringLiteral("撤销失败") : error);
+        return;
+    }
+    if (!fetchQueue()) {
+        showCongrats();
+    }
+}
+
+void ReviewerView::refreshUndoAction()
+{
+    QString error;
+    const QString name = m_backend->undoStatus(&error);
+    m_undo->setEnabled(!name.isEmpty());
+    m_undo->setToolTip(name.isEmpty()
+        ? QStringLiteral("没有可撤销的操作")
+        : QStringLiteral("撤销：%1 (Ctrl+Z)").arg(name));
+}
+
+void ReviewerView::toggleSuspend()
+{
+    if (m_current.cardId <= 0) {
+        return;
+    }
+    QString error;
+    const CardState state = m_backend->cardState(m_current.cardId, &error);
+    const bool suspended = error.isEmpty() && state.queue == -1;
+    const bool ok = suspended
+        ? m_backend->unsuspendCard(m_current.cardId, &error)
+        : m_backend->suspendCard(m_current.cardId, &error);
+    if (!ok) {
+        QMessageBox::warning(this, QStringLiteral("暂停/恢复"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+    if (!fetchQueue()) {
+        showCongrats();
+    }
+}
+
+void ReviewerView::setFlagOnCurrent(uint32_t flag)
+{
+    if (m_current.cardId <= 0) {
+        return;
+    }
+    QString error;
+    if (!m_backend->setFlag(m_current.cardId, flag, &error)) {
+        QMessageBox::warning(this, QStringLiteral("标记旗帜"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
     }
 }

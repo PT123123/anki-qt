@@ -8,6 +8,8 @@
 pub const SVC_COLLECTION: u32 = 3;
 pub const COL_OPEN: u32 = 0;
 pub const COL_CLOSE: u32 = 1;
+pub const COL_GET_UNDO_STATUS: u32 = 7;
+pub const COL_UNDO: u32 = 8;
 
 /// anki.decks.BackendDeckService
 pub const SVC_DECKS: u32 = 7;
@@ -20,6 +22,14 @@ pub const DECKS_SET_CURRENT: u32 = 22;
 pub const SVC_SCHEDULER: u32 = 13;
 pub const SCHED_GET_QUEUED_CARDS: u32 = 3;
 pub const SCHED_ANSWER_CARD: u32 = 4;
+pub const SCHED_STUDIED_TODAY: u32 = 6;
+pub const SCHED_RESTORE_BURIED: u32 = 12;
+pub const SCHED_BURY_OR_SUSPEND: u32 = 14;
+
+/// anki.cards.BackendCardsService
+pub const SVC_CARDS: u32 = 5;
+pub const CARDS_GET: u32 = 0;
+pub const CARDS_SET_FLAG: u32 = 4;
 
 /// anki.card_rendering.BackendCardRenderingService
 pub const SVC_CARD_RENDERING: u32 = 27;

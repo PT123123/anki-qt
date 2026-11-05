@@ -45,6 +45,17 @@ public:
     /// Creates the note through new_note (backend-canonical guid) + add_note.
     bool addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error);
 
+    /// Reviewer operations (A4 batch 2). undoStatus returns the localized name
+    /// of the undoable operation, empty when there is none. cardState exposes
+    /// the raw cards.Card queue/flags; queue -1 means suspended.
+    QString undoStatus(QString *error);
+    bool undo(QString *error);
+    QString studiedToday(QString *error);
+    bool setFlag(qint64 cardId, uint32_t flag, QString *error);
+    bool suspendCard(qint64 cardId, QString *error);
+    bool unsuspendCard(qint64 cardId, QString *error);
+    CardState cardState(qint64 cardId, QString *error);
+
     /// Raw service call. False leaves a message in *error when the backend
     /// supplied one; an empty *output with true means "no reply body".
     bool run(uint32_t service, uint32_t method, const QByteArray &input, QByteArray *output, QString *error);

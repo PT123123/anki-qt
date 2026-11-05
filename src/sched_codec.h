@@ -42,6 +42,15 @@ struct RenderedCard
     bool isEmpty = false;
 };
 
+/// cards.Card snapshot from cards get_card. queue is the proto sint32
+/// (zigzag-decoded): -1 = suspended, 0 = new, 1 = intraday learning,
+/// 2 = review, 3 = day learning, 4 = preview.
+struct CardState
+{
+    qint32 queue = 0;
+    uint32_t flags = 0;
+};
+
 /// Subset of anki.notes.Note as returned by new_note; add_note assigns id and
 /// usn itself, so they are not re-encoded.
 struct NoteTemplate
@@ -91,6 +100,19 @@ RenderedCard decodeRenderCardResponse(const QByteArray &reply, QString *error);
 
 // anki.notes.DeckAndNotetype { int64 deck_id = 1; int64 notetype_id = 2; }
 qint64 decodeDefaultNotetypeId(const QByteArray &reply, QString *error);
+
+// anki.cards.CardIds { repeated int64 cids = 1; } — also the base of
+// SetFlagRequest (which adds uint32 flag = 2) and BuryOrSuspendCardsRequest's
+// card_ids (field 1, mode SUSPEND=0 is the elided default).
+QByteArray encodeCardIds(qint64 cardId);
+QByteArray encodeSetFlag(qint64 cardId, uint32_t flag);
+// anki.cards.Card { sint32 queue = 8; uint32 flags = 17; }
+CardState decodeCardState(const QByteArray &reply, QString *error);
+
+// anki.collection.UndoStatus { string undo = 1; string redo = 2; uint32 last_step = 3; }
+/// Returns the localized name of the undoable operation, empty when nothing
+/// can be undone.
+QString decodeUndoName(const QByteArray &reply, QString *error);
 
 /// Copies the raw SchedulingState of one slot out of a SchedulingStates body.
 /// Slots: 1=current 2=again 3=hard 4=good 5=easy. Empty when absent.

@@ -34,6 +34,32 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-05 12:40:** GLM agent 完成 **A4 第二批（复习操作面）**：`undo`(3/8) + `get_undo_status`(3/7)、
+  `studied_today`(13/6，后端本地化中文串，含 fluent 隔离符)、`set_flag`(5/4，SetFlagRequest{card_ids=1,flag=2})、
+  `bury_or_suspend_cards`(13/14，SUSPEND=0 是缺席默认值)、`restore_buried_and_suspended_cards`(13/12)、
+  `get_card`(5/0，Card.queue=8 **sint32 zigzag**，suspended=-1；flags=17)。reviewer 加撤销按钮（随
+  undoStatus 动态启停 + tooltip 显示可撤销操作名）+ Ctrl+Z（card_host 桥用 GetAsyncKeyState 判 Ctrl，
+  纯 z 不拦截留给网页输入）+ 更多菜单（暂停/恢复当前卡、旗帜 无/红/橙/绿/蓝）+ 状态栏追加今日统计。
+  tst_backend 全链路再加四段往返：answer→undo 回 New（newCount 复位 1）、setFlag→cardState.flags==1、
+  suspend→queue==-1、unsuspend→queue!=-1；studied_today 实测返回
+  「今天在 5 秒内学习了 1 张卡片（平均每张卡片 5 秒）」。`just verify` 四道门全绿。
+  遗留：旗帜暂无卡面可视化（官方有彩色圆点，等卡面样式统一时补）。
+  （补记：Qoder 11:48 的 cmake 红是我 reviewer.cpp 当时缺 `#include <QMenu>` 所致，已在 12:05 批次修复。）
+- **2026-11-05 11:47:** Qoder agent 完成 **C5（出包 + 产物冒烟）**并全绿验证。入口 `just package`
+  （→ `scripts/package.ps1`，先进 VsDevShell）：cargo release → **独立 `out/build-rel`** 的 CMake Release
+  → 装配 `out/dist/anki-qt` → 产物冒烟 `anki-qt-smoke.exe`（Qt bin 从 PATH 摘掉后仍能起）→ 两条 control
+  → 真 GUI 6 秒存活。实测：**32 个文件 / 73.1 MB**（`--no-compiler-runtime` 去掉 25 MB 的
+  `vc_redist.x64.exe`，改侧载 10 个 VC143 CRT dll；97.6 MB→73.1 MB）；冒烟打印
+  `buildhash 2ef2f7ca` / `deck round-trip ok` / `card dom ok (6 chars)` / `PASS`；
+  control 会红——删 `anki_cxx.dll` **exit 2**（`FAIL[load]`）、删 `platforms\qwindows.dll`
+  **exit -1073740791**（`0xC0000409`）；`anki-qt.exe` 起来 6 秒未退（pid 85836，按 PID 收尾，
+  产物跑完不留 anki-qt 相关进程）。文档：新文件 `docs/anki-qt/PACKAGING.md`。
+  两处门自己修过：`^PASS$` 正则被 `Start-Process` 的 CRLF 改写打死（改成「最后一个非空行」），
+  新鲜度门原先拿 `tools/**` 的改动判 `anki-qt.exe` 陈旧（改成每个 exe 只比真正进它的那批源文件）。
+  **跑法说明**：上面这串实测出自 `just package -SkipCargo`（除 cargo 外全链一致）；带 cargo 的整链在
+  11:36 走通过一次，11:48 再跑时 cargo 正常返回、卡在 cmake——原因是 GLM 当时正在改的
+  `src/reviewer.cpp`（缺 `#include <QMenu>`，连带两条 C3536），不是出包链的红。树修好后重跑即可。
+
 - **2026-11-05 12:05:** GLM agent 完成 **A4 第一批**（scheduler 13/3 get_queued_cards、13/4 answer_card +
   card_rendering 27/6 render_existing_card + notes 25/0 new_note、25/1 add_note、25/3 defaults_for_adding）
   与 **B4（复习界面）** 主体：新增 `src/sched_codec.{h,cpp}`（QueuedCards/CardAnswer/RenderCardResponse
@@ -52,7 +78,7 @@
   遗留：真窗口手点未做（双击进复习、快捷键、评分按钮）；A4 的 cards(5)/sync 批次未动。
 - **2026-11-05 11:25:** Qoder agent 认领 **C5（出包 + 产物冒烟，新任务）**，与 GLM 的 A4/B4 完全错开。
   独占新文件：`scripts/package.ps1`、`tools/smoke_main.cpp`、`docs/anki-qt/PACKAGING.md`；
-  共享文件只碰 `justfile`（加 `package` / `smoke` 两条 recipe）和 `CMakeLists.txt`（**末尾追加**
+  共享文件只碰 `justfile`（只加 `package` 一条 recipe）和 `CMakeLists.txt`（**末尾追加**
   `add_executable(anki-qt-smoke …)`，不改既有行）。
   **不碰**：`src/main.cpp`、`src/api.h`、`backend/src/api.rs`、`src/anki_backend.*`、`src/card_host.*`、
   `src/sched_codec.*`、`src/reviewer.*`、`tests/tst_backend.cpp`、`tests/tst_api_index.cpp`。
@@ -191,13 +217,13 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 
 #### B4 · 复习界面 reviewer
 - 状态：🟢 代码完成·待验证（2026-11-05，GLM agent。协议层已由 tst_backend 全链路往返验证；
-  剩真窗口手点：双击进入、快捷键 1–4/空格/Esc、评分按钮与计时器）
+  剩真窗口手点：双击进入、快捷键 1–4/空格/Esc/Ctrl+Z、评分按钮与计时器、撤销/旗帜/暂停菜单）
 - 独占文件：`src/reviewer.{h,cpp}`
 - 依赖：B2 + A4（scheduler：get_queued_cards 13/3、answer_card 13/4、sched_timing_today 13/5）
 - 完成标准：取卡 → 显示（WebView2）→ 显示答案 → 评分(1–4) → 下一张；计时器；快捷键 1–4；
   与官方复习语义对齐。
 - note：间隔按钮显示 rslib 给出的下档间隔（learning 秒级 / review 天级，见 `schedulingIntervalLabel`）；
-  sched_timing_today(13/5) 尚未接入。
+  第二批已加撤销/旗帜/暂停/今日统计（见 12:40 记录）；sched_timing_today(13/5) 尚未接入。
 
 #### B5 · 添加 / 编辑卡片 editor
 - 状态：🔲 待领
@@ -244,3 +270,15 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
   `card_host` 门需真 HWND，均超出快速 PR 门范畴；`api_index` 门需 anki-desktop 兄弟目录
   （`_backend_generated.py`），同样未纳入。CI 作"任何 agent 的编译 / 线格式回归"冒烟门。**零重叠**：新文件，
   不碰 GLM 占的枢纽文件（api.h/anki_backend/card_host/main.cpp/CMakeLists/sched_codec/reviewer）。
+
+#### C5 · 出包 + 产物冒烟
+- 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
+- 说明：`just package`（`scripts/package.ps1`）出 `out/dist/anki-qt`（Release，独立 `out/build-rel`）——
+  exe ×2 + `anki_cxx.dll` + vendored `WebView2Loader.dll` + windeployqt（`--no-compiler-runtime`）+
+  侧载 10 个 VC143 CRT dll，实测 32 文件 / 73.1 MB。产物门 `tools/smoke_main.cpp`（**Qt bin 摘出 PATH**
+  后从产物目录里跑）：dll 只从 exe 同目录解析 → 新库开库 → 牌组往返 → `CardHost` 真窗口 + `evalJs`
+  回读 DOM 并在 C++ 侧比对（日志只打 ASCII，防控制台编码假证据）→ `PASS`。
+  **带 control**：删 `anki_cxx.dll` → exit 2、删 `platforms\qwindows.dll` → exit 0xC0000409，
+  两者非 0 才算绿；再断言 `anki-qt.exe` 从产物目录起来 6 秒不退出（一次性 `ANKI_QT_COL_DIR`，按 PID 收尾）。
+  细节与实测数字：[PACKAGING.md](PACKAGING.md)。
+- 未做：安装包 / 代码签名 / zip 归档；`just verify` 四道门没有并进 package（源码树门与产物门分开）。

@@ -484,4 +484,79 @@ QByteArray schedulingStateSlot(const QByteArray &statesBody, int slot)
     return {};
 }
 
+QByteArray encodeCardIds(qint64 cardId)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, cardId);
+    return out;
+}
+
+QByteArray encodeSetFlag(qint64 cardId, uint32_t flag)
+{
+    // anki.cards.SetFlagRequest { repeated int64 card_ids = 1; uint32 flag = 2; }
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, cardId);
+    ankiwire::appendInt64(out, 2, flag); // 0 = no flag is the elided default
+    return out;
+}
+
+CardState decodeCardState(const QByteArray &reply, QString *error)
+{
+    CardState state;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->second == 0 && (tag->first == 8 || tag->first == 17)) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            if (tag->first == 8) {
+                // sint32: zigzag decode
+                const quint32 zigzag = static_cast<quint32>(*value);
+                state.queue = static_cast<qint32>((zigzag >> 1) ^ (~(zigzag & 1) + 1));
+            } else {
+                state.flags = static_cast<uint32_t>(*value);
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return state;
+}
+
+QString decodeUndoName(const QByteArray &reply, QString *error)
+{
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto name = reader.readLengthDelimited();
+            if (!name) {
+                fail(error, reader.error());
+                return {};
+            }
+            fail(error, QString());
+            return QString::fromUtf8(*name);
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return {};
+}
+
 } // namespace ankodec

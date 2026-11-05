@@ -44,6 +44,11 @@ private:
     void updateTimerLabel();
     void onAccelerator(int key);
     void handleAccelerator(int key);
+    void undoLastAnswer();
+    void refreshUndoAction();
+    void toggleSuspend();
+    void setFlagOnCurrent(uint32_t flag);
+    void updateTodayString();
 
     AnkiBackend *m_backend;
     CardHost *m_card = nullptr;
@@ -51,7 +56,10 @@ private:
     QLabel *m_timerLabel = nullptr;
     QPushButton *m_back = nullptr;
     QPushButton *m_showAnswer = nullptr;
+    QPushButton *m_undo = nullptr;
+    QPushButton *m_more = nullptr;
     QPushButton *m_ease[4] = {};
+    QString m_todayString;
 
     QTimer m_timer;
     QElapsedTimer m_questionTime;

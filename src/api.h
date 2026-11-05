@@ -11,6 +11,8 @@ namespace ankiapi {
 inline constexpr uint32_t kServiceCollection = 3;
 inline constexpr uint32_t kCollectionOpen = 0;
 inline constexpr uint32_t kCollectionClose = 1;
+inline constexpr uint32_t kCollectionGetUndoStatus = 7;
+inline constexpr uint32_t kCollectionUndo = 8;
 
 inline constexpr uint32_t kServiceDecks = 7;
 inline constexpr uint32_t kDecksAdd = 1;
@@ -21,6 +23,13 @@ inline constexpr uint32_t kDecksSetCurrent = 22;
 inline constexpr uint32_t kServiceScheduler = 13;
 inline constexpr uint32_t kSchedulerGetQueuedCards = 3;
 inline constexpr uint32_t kSchedulerAnswerCard = 4;
+inline constexpr uint32_t kSchedulerStudiedToday = 6;
+inline constexpr uint32_t kSchedulerRestoreBuried = 12;
+inline constexpr uint32_t kSchedulerBuryOrSuspend = 14;
+
+inline constexpr uint32_t kServiceCards = 5;
+inline constexpr uint32_t kCardsGet = 0;
+inline constexpr uint32_t kCardsSetFlag = 4;
 
 inline constexpr uint32_t kServiceCardRendering = 27;
 inline constexpr uint32_t kCardRenderingRenderExistingCard = 6;

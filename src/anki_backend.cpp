@@ -1,5 +1,6 @@
 #include "anki_backend.h"
 #include "api.h"
+#include "proto_wire.h"
 
 bool AnkiBackend::load(const QString &dllPath, QString *error)
 {
@@ -206,4 +207,85 @@ bool AnkiBackend::addNote(qint64 notetypeId, qint64 deckId, const QStringList &f
     const QByteArray request = ankodec::encodeAddNote(note, deckId, fields);
     QByteArray ignored;
     return run(ankiapi::kServiceNotes, ankiapi::kNotesAdd, request, &ignored, error);
+}
+
+QString AnkiBackend::undoStatus(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCollection, ankiapi::kCollectionGetUndoStatus, {}, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeUndoName(reply, error);
+}
+
+bool AnkiBackend::undo(QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceCollection, ankiapi::kCollectionUndo, {}, &ignored, error);
+}
+
+QString AnkiBackend::studiedToday(QString *error)
+{
+    // Localized by the backend from BackendInit's preferred_langs.
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerStudiedToday, {}, &reply, error)) {
+        return {};
+    }
+    QString value;
+    if (!error->isEmpty()) {
+        return {};
+    }
+    // generic.String { string val = 1; }
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            break;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            if (const auto text = reader.readLengthDelimited()) {
+                value = QString::fromUtf8(*text);
+            }
+            break;
+        }
+        if (!reader.skip(tag->second)) {
+            break;
+        }
+    }
+    error->clear();
+    return value;
+}
+
+bool AnkiBackend::setFlag(qint64 cardId, uint32_t flag, QString *error)
+{
+    const QByteArray request = ankodec::encodeSetFlag(cardId, flag);
+    QByteArray ignored;
+    return run(ankiapi::kServiceCards, ankiapi::kCardsSetFlag, request, &ignored, error);
+}
+
+bool AnkiBackend::suspendCard(qint64 cardId, QString *error)
+{
+    // BuryOrSuspendCardsRequest { repeated int64 card_ids = 1; ... Mode mode = 3; }
+    // SUSPEND = 0 is the elided default.
+    const QByteArray request = ankodec::encodeCardIds(cardId);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerBuryOrSuspend, request, &ignored, error);
+}
+
+bool AnkiBackend::unsuspendCard(qint64 cardId, QString *error)
+{
+    // restore_buried_and_suspended_cards: anki.cards.CardIds { repeated int64 cids = 1; }
+    const QByteArray request = ankodec::encodeCardIds(cardId);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerRestoreBuried, request, &ignored, error);
+}
+
+CardState AnkiBackend::cardState(qint64 cardId, QString *error)
+{
+    const QByteArray request = ankodec::encodeCardIds(cardId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCards, ankiapi::kCardsGet, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeCardState(reply, error);
 }

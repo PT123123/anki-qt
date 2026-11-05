@@ -84,7 +84,7 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
                             .arg(generated)));
 
     const auto rust = parseRustApi(rustApi);
-    QVERIFY2(rust.size() >= 12,
+    QVERIFY2(rust.size() >= 20,
              qPrintable(QStringLiteral("only %1 constants parsed from %2").arg(rust.size()).arg(rustApi)));
 
     struct Expectation
@@ -109,6 +109,13 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"new_note", "SVC_NOTES", "NOTES_NEW_NOTE", ankiapi::kServiceNotes, ankiapi::kNotesNewNote},
         {"add_note", "SVC_NOTES", "NOTES_ADD", ankiapi::kServiceNotes, ankiapi::kNotesAdd},
         {"defaults_for_adding", "SVC_NOTES", "NOTES_DEFAULTS_FOR_ADDING", ankiapi::kServiceNotes, ankiapi::kNotesDefaultsForAdding},
+        {"get_undo_status", "SVC_COLLECTION", "COL_GET_UNDO_STATUS", ankiapi::kServiceCollection, ankiapi::kCollectionGetUndoStatus},
+        {"undo", "SVC_COLLECTION", "COL_UNDO", ankiapi::kServiceCollection, ankiapi::kCollectionUndo},
+        {"studied_today", "SVC_SCHEDULER", "SCHED_STUDIED_TODAY", ankiapi::kServiceScheduler, ankiapi::kSchedulerStudiedToday},
+        {"restore_buried_and_suspended_cards", "SVC_SCHEDULER", "SCHED_RESTORE_BURIED", ankiapi::kServiceScheduler, ankiapi::kSchedulerRestoreBuried},
+        {"bury_or_suspend_cards", "SVC_SCHEDULER", "SCHED_BURY_OR_SUSPEND", ankiapi::kServiceScheduler, ankiapi::kSchedulerBuryOrSuspend},
+        {"get_card", "SVC_CARDS", "CARDS_GET", ankiapi::kServiceCards, ankiapi::kCardsGet},
+        {"set_flag", "SVC_CARDS", "CARDS_SET_FLAG", ankiapi::kServiceCards, ankiapi::kCardsSetFlag},
     };
 
     for (const auto &want : expectations) {

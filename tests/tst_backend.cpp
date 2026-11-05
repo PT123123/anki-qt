@@ -224,6 +224,36 @@ void TestBackend::schedulerAndRenderRoundTrip()
     QCOMPARE(after.cards.first().queue, QueueLearning);
     QCOMPARE(after.newCount, 0u);
 
+    // studied_today: backend-localized string, non-empty once something was
+    // answered.
+    const QString today = backend.studiedToday(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(!today.isEmpty(), "studied_today should report the answered card");
+
+    // Undo the answer: the card must return to the new queue.
+    QVERIFY2(backend.undo(&error), qPrintable(error));
+    const QString undoName = backend.undoStatus(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const QueuedCards undone = backend.getQueuedCards(1, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(undone.cards.size(), 1);
+    QCOMPARE(undone.cards.first().cardId, card.cardId);
+    QCOMPARE(undone.cards.first().queue, QueueNew);
+    QCOMPARE(undone.newCount, 1u);
+    qDebug() << "studied_today:" << today << "| undo name after undo:" << undoName;
+
+    // Flag and suspend round-trip on the same card.
+    QVERIFY2(backend.setFlag(card.cardId, 1, &error), qPrintable(error));
+    CardState state = backend.cardState(card.cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(state.flags, 1u);
+    QVERIFY2(backend.suspendCard(card.cardId, &error), qPrintable(error));
+    state = backend.cardState(card.cardId, &error);
+    QCOMPARE(state.queue, qint32(-1));
+    QVERIFY2(backend.unsuspendCard(card.cardId, &error), qPrintable(error));
+    state = backend.cardState(card.cardId, &error);
+    QVERIFY2(state.queue != -1, "card must not stay suspended");
+
     backend.shutdown();
 }
 

@@ -11,6 +11,7 @@
 
 #include <WebView2.h>
 #include <objbase.h>
+#include <windows.h>
 // Callback<> lives in wrl/event.h, so take the umbrella header rather than
 // wrl/client.h alone.
 #include <wrl.h>
@@ -155,9 +156,11 @@ void CardHost::registerAcceleratorBridge()
                     return S_OK;
                 }
                 // Shell study shortcuts, claimed before the web content acts on
-                // them: 1–4 (main row + numpad), space, return, escape.
+                // them: 1–4 (main row + numpad), space, return, escape, and
+                // Ctrl+Z (plain z keeps reaching the web page for typing).
+                const bool ctrlZ = key == 'Z' && (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                 const bool consumed = (key >= '1' && key <= '4') || (key >= 0x61 && key <= 0x64)
-                    || key == 0x20 || key == 0x0D || key == 0x1B;
+                    || key == 0x20 || key == 0x0D || key == 0x1B || ctrlZ;
                 if (consumed) {
                     args->put_Handled(TRUE);
                     emit acceleratorKeyPressed(static_cast<int>(key));
