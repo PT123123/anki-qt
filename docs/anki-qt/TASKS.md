@@ -34,6 +34,30 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-05 11:25:** Qoder agent 认领 **C5（出包 + 产物冒烟，新任务）**，与 GLM 的 A4/B4 完全错开。
+  独占新文件：`scripts/package.ps1`、`tools/smoke_main.cpp`、`docs/anki-qt/PACKAGING.md`；
+  共享文件只碰 `justfile`（加 `package` / `smoke` 两条 recipe）和 `CMakeLists.txt`（**末尾追加**
+  `add_executable(anki-qt-smoke …)`，不改既有行）。
+  **不碰**：`src/main.cpp`、`src/api.h`、`backend/src/api.rs`、`src/anki_backend.*`、`src/card_host.*`、
+  `src/sched_codec.*`、`src/reviewer.*`、`tests/tst_backend.cpp`、`tests/tst_api_index.cpp`。
+  构建目录用独立的 `out/build-rel`（Release），不占用 GLM 正在增量编译的 `out/build`。
+
+- **2026-11-05 11:25:** Buddy 认领 **C2（README / 构建文档）**并完成：新建仓库根 `README.md`，记录
+  C++ Qt6 架构（Qt Widgets + 系统 WebView2 + anki_cxx.dll protobuf 桥）、工具链
+  （Qt 6.8.3 msvc2022_64 / MSVC 2022 / Ninja / cargo）、`just` 命令与 CTest 门、两个外部依赖
+  （anki_cxx.dll path 依赖、vendored WebView2 SDK）、目录结构、看板与防撞车协议。**零重叠**：
+  不碰 GLM 已占的枢纽文件（api.h/anki_backend/card_host/main.cpp/CMakeLists/sched_codec/reviewer/board），
+  只新增独立 `README.md` 并单独提交推送，GLM 的未提交改动原样保留。
+- **2026-11-05 11:20:** GLM agent 认领 **A4 + B4**（耦合推进：B4 依赖 A4 的 scheduler/card_rendering 编解码）。独占新文件
+  `src/sched_codec.{h,cpp}`、`src/reviewer.{h,cpp}`；**声明动枢纽文件**：`src/api.h`、`backend/src/api.rs`
+  （补 B3b 遗漏的 remove_decks 镜像 + 新增 scheduler(13)/card_rendering(27)/notes(25) 常量）、
+  `src/anki_backend.{h,cpp}`（加 setCurrentDeck/getQueuedCards/answerCard/renderExistingCard/addNote/defaultNotetypeId 门面）、
+  `src/card_host.{h,cpp}`（加 AcceleratorKeyPressed→Qt 信号桥 + 媒体虚拟主机，B2 遗留项）、
+  `src/main.cpp`（双击牌组进入复习 = B3c 入口）、`CMakeLists.txt`、`tests/tst_backend.cpp`、
+  `tests/tst_api_index.cpp`（补六行对账）。协议事实已从权威 `_backend_generated.py` 核实：
+  get_queued_cards=13/3、answer_card=13/4、render_existing_card=27/6、set_current_deck=7/22、
+  add_note=25/1、defaults_for_adding=25/3；CardAnswer.current_state/new_state 计划用 SchedulingStates
+  子消息（current=1/again=2/hard=3/good=4/easy=5）**原样透传**，不做全量解析。
 - **2026-11-05 10:45:** Buddy 收尾 **B3b（删除牌组）**：`just compile` 增量无改动（产物与源码同步，ninja no work to do），`just check-backend` 后端用例 `backend` PASS（0.27s），`removeDeckRoundTrips` 在真实 `anki_cxx.dll` 上「加牌组→删除→回读不在」往返成功。
   **C1 启动并收尾**：`anki-qt` 现 `git init` + `.gitignore`（忽略 `out/`、`backend/target/`、`third_party/webview2-sdk/`、构建产物）；规划文档 `docs/anki-qt/{TASKS,DECISION}` 并入 anki-qt 仓库作为 canonical（原 `../anki/docs/anki-qt/` 游离文件改为重定向），工程自此自包含、可推送；远程 `PT123123/anki-qt` 建库（private）并 push。
 - **2026-11-05 10:35:** Qoder agent 认领并完成 **B2（WebView2 卡片渲染）**：新建 `src/card_host.{h,cpp}`
@@ -111,8 +135,9 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 说明：三方（_backend_generated.py / api.rs / api.h）对账测试绿。
 
 #### A4 · 更多 service 接入（scheduling / cards / notes / sync）
-- 状态：🔲 待领
-- 独占文件：`src/api.h` + 对应 codec（新增或扩 `deck_codec`）
+- 状态：🟡 进行中（2026-11-05，GLM agent：本批先落 scheduling + card_rendering + notes/add_note，
+  cards(5) 与 sync 另起批次）
+- 独占文件：`src/api.h` + 对应 codec（新增 `src/sched_codec.{h,cpp}`）
 - 依赖：A2
 - 完成标准：按需求加 service/method 常量（与 `api.rs` / `_backend_generated.py` 同步）+ 该消息的
   编解码 + `tst_backend` 往返用例。已确认的可用编号：scheduler(13) 的 get_queued_cards=3、
@@ -148,7 +173,7 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 完成标准：牌组列表显示新/学/复习计数；右键删除（确认对话框）；双击进入复习（B3c 依赖 B4）。
 
 #### B4 · 复习界面 reviewer
-- 状态：🔲 待领
+- 状态：🟡 进行中（2026-11-05，GLM agent）
 - 独占文件：新建 `src/reviewer.{h,cpp}`
 - 依赖：B2 + A4（scheduler：get_queued_cards 13/3、answer_card 13/4、sched_timing_today 13/5）
 - 完成标准：取卡 → 显示（WebView2）→ 显示答案 → 评分(1–4) → 下一张；计时器；快捷键 1–4；
@@ -183,9 +208,9 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
   远程 `PT123123/anki-qt` 已建（**private**，如需公开在 GitHub 设置里改可见性即可）并已 push。
 
 #### C2 · README / 构建文档
-- 状态：🔲 待领
+- 状态：✅ 已完成并验证（2026-11-05，Buddy）
 - 说明：记录工具链（Qt6.8.3 msvc2022_64 / MSVC 2022 / Ninja / cargo）、`just` 命令、
-  `anki_cxx.dll` 路径约定、WebView2 运行时要求。
+  `anki_cxx.dll` 路径约定、WebView2 运行时要求、目录结构、看板与防撞车协议。已提交 `README.md`。
 
 #### C3 · 测试扩展
 - 状态：🔲 待领
