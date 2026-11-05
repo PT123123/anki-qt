@@ -33,6 +33,26 @@ configure:
 compile:
     {{devshell}} cmake --build {{BUILD}}
 
+# Compile a single target (e.g. just build tst_ir_card)
+build target="all":
+    {{devshell}} cmake --build {{BUILD}} --target {{target}}
+
+# Gate for the Card IR reader and the QPainter renderer (no browser involved)
+check-ir:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "ir_card" --output-on-failure
+
+# Render every IR fixture face/variant to PNG for the QA comparison
+shots fixture="tests/data/card-ir" out="out/ir-shots":
+    {{devshell}} & "{{BUILD}}/ir_card_shots.exe" "{{fixture}}" "{{out}}"
+
+# QA gate: diff the native rendering against the compile-time Chromium shots.
+# Needs the media folder of the compiled bundle (fonts, images) and the
+# hoisted assets; both come out of the compiler run.
+#   just check-qa <media-dir> [fixture-dir] [out-dir]
+check-qa media fixtures="docs/native-card-render/fixtures" out="out/ir-shots":
+    {{devshell}} & "{{BUILD}}/ir_card_shots.exe" "{{fixtures}}" "{{out}}" --media "{{media}}" --assets "{{fixtures}}/assets"
+    {{devshell}} & "{{BUILD}}/ir_card_compare.exe" --reference "{{fixtures}}/screenshots" --rendered "{{out}}" --ir "{{fixtures}}" --report "{{out}}/report.json" --diff "{{out}}/diff"
+
 # Gates: wire codec vs official protobuf, index reconciliation, live backend
 check:
     {{devshell}} ctest --test-dir {{BUILD}} -R "proto_wire|api_index" --output-on-failure

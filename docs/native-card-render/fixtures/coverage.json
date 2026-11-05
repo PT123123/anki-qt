@@ -1,0 +1,529 @@
+{
+  "generated_at": "2026-11-05T08:48:32.312Z",
+  "collection": "<USER_HOME>/AppData/Local/Temp/anki-probe-20261105/collection.anki21b",
+  "colpkg": "<USER_HOME>/Desktop/anki/work/import-src/collection-20261105.colpkg",
+  "variants": "light@800x1,dark@800x1",
+  "shared_media": "C:\\Users\\ted\\AppData\\Local\\Temp\\anki-probe-20261105\\batch\\shared-media",
+  "total": 10,
+  "results": [
+    {
+      "alias": "JLPT-NEW",
+      "notetype": "JLPT-NEW",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1706102393680,
+        "question_bytes": 14137,
+        "answer_bytes": 21021,
+        "css_bytes": 7968,
+        "assets": 13,
+        "unresolved_refs": 0
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\JLPT-NEW.card.json",
+      "bytes": 738832,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 33,
+            "runs": 10,
+            "height": 489
+          },
+          "dark@800x1": {
+            "nodes": 33,
+            "runs": 10,
+            "height": 489
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 80,
+            "runs": 14,
+            "height": 587
+          },
+          "dark@800x1": {
+            "nodes": 80,
+            "runs": 14,
+            "height": 587
+          }
+        }
+      },
+      "assets": 31,
+      "behaviors": 3,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "hover rules: 3 stylesheet rules, 0 live triggers in this card DOM",
+        "inline SVG on node 10 hoisted to svg-7c6fc1d5d8426aca.svg",
+        "inline SVG on node 10 hoisted to svg-7c6fc1d5d8426aca.svg",
+        "inline SVG on node 35 hoisted to svg-c7a124e523398d29.svg",
+        "inline SVG on node 65 hoisted to svg-3f8677c698d91519.svg",
+        "inline SVG on node 77 hoisted to svg-759cbb0b0e1f0cc2.svg",
+        "inline SVG on node 10 hoisted to svg-1cde65fb3691a470.svg",
+        "inline SVG on node 10 hoisted to svg-1cde65fb3691a470.svg"
+      ],
+      "elapsed_ms": 4624
+    },
+    {
+      "alias": "Kana-Basic",
+      "notetype": "日语(假名到解释)-初级",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1490467587668,
+        "question_bytes": 108,
+        "answer_bytes": 415,
+        "css_bytes": 216,
+        "assets": 11,
+        "unresolved_refs": 0
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\Kana-Basic.card.json",
+      "bytes": 245642,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 11,
+            "runs": 2,
+            "height": 854
+          },
+          "dark@800x1": {
+            "nodes": 11,
+            "runs": 2,
+            "height": 854
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 33,
+            "runs": 9,
+            "height": 951
+          },
+          "dark@800x1": {
+            "nodes": 33,
+            "runs": 9,
+            "height": 951
+          }
+        }
+      },
+      "assets": 29,
+      "behaviors": 1,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "inline SVG on node 8 hoisted to svg-0d3b77e68391fc35.svg",
+        "inline SVG on node 30 hoisted to svg-023d4589327fd602.svg",
+        "inline SVG on node 8 hoisted to svg-0d3b77e68391fc35.svg",
+        "inline SVG on node 30 hoisted to svg-023d4589327fd602.svg",
+        "font _yumin.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _kso.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _yumindb.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion"
+      ],
+      "elapsed_ms": 3809
+    },
+    {
+      "alias": "JlabNote",
+      "notetype": "JlabNote-JlabConverted-1",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1673815531360,
+        "question_bytes": 1099,
+        "answer_bytes": 481,
+        "css_bytes": 352,
+        "assets": 12,
+        "unresolved_refs": 0
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\JlabNote.card.json",
+      "bytes": 319156,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 45,
+            "runs": 20,
+            "height": 1378
+          },
+          "dark@800x1": {
+            "nodes": 45,
+            "runs": 20,
+            "height": 1378
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 25,
+            "runs": 8,
+            "height": 1003
+          },
+          "dark@800x1": {
+            "nodes": 25,
+            "runs": 8,
+            "height": 1003
+          }
+        }
+      },
+      "assets": 30,
+      "behaviors": 1,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "hover rules: 1 stylesheet rules, 0 live triggers in this card DOM",
+        "inline SVG on node 2 hoisted to svg-551476161d5ac9ff.svg",
+        "inline SVG on node 2 hoisted to svg-551476161d5ac9ff.svg",
+        "inline SVG on node 2 hoisted to svg-551476161d5ac9ff.svg",
+        "inline SVG on node 2 hoisted to svg-551476161d5ac9ff.svg",
+        "font _yumin.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _kso.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _yumindb.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion"
+      ],
+      "elapsed_ms": 3298
+    },
+    {
+      "alias": "FuriganaV2K",
+      "notetype": "Japanese (Furigana1, Kanji2 V2K)",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1465339197003,
+        "question_bytes": 88,
+        "answer_bytes": 179,
+        "css_bytes": 112,
+        "assets": 11,
+        "unresolved_refs": 0
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\FuriganaV2K.card.json",
+      "bytes": 134278,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 8,
+            "runs": 1,
+            "height": 904
+          },
+          "dark@800x1": {
+            "nodes": 8,
+            "runs": 1,
+            "height": 904
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 13,
+            "runs": 2,
+            "height": 1035
+          },
+          "dark@800x1": {
+            "nodes": 13,
+            "runs": 2,
+            "height": 1035
+          }
+        }
+      },
+      "assets": 29,
+      "behaviors": 1,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "font _yumin.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _kso.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _yumindb.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion"
+      ],
+      "elapsed_ms": 3089
+    },
+    {
+      "alias": "Core2kAnime",
+      "notetype": "core2.3k-anime-card+",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1673070055454,
+        "question_bytes": 58,
+        "answer_bytes": 428,
+        "css_bytes": 326,
+        "assets": 13,
+        "unresolved_refs": 0
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\Core2kAnime.card.json",
+      "bytes": 174367,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 7,
+            "runs": 4,
+            "height": 105
+          },
+          "dark@800x1": {
+            "nodes": 7,
+            "runs": 4,
+            "height": 105
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 29,
+            "runs": 10,
+            "height": 2301
+          },
+          "dark@800x1": {
+            "nodes": 29,
+            "runs": 10,
+            "height": 2301
+          }
+        }
+      },
+      "assets": 31,
+      "behaviors": 2,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "inline SVG on node 22 hoisted to svg-6c6fc8bac0554f6c.svg",
+        "inline SVG on node 26 hoisted to svg-1295d9575854d66c.svg",
+        "inline SVG on node 22 hoisted to svg-6c6fc8bac0554f6c.svg",
+        "inline SVG on node 26 hoisted to svg-1295d9575854d66c.svg",
+        "font _yumin.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _kso.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _yumindb.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion"
+      ],
+      "elapsed_ms": 3278
+    },
+    {
+      "alias": "Kaishi15k",
+      "notetype": "Kaishi 1.5k",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1708637439854,
+        "question_bytes": 75,
+        "answer_bytes": 1073,
+        "css_bytes": 339,
+        "assets": 13,
+        "unresolved_refs": 0
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\Kaishi15k.card.json",
+      "bytes": 233790,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 7,
+            "runs": 3,
+            "height": 93
+          },
+          "dark@800x1": {
+            "nodes": 7,
+            "runs": 3,
+            "height": 93
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 34,
+            "runs": 9,
+            "height": 2178
+          },
+          "dark@800x1": {
+            "nodes": 34,
+            "runs": 9,
+            "height": 2178
+          }
+        }
+      },
+      "assets": 31,
+      "behaviors": 2,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "inline SVG on node 20 hoisted to svg-383edc04400c1705.svg",
+        "inline SVG on node 24 hoisted to svg-0c16e042babb2100.svg",
+        "inline SVG on node 20 hoisted to svg-383edc04400c1705.svg",
+        "inline SVG on node 24 hoisted to svg-0c16e042babb2100.svg",
+        "font _yumin.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _kso.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _yumindb.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion"
+      ],
+      "elapsed_ms": 3359
+    },
+    {
+      "alias": "Basic-ae247",
+      "notetype": "Basic-ae247",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1537886860504,
+        "question_bytes": 108,
+        "answer_bytes": 157,
+        "css_bytes": 111,
+        "assets": 12,
+        "unresolved_refs": 0
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\Basic-ae247.card.json",
+      "bytes": 139820,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 11,
+            "runs": 2,
+            "height": 1058
+          },
+          "dark@800x1": {
+            "nodes": 11,
+            "runs": 2,
+            "height": 1058
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 13,
+            "runs": 3,
+            "height": 1124
+          },
+          "dark@800x1": {
+            "nodes": 13,
+            "runs": 3,
+            "height": 1124
+          }
+        }
+      },
+      "assets": 30,
+      "behaviors": 1,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "font _yumin.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _kso.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _yumindb.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion"
+      ],
+      "elapsed_ms": 3171
+    },
+    {
+      "alias": "Cloze_Jap",
+      "notetype": "Cloze Jap",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1681631469391,
+        "question_bytes": 1720,
+        "answer_bytes": 1875,
+        "css_bytes": 4060,
+        "assets": 13,
+        "unresolved_refs": 3
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\Cloze_Jap.card.json",
+      "bytes": 425813,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 32,
+            "runs": 5,
+            "height": 2167
+          },
+          "dark@800x1": {
+            "nodes": 32,
+            "runs": 5,
+            "height": 2167
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 39,
+            "runs": 6,
+            "height": 2235
+          },
+          "dark@800x1": {
+            "nodes": 39,
+            "runs": 6,
+            "height": 2235
+          }
+        }
+      },
+      "assets": 31,
+      "behaviors": 2,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "inline SVG on node 15 hoisted to svg-c5f56f6b6bd1438e.svg",
+        "inline SVG on node 19 hoisted to svg-4383b0f894d1bb7e.svg",
+        "inline SVG on node 22 hoisted to svg-6c6fc8bac0554f6c.svg",
+        "inline SVG on node 26 hoisted to svg-1295d9575854d66c.svg",
+        "inline SVG on node 15 hoisted to svg-c5f56f6b6bd1438e.svg",
+        "inline SVG on node 19 hoisted to svg-4383b0f894d1bb7e.svg",
+        "inline SVG on node 22 hoisted to svg-6c6fc8bac0554f6c.svg",
+        "inline SVG on node 26 hoisted to svg-1295d9575854d66c.svg"
+      ],
+      "elapsed_ms": 8748
+    },
+    {
+      "alias": "Basic",
+      "notetype": "Basic",
+      "status": "ok",
+      "bundle": {
+        "card_id": 1718031413168,
+        "question_bytes": 43,
+        "answer_bytes": 92,
+        "css_bytes": 126,
+        "assets": 12,
+        "unresolved_refs": 0
+      },
+      "ir": "anki-qt\\docs\\native-card-render\\fixtures\\Basic.card.json",
+      "bytes": 69219,
+      "nodes": {
+        "question": {
+          "light@800x1": {
+            "nodes": 2,
+            "runs": 0,
+            "height": 262
+          },
+          "dark@800x1": {
+            "nodes": 2,
+            "runs": 0,
+            "height": 262
+          }
+        },
+        "answer": {
+          "light@800x1": {
+            "nodes": 8,
+            "runs": 1,
+            "height": 1112
+          },
+          "dark@800x1": {
+            "nodes": 8,
+            "runs": 1,
+            "height": 1112
+          }
+        }
+      },
+      "assets": 30,
+      "behaviors": 1,
+      "trace": 0,
+      "unsupported": [],
+      "errors": [],
+      "warnings": [
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "inline SVG on node 5 hoisted to svg-ce203a3f99823bde.svg",
+        "font _yumin.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _kso.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion",
+        "font _yumindb.woff2 is woff2: QFontDatabase/Android Typeface cannot load it; needs build-time conversion"
+      ],
+      "elapsed_ms": 3112
+    },
+    {
+      "alias": "ImageOcclusion",
+      "notetype": "Image Occlusion",
+      "status": "no_cards",
+      "dump_stderr": "notetype 'Image Occlusion' not found",
+      "dump_stdout": ""
+    }
+  ],
+  "summary": {
+    "ok": 9,
+    "invalid": 0,
+    "dump_failed": 0,
+    "compile_failed": 0,
+    "no_cards": 1
+  }
+}

@@ -9,7 +9,7 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test Svg)
 
 set(ANKI_DESKTOP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../anki-desktop")
 file(TO_CMAKE_PATH "${ANKI_DESKTOP_ROOT}" ANKI_DESKTOP_ROOT)
@@ -98,6 +98,60 @@ set_tests_properties(card_host PROPERTIES
 # passes only when the dist folder is actually complete.
 add_executable(anki-qt-smoke tools/smoke_main.cpp)
 target_link_libraries(anki-qt-smoke PRIVATE anki_core)
+
+# Card IR reader + QPainter renderer (docs/anki-qt/CARD-IR.md). Deliberately
+# does NOT link anki_core: this path must stay free of WebView2 so the IR
+# rendering can be proven to create no browser instance.
+add_library(anki_ir STATIC
+    src/ir_card.cpp
+    src/ir_card_widget.cpp
+    src/card_ir_store.cpp
+)
+target_include_directories(anki_ir PUBLIC src)
+target_link_libraries(anki_ir PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg)
+
+# Screenshot tool for the QA comparison gate: renders every fixture face and
+# variant to PNG so it can be diffed against the compile-time Chromium shots.
+add_executable(font_probe tools/font_probe.cpp)
+target_link_libraries(font_probe PRIVATE Qt6::Gui)
+
+add_executable(ir_card_shots tools/ir_card_shots.cpp)
+target_link_libraries(ir_card_shots PRIVATE anki_ir Qt6::Widgets)
+
+# QA gate: diffs the native rendering against the compile-time Chromium shots.
+# Region aware (background / box / text / image / widget), each region with
+# its own budget, so antialiasing noise in a text run cannot hide a wrong
+# card background.
+add_executable(ir_card_compare tools/ir_card_compare.cpp)
+target_link_libraries(ir_card_compare PRIVATE anki_ir Qt6::Widgets)
+
+# The offscreen platform plugin ships no system fonts, so every headless run
+# has to point QT_QPA_FONTDIR at the real font directory. Without it the
+# renderer silently falls back to tofu boxes and the QA screenshots are
+# worthless.
+if(WIN32)
+    set(ANKI_SYSTEM_FONT_DIR "$ENV{WINDIR}/Fonts" CACHE PATH "System font directory used by QT_QPA_FONTDIR")
+else()
+    set(ANKI_SYSTEM_FONT_DIR "" CACHE PATH "System font directory used by QT_QPA_FONTDIR")
+endif()
+
+# Gate for the IR reader and the renderer. Offscreen: the IR carries resolved
+# styles and absolute rects, so no browser and no real window are involved.
+add_executable(tst_ir_card tests/tst_ir_card.cpp)
+target_link_libraries(tst_ir_card PRIVATE anki_ir Qt6::Test)
+target_compile_definitions(tst_ir_card PRIVATE
+    ANKI_QT_IR_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/card-ir")
+anki_test(ir_card tst_ir_card)
+set_tests_properties(ir_card PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_FONTDIR=${ANKI_SYSTEM_FONT_DIR}")
+
+# Gate for the IR sidecar store: atomic replace, corruption detection,
+# staleness detection and the fallback contract. Runs on a temporary
+# directory, so it never touches a real collection.
+add_executable(tst_card_ir_store tests/tst_card_ir_store.cpp)
+target_link_libraries(tst_card_ir_store PRIVATE anki_ir Qt6::Test)
+anki_test(card_ir_store tst_card_ir_store)
+set_tests_properties(card_ir_store PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # B4/B6 shell drive inside a real window: QTest injects the clicks and the keys,
 # the card assertions read the DOM back through the WebView2 host, so this one

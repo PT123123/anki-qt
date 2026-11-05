@@ -1,0 +1,463 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ankiplus.local/schema/card_ir-0.1.json",
+  "title": "Card IR v0.1",
+  "description": "编译期求值的卡片视图树。运行时不含 HTML/CSS/JS/选择器；rect 相对卡片内容区左上角，单位为 CSS px。",
+  "type": "object",
+  "required": [
+    "ir_version",
+    "card_id",
+    "notetype",
+    "source",
+    "assets",
+    "variants",
+    "sides"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "ir_version": {
+      "const": "0.1.0"
+    },
+    "card_id": {
+      "type": "string"
+    },
+    "notetype": {
+      "type": "string"
+    },
+    "layout_mode": {
+      "enum": [
+        "bounds",
+        "taffy"
+      ],
+      "default": "bounds"
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "template_sha256",
+        "css_sha256",
+        "compiler",
+        "chromium",
+        "compiled_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "template_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "css_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compiler": {
+          "type": "string"
+        },
+        "chromium": {
+          "type": "string"
+        },
+        "compiled_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "collection": {
+          "type": "string"
+        },
+        "bundle": {
+          "type": "string"
+        }
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "sha256",
+          "kind",
+          "bytes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "kind": {
+            "enum": [
+              "font",
+              "image",
+              "audio",
+              "svg",
+              "css",
+              "script",
+              "other"
+            ]
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^(light|dark)@[0-9]+x[0-9.]+$"
+      }
+    },
+    "sides": {
+      "type": "object",
+      "required": [
+        "question",
+        "answer"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "$ref": "#/definitions/side"
+        },
+        "answer": {
+          "$ref": "#/definitions/side"
+        }
+      }
+    },
+    "behaviors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/behavior"
+      }
+    },
+    "trace": {
+      "type": "array",
+      "description": "编译期模板 JS 调用过的宿主 API，用于对齐行为运行时",
+      "items": {
+        "type": "object",
+        "required": [
+          "api"
+        ],
+        "properties": {
+          "api": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unsupported": {
+      "type": "array",
+      "description": "编译期检测到无法 IR 化的 JS 意图；非空时该模板不应产出 IR，应回落 WebView",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "definitions": {
+    "side": {
+      "type": "object",
+      "description": "key = variant，如 light@800x1",
+      "additionalProperties": {
+        "$ref": "#/definitions/frame"
+      },
+      "minProperties": 1
+    },
+    "frame": {
+      "type": "object",
+      "required": [
+        "width",
+        "height",
+        "root",
+        "node_count"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "root": {
+          "$ref": "#/definitions/node"
+        },
+        "node_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text_run_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hover_deltas": {
+          "type": "object",
+          "description": "tap 组 -> nodeId -> 求值后的 style 差值；实现 hover 弹层时把这些值覆盖到节点",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/definitions/style"
+            }
+          }
+        },
+        "hover_rule_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "样式表里含悬停规则的条数（含 @import 与 CSS Nesting 展开后）"
+        },
+        "hover_trigger_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "本卡 DOM 中真实存在的悬停触发元素组数；为 0 表示插件 JS 未生成这些元素"
+        }
+      }
+    },
+    "rect": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "description": "编译期求值后的具体 CSS 值；禁止出现 var()/calc()/选择器/相对单位待决项",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number"
+        ]
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "text",
+        "rect"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "rect": {
+          "$ref": "#/definitions/rect"
+        },
+        "style": {
+          "$ref": "#/definitions/style"
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "on",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "enum": [
+            "click",
+            "tap",
+            "hover",
+            "reveal",
+            "load",
+            "input"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "play-audio",
+            "replay-audio",
+            "reveal-cloze",
+            "toggle",
+            "show-panel",
+            "open-link",
+            "host-command",
+            "check-answer"
+          ]
+        },
+        "target": {
+          "type": "string"
+        },
+        "trigger": {
+          "enum": [
+            "click",
+            "tap",
+            "hover",
+            "auto",
+            "input"
+          ]
+        },
+        "src": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        }
+      }
+    },
+    "behavior": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "play-audio",
+            "replay-audio",
+            "reveal-cloze",
+            "toggle",
+            "show-panel",
+            "open-link",
+            "host-command",
+            "check-answer"
+          ]
+        },
+        "target": {
+          "type": "string"
+        },
+        "src": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string"
+        },
+        "trigger": {
+          "enum": [
+            "click",
+            "tap",
+            "hover",
+            "auto",
+            "input"
+          ]
+        },
+        "origin": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "style",
+        "rect"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "type": {
+          "enum": [
+            "text",
+            "box",
+            "image",
+            "svg",
+            "ruby",
+            "audio",
+            "cloze",
+            "break",
+            "input"
+          ]
+        },
+        "tag": {
+          "type": "string"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "type": "string"
+        },
+        "src": {
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/definitions/style"
+        },
+        "rect": {
+          "$ref": "#/definitions/rect"
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/run"
+          }
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/node"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/action"
+          }
+        }
+      }
+    }
+  }
+}
