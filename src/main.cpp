@@ -19,6 +19,7 @@
 #include <QWidget>
 
 #include "anki_backend.h"
+#include "browser.h"
 #include "card_host.h"
 #include "reviewer.h"
 
@@ -87,24 +88,38 @@ public:
         m_import->setToolTip(QStringLiteral("把 .apkg/.colpkg 牌组包导入当前牌库"));
         m_export = new QPushButton(QStringLiteral("导出备份"), row);
         m_export->setToolTip(QStringLiteral("全库导出为 .apkg（含调度与媒体）"));
+        m_browse = new QPushButton(QStringLiteral("浏览卡片"), row);
+        m_browse->setToolTip(QStringLiteral("搜索并预览所有卡片"));
         rowLayout->addWidget(m_newName, 1);
         rowLayout->addWidget(m_add);
         rowLayout->addWidget(m_import);
         rowLayout->addWidget(m_export);
+        rowLayout->addWidget(m_browse);
         layout->addWidget(row);
 
         // page 1: reviewer
         m_reviewer = new ReviewerView(backend, this);
         m_reviewer->setMediaDirectory(collectionDir() + QStringLiteral("/media"));
+        // page 2: card browser
+        m_browser = new BrowserView(backend, this);
+        m_browser->setMediaDirectory(collectionDir() + QStringLiteral("/media"));
         m_stack = new QStackedWidget(this);
         m_stack->addWidget(browserPage);
         m_stack->addWidget(m_reviewer);
+        m_stack->addWidget(m_browser);
         setCentralWidget(m_stack);
 
         connect(m_add, &QPushButton::clicked, this, &MainWindow::addDeck);
         connect(m_newName, &QLineEdit::returnPressed, this, &MainWindow::addDeck);
         connect(m_import, &QPushButton::clicked, this, &MainWindow::importApkg);
         connect(m_export, &QPushButton::clicked, this, &MainWindow::exportApkg);
+        connect(m_browse, &QPushButton::clicked, this, [this]() {
+            m_stack->setCurrentWidget(m_browser);
+            m_browser->browse(QStringLiteral("deck:*"));
+        });
+        connect(m_browser, &BrowserView::finished, this, [this]() {
+            m_stack->setCurrentIndex(0);
+        });
         m_decks->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_decks, &QListWidget::customContextMenuRequested,
                 this, &MainWindow::onDeckContextMenu);
@@ -331,12 +346,14 @@ private:
     AnkiBackend *m_backend;
     QStackedWidget *m_stack = nullptr;
     ReviewerView *m_reviewer = nullptr;
+    BrowserView *m_browser = nullptr;
     QListWidget *m_decks = nullptr;
     CardHost *m_card = nullptr;
     QLineEdit *m_newName = nullptr;
     QPushButton *m_add = nullptr;
     QPushButton *m_import = nullptr;
     QPushButton *m_export = nullptr;
+    QPushButton *m_browse = nullptr;
     QTimer *m_progressTimer = nullptr;
     QProgressDialog *m_progressDialog = nullptr;
     std::thread m_jobThread;

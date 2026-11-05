@@ -19,6 +19,12 @@ pub const IMPORT_EXPORT_IMPORT_APKG: u32 = 2;
 pub const IMPORT_EXPORT_PRESETS: u32 = 3;
 pub const IMPORT_EXPORT_EXPORT_APKG: u32 = 4;
 
+/// anki.search.BackendSearchService
+pub const SVC_SEARCH: u32 = 29;
+pub const SEARCH_CARDS: u32 = 1;
+pub const BROWSER_ROW_FOR_ID: u32 = 7;
+pub const SET_ACTIVE_BROWSER_COLUMNS: u32 = 8;
+
 /// anki.decks.BackendDeckService
 pub const SVC_DECKS: u32 = 7;
 pub const DECKS_ADD: u32 = 1;

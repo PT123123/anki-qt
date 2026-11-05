@@ -692,4 +692,117 @@ QString decodeProgressText(const QByteArray &reply, QString *error)
     return {};
 }
 
+QByteArray encodeSearchRequest(const QString &query)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, query);
+    return out;
+}
+
+QVector<qint64> decodeSearchIds(const QByteArray &reply, QString *error)
+{
+    QVector<qint64> ids;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 0) {
+            // unpacked form
+            const auto id = reader.readVarint();
+            if (!id) {
+                fail(error, reader.error());
+                return {};
+            }
+            ids.push_back(static_cast<qint64>(*id));
+        } else if (tag->first == 1 && tag->second == 2) {
+            // proto3 packs repeated int64: one length-delimited blob of varints
+            const auto blob = reader.readLengthDelimited();
+            if (!blob) {
+                fail(error, reader.error());
+                return {};
+            }
+            ankiwire::Reader packed(*blob);
+            while (!packed.atEnd()) {
+                const auto id = packed.readVarint();
+                if (!id) {
+                    fail(error, packed.error());
+                    return {};
+                }
+                ids.push_back(static_cast<qint64>(*id));
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return ids;
+}
+
+QByteArray encodeStringList(const QStringList &vals)
+{
+    QByteArray out;
+    for (const QString &value : vals) {
+        ankiwire::appendString(out, 1, value);
+    }
+    return out;
+}
+
+BrowserRowData decodeBrowserRow(const QByteArray &reply, QString *error)
+{
+    BrowserRowData row;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto cell = reader.readLengthDelimited();
+            if (!cell) {
+                fail(error, reader.error());
+                return {};
+            }
+            // Cell { string text = 1; … }
+            ankiwire::Reader cellReader(*cell);
+            QString text;
+            while (!cellReader.atEnd()) {
+                const auto cellTag = cellReader.nextTag();
+                if (!cellTag) {
+                    fail(error, cellReader.error());
+                    return {};
+                }
+                if (cellTag->first == 1 && cellTag->second == 2) {
+                    const auto value = cellReader.readLengthDelimited();
+                    if (!value) {
+                        fail(error, cellReader.error());
+                        return {};
+                    }
+                    text = QString::fromUtf8(*value);
+                } else if (!cellReader.skip(cellTag->second)) {
+                    fail(error, cellReader.error());
+                    return {};
+                }
+            }
+            row.cells.push_back(text);
+        } else if (tag->first == 2 && tag->second == 0) {
+            const auto color = reader.readVarint();
+            if (!color) {
+                fail(error, reader.error());
+                return {};
+            }
+            row.color = static_cast<int>(*color);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return row;
+}
+
 } // namespace ankodec

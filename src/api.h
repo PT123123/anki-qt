@@ -21,6 +21,11 @@ inline constexpr uint32_t kImportExportImportApkg = 2;
 inline constexpr uint32_t kImportExportPresets = 3;
 inline constexpr uint32_t kImportExportExportApkg = 4;
 
+inline constexpr uint32_t kServiceSearch = 29;
+inline constexpr uint32_t kSearchCards = 1;
+inline constexpr uint32_t kBrowserRowForId = 7;
+inline constexpr uint32_t kSetActiveBrowserColumns = 8;
+
 inline constexpr uint32_t kServiceDecks = 7;
 inline constexpr uint32_t kDecksAdd = 1;
 inline constexpr uint32_t kDecksGetNames = 13;

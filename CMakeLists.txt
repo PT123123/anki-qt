@@ -52,7 +52,7 @@ add_library(anki_core STATIC
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp)
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp)
 target_link_libraries(anki-qt PRIVATE anki_core Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 

@@ -70,6 +70,14 @@ struct ImportLogCounts
     }
 };
 
+/// One search.browser_row_for_id row: the backend-formatted cell texts
+/// (column set fixed by set_active_browser_columns) and the row tint.
+struct BrowserRowData
+{
+    QStringList cells;
+    int color = 0; // BrowserRow.Color: 1=marked 2=suspended 3-9=flags 10=buried
+};
+
 /// Subset of anki.notes.Note as returned by new_note; add_note assigns id and
 /// usn itself, so they are not re-encoded.
 struct NoteTemplate
@@ -158,6 +166,23 @@ qint64 decodeUInt32(const QByteArray &reply, QString *error);
 // anki.collection.Progress oneof value: none=1, …, string importing=7,
 // string exporting=8. Returns the localized text, empty when idle/other.
 QString decodeProgressText(const QByteArray &reply, QString *error);
+
+// ---- search (service 29) ----
+
+// anki.search.SearchRequest { string search = 1; SortOrder order = 2; }
+// order stays unset: the backend's default ordering.
+QByteArray encodeSearchRequest(const QString &query);
+
+// anki.search.SearchResponse { repeated int64 ids = 1; }
+QVector<qint64> decodeSearchIds(const QByteArray &reply, QString *error);
+
+// anki.generic.StringList { repeated string vals = 1; } — request for
+// set_active_browser_columns, e.g. {"noteFld","template","cardDue","deck"}.
+QByteArray encodeStringList(const QStringList &vals);
+
+// anki.search.BrowserRow { repeated Cell cells = 1; Color color = 2; … }
+// Cell { string text = 1; … }
+BrowserRowData decodeBrowserRow(const QByteArray &reply, QString *error);
 
 /// Copies the raw SchedulingState of one slot out of a SchedulingStates body.
 /// Slots: 1=current 2=again 3=hard 4=good 5=easy. Empty when absent.

@@ -34,6 +34,38 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-05 14:10:** GLM agent 完成 **B6（卡片浏览器）**：新 `src/browser.{h,cpp}`——搜索框 +
+  **QTableWidget 原生表格**（默认 4 列 noteFld/template/cardDue/deck→排序字段/模板/到期/牌组，行色随
+  BrowserRow.Color：标记金/挂起灰/旗帜彩色/埋起紫）+ 底部 CardHost 预览（问题/答案切换，browser=true）。
+  协议：`search_cards`(29/1)、`set_active_browser_columns`(29/8，StringList，必须先调)、
+  `browser_row_for_id`(29/7，generic.Int64 请求与 CardIds 同线格式)。主界面加「浏览卡片」按钮
+  （第三页，默认查询 deck:*）。**又抓一个 wire 陷阱**：SearchResponse.ids 是 packed repeated int64
+  （wt2 整包），只解码 unpacked 会**静默空结果**——decodeSearchIds 现同时接受 wt0/wt2。
+  tst_backend `browserSearchAndRows`（列安装→搜索→单元格文本→颜色→字段文本搜索），backend 门 7/7，
+  `just verify` 四道门全绿。遗留：列宽/列选择持久化、点行右键（挂起/旗帜等操作）未做。
+- **2026-11-05 13:20:** Qoder agent 完成 **C6（产物归档 + 装机验证）**并全绿验证。入口
+  `just install`（→ 新 `scripts/install.ps1`，不进开发者 shell、不构建，没 dist 直接 throw）：
+  zip 命名 `anki-qt-<git short>-<dirty>-<时间>` → 实测 `anki-qt-d043812-dirty-20261105-1320.zip`
+  **30,394,683 B = 29.0 MB**（73.2 MB 的目录压出 29.0 MB），同目录落 `<zip>.sha256`
+  （`2C5A0BB7E64B7E90…C4C7`，三轮内容一致 → 哈希一致）；解到 `%TEMP%` 后**逐文件 SHA-256 对账 + 文件数相等**
+  （32 个全一致，解出 73.2 MB）；从**解压出来的那份**跑冒烟（PATH 摘掉 Qt bin）→ `PASS`；
+  装到 `-Target` 后再跑一遍冒烟 + GUI 存活（`smoke PASS` / pid 78764）。
+  **旧副本用 `Move-Item` 隔离到同级 `.quarantine-anki-qt-<ts>`，不删**（两条分支都实跑过：无旧副本 / 有旧副本）。
+  默认真机位置 `%LOCALAPPDATA%\Programs\anki-qt` 本轮**没写**——装机要用户点头，跑的是 `-Target` 指到 `%TEMP%`
+  的同一条码路。顺带把「摘 PATH 起跑 / 读最后一行 / GUI 存活」三段收进 `scripts/smoke-lib.ps1`，
+  `package.ps1` 改为 dot-source 调用并重跑复验（PASS + 两条 control 红 + pid 90428 存活），
+  修掉两处跑到 `%TEMP%` 的遗留：解压目录 73 MB 用完即删、GUI 被强杀后 WebView2 子进程还占着的目录改成
+  有限次重试 + 实在删不掉就打印路径（不再静默留垃圾）。文档：`docs/anki-qt/PACKAGING.md` §1/§7/§8。
+
+- **2026-11-05 11:56:** Qoder agent 认领 **C6（产物归档 + 装机验证，新任务）**，与 GLM 的 A4/B4、
+  以及新开的 **B6 卡片浏览器**完全错开。独占新文件：`scripts/install.ps1`、`scripts/smoke-lib.ps1`
+  （把 C5 里的「摘 PATH 起跑 + 读日志最后一行 + GUI 存活」三段收成一个库，`package.ps1` 改为 dot-source
+  调用，行为不变，改完重跑 `just package` 复验）；共享文件只在 `justfile` **追加** `install` recipe、
+  `docs/anki-qt/PACKAGING.md` 加一节。**不碰**：`src/main.cpp`、`src/api.h`、`backend/src/api.rs`、
+  `src/anki_backend.*`、`src/card_host.*`、`src/sched_codec.*`、`src/reviewer.*`、`src/browser*`、
+  `tests/tst_backend.cpp`、`tests/tst_api_index.cpp`。范围只到「zip 可搬到别的机器 + 从安装位起跑」，
+  **不写注册表、不建开始菜单快捷方式、默认装机目标目录本轮不实际写入**（用 `-Target` 指到临时目录跑同一条码路）。
+
 - **2026-11-05 13:30:** GLM agent 完成 **B10（导入 apkg / 导出备份）** + **按用户要求移除 C4 CI**（失败邮件噪音，
   见 C4 条目）。导入/导出：`import_anki_package`(39/2，options 用 39/3 presets **原样透传**)、
   `export_anki_package`(39/4，全库+调度+媒体+zstd 新格式)、`latest_progress`(3/4)、`set_wants_abort`(3/5)；
@@ -60,7 +92,8 @@
 - **2026-11-05 11:47:** Qoder agent 完成 **C5（出包 + 产物冒烟）**并全绿验证。入口 `just package`
   （→ `scripts/package.ps1`，先进 VsDevShell）：cargo release → **独立 `out/build-rel`** 的 CMake Release
   → 装配 `out/dist/anki-qt` → 产物冒烟 `anki-qt-smoke.exe`（Qt bin 从 PATH 摘掉后仍能起）→ 两条 control
-  → 真 GUI 6 秒存活。实测：**32 个文件 / 73.1 MB**（`--no-compiler-runtime` 去掉 25 MB 的
+  → 真 GUI 6 秒存活。实测：**32 个文件 / 73.1 MB**（11:45 那轮的读数；13:14 用当前树重建后
+  73.2 MB，见 C5 卡片的对账）（`--no-compiler-runtime` 去掉 25 MB 的
   `vc_redist.x64.exe`，改侧载 10 个 VC143 CRT dll；97.6 MB→73.1 MB）；冒烟打印
   `buildhash 2ef2f7ca` / `deck round-trip ok` / `card dom ok (6 chars)` / `PASS`；
   control 会红——删 `anki_cxx.dll` **exit 2**（`FAIL[load]`）、删 `platforms\qwindows.dll`
@@ -243,9 +276,17 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 依赖：A4（cards/notes）、B2（WebView2 富文本）
 
 #### B6 · 卡片浏览器 browser
-- 状态：🔲 待领
-- 独占文件：新建 `src/browser.{h,cpp}`
-- 依赖：A4（cards 查询）、B2（卡片预览 WebView2）
+- 状态：🟢 代码完成·待验证（2026-11-05，GLM agent。tst_backend `browserSearchAndRows` 已验协议链
+  （列安装→deck:*→行文本/牌组列/颜色→字段文本搜索）；剩真窗口手点：搜索、表格行色、预览翻面）
+- 独占文件：`src/browser.{h,cpp}`（搜索栏 + QTableWidget 原生表格 + CardHost 预览 + 行色）
+- 依赖：A4（已具备）。协议：`search_cards`=29/1（SearchRequest{search=1}，空串=全部）、
+  `set_active_browser_columns`=29/8（generic.StringList，默认列 noteFld/template/cardDue/deck，
+  **必须先调**，否则 browser_row 报 "Active browser columns not set."）、`browser_row_for_id`=29/7
+  （generic.Int64→BrowserRow{cells=1,color=2}；color 1=标记 2=挂起 3–9=旗帜 10=埋起）。
+- **实测事实**：SearchResponse 的 `repeated int64 ids` 是 **packed**（wire type 2 整块 varint 包），
+  解码必须同时接受 wt0/wt2——只认 unpacked 会静默返回空且无错误。
+- 完成标准：搜索 → 原生表格（默认 4 列，行色随标记/旗帜/挂起）→ 点行预览（WebView2，问题/答案切换）。
+  上限显示 300 行（状态栏提示总数）；入口为主界面「浏览卡片」按钮，默认查询 deck:*。
 
 #### B7 · 设置
 - 状态：🔲 待领
@@ -304,10 +345,26 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
 - 说明：`just package`（`scripts/package.ps1`）出 `out/dist/anki-qt`（Release，独立 `out/build-rel`）——
   exe ×2 + `anki_cxx.dll` + vendored `WebView2Loader.dll` + windeployqt（`--no-compiler-runtime`）+
-  侧载 10 个 VC143 CRT dll，实测 32 文件 / 73.1 MB。产物门 `tools/smoke_main.cpp`（**Qt bin 摘出 PATH**
+  侧载 10 个 VC143 CRT dll，实测 32 文件 / 73.2 MB（76,718,032 B；11:45 那轮读到 73.1 是因为
+  当时 `anki-qt.exe` 还是 11:36 的旧链接，B4 改动后长了 27 KB）。产物门 `tools/smoke_main.cpp`（**Qt bin 摘出 PATH**
   后从产物目录里跑）：dll 只从 exe 同目录解析 → 新库开库 → 牌组往返 → `CardHost` 真窗口 + `evalJs`
   回读 DOM 并在 C++ 侧比对（日志只打 ASCII，防控制台编码假证据）→ `PASS`。
   **带 control**：删 `anki_cxx.dll` → exit 2、删 `platforms\qwindows.dll` → exit 0xC0000409，
   两者非 0 才算绿；再断言 `anki-qt.exe` 从产物目录起来 6 秒不退出（一次性 `ANKI_QT_COL_DIR`，按 PID 收尾）。
   细节与实测数字：[PACKAGING.md](PACKAGING.md)。
-- 未做：安装包 / 代码签名 / zip 归档；`just verify` 四道门没有并进 package（源码树门与产物门分开）。
+- 未做：安装包（MSI/NSIS）/ 代码签名；`just verify` 四道门没有并进 package（源码树门与产物门分开）。
+  （zip 归档已由下面的 C6 做掉。）
+
+#### C6 · 产物归档 + 装机验证
+- 状态：✅ 已完成并验证（2026-11-05，Qoder agent）
+- 说明：`just install`（`scripts/install.ps1`，不进 dev shell、不构建，缺 `out/dist/anki-qt` 直接 throw）——
+  把 C5 的裸目录压成 `out/zip/anki-qt-<git short>-<dirty>-<时间>.zip`（实测 30,394,683 B = **29.0 MB**，
+  目录 73.2 MB）+ `<zip>.sha256`；解到 `%TEMP%` 后**逐文件 SHA-256 对账**（32 个全一致、文件数相等）证明归档**完整**，
+  再从**解压出来的那份**跑冒烟（PATH 摘掉 Qt bin）证明归档**够用**；装到 `-Target`（默认
+  `%LOCALAPPDATA%\Programs\anki-qt`）后重跑冒烟 + GUI 6 秒存活。旧副本 **`Move-Item` 隔离**成同级
+  `.quarantine-anki-qt-<ts>`，不 `Remove-Item`。三段起跑逻辑收进 `scripts/smoke-lib.ps1`，
+  `package.ps1` / `install.ps1` 共用（改完的 `just package` 已重跑复验全绿）。
+  **本轮没往默认真机位置装**（装机要先点头），实跑的是 `-Target` 指到 `%TEMP%` 的同一条码路，
+  有/无旧副本两条分支都各跑过一次；`-SkipInstall` 也单独跑过。
+- 未做：真·第二台机器实测（现在靠改目录 + 摘 PATH 代替）；安装包 / 签名；开始菜单快捷方式（故意为零侵入）。
+  细节：[PACKAGING.md](PACKAGING.md) §7。

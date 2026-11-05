@@ -68,6 +68,13 @@ public:
     QString latestProgress(QString *error);
     bool setWantsAbort(QString *error);
 
+    /// Card browser (B6). The active column set must be installed once per
+    /// collection before browserRowForId, or the backend rejects the row
+    /// request ("Active browser columns not set.").
+    bool setActiveBrowserColumns(const QStringList &columns, QString *error);
+    QVector<qint64> searchCards(const QString &query, QString *error);
+    BrowserRowData browserRowForId(qint64 cardId, QString *error);
+
     /// Raw service call. False leaves a message in *error when the backend
     /// supplied one; an empty *output with true means "no reply body".
     bool run(uint32_t service, uint32_t method, const QByteArray &input, QByteArray *output, QString *error);

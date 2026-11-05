@@ -63,6 +63,7 @@ private slots:
     void removeDeckRoundTrips();
     void schedulerAndRenderRoundTrip();
     void apkgExportImportRoundTrip();
+    void browserSearchAndRows();
 };
 
 void TestBackend::bridgeRoundTripsADeck()
@@ -333,6 +334,70 @@ void TestBackend::apkgExportImportRoundTrip()
              qPrintable(QStringLiteral("imported card answer was: %1").arg(rendered.answerHtml)));
 
     QFile::remove(apkgPath);
+    backend.shutdown();
+}
+
+// B6: columns -> search -> preformatted browser row with the note text and
+// the deck name in the expected cells.
+void TestBackend::browserSearchAndRows()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), qPrintable(QStringLiteral("backend dll not built: %1").arg(dll)));
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+
+    const QString dir = collectionDir();
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"),
+                           &error), qPrintable(error));
+
+    const QString probeName = QString::fromUtf8(kProbeDeck);
+    const qint64 deckId = backend.addDeck(probeName, &error);
+    QVERIFY2(deckId > 0, qPrintable(error));
+    const qint64 notetypeId = backend.defaultNotetypeId(&error);
+    QVERIFY2(notetypeId > 0, qPrintable(error));
+    QVERIFY2(backend.addNote(notetypeId, deckId,
+                             {QStringLiteral("cppqt6 浏览正面"), QStringLiteral("cppqt6 浏览背面")},
+                             &error),
+             qPrintable(error));
+
+    // browser_row_for_id rejects requests until the column set is installed.
+    QVERIFY2(backend.setActiveBrowserColumns(
+                 {QStringLiteral("noteFld"), QStringLiteral("template"),
+                  QStringLiteral("cardDue"), QStringLiteral("deck")},
+                 &error),
+             qPrintable(error));
+
+    for (const QString &query : {QStringLiteral("deck:*"), QStringLiteral("*"),
+                                 QStringLiteral("浏览正面"), QStringLiteral("deck:Qt壳探针"),
+                                 QStringLiteral("is:due")}) {
+        QString probeError;
+        const auto hits = backend.searchCards(query, &probeError);
+        qDebug() << "search" << query << "->" << hits.size() << "err:" << probeError;
+    }
+
+    const QVector<qint64> ids = backend.searchCards(QStringLiteral("deck:*"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(!ids.isEmpty(), "deck:* must find the probe card");
+    qDebug() << "deck:* found" << ids.size() << "cards";
+
+    const BrowserRowData row = backend.browserRowForId(ids.first(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(row.cells.size(), 4);
+    QVERIFY2(row.cells.at(0).contains(QStringLiteral("浏览正面")),
+             qPrintable(QStringLiteral("sort-field cell was: %1").arg(row.cells.at(0))));
+    QVERIFY2(row.cells.at(3).contains(probeName),
+             qPrintable(QStringLiteral("deck cell was: %1").arg(row.cells.at(3))));
+    QCOMPARE(row.color, 0);
+
+    // Text search over note fields finds the same card.
+    const QVector<qint64> textHits = backend.searchCards(QStringLiteral("浏览正面"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(textHits.contains(ids.first()), "field text search must match the probe card");
+
     backend.shutdown();
 }
 

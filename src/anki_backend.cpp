@@ -337,3 +337,31 @@ bool AnkiBackend::setWantsAbort(QString *error)
     QByteArray ignored;
     return run(ankiapi::kServiceCollection, ankiapi::kCollectionSetWantsAbort, {}, &ignored, error);
 }
+
+bool AnkiBackend::setActiveBrowserColumns(const QStringList &columns, QString *error)
+{
+    const QByteArray request = ankodec::encodeStringList(columns);
+    QByteArray ignored;
+    return run(ankiapi::kServiceSearch, ankiapi::kSetActiveBrowserColumns, request, &ignored, error);
+}
+
+QVector<qint64> AnkiBackend::searchCards(const QString &query, QString *error)
+{
+    const QByteArray request = ankodec::encodeSearchRequest(query);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceSearch, ankiapi::kSearchCards, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeSearchIds(reply, error);
+}
+
+BrowserRowData AnkiBackend::browserRowForId(qint64 cardId, QString *error)
+{
+    // generic.Int64 { int64 val = 1; } — same wire shape as CardIds.
+    const QByteArray request = ankodec::encodeCardIds(cardId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceSearch, ankiapi::kBrowserRowForId, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeBrowserRow(reply, error);
+}

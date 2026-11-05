@@ -84,7 +84,7 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
                             .arg(generated)));
 
     const auto rust = parseRustApi(rustApi);
-    QVERIFY2(rust.size() >= 25,
+    QVERIFY2(rust.size() >= 28,
              qPrintable(QStringLiteral("only %1 constants parsed from %2").arg(rust.size()).arg(rustApi)));
 
     struct Expectation
@@ -121,6 +121,9 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"import_anki_package", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_IMPORT_APKG", ankiapi::kServiceImportExport, ankiapi::kImportExportImportApkg},
         {"get_import_anki_package_presets", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_PRESETS", ankiapi::kServiceImportExport, ankiapi::kImportExportPresets},
         {"export_anki_package", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_EXPORT_APKG", ankiapi::kServiceImportExport, ankiapi::kImportExportExportApkg},
+        {"search_cards", "SVC_SEARCH", "SEARCH_CARDS", ankiapi::kServiceSearch, ankiapi::kSearchCards},
+        {"browser_row_for_id", "SVC_SEARCH", "BROWSER_ROW_FOR_ID", ankiapi::kServiceSearch, ankiapi::kBrowserRowForId},
+        {"set_active_browser_columns", "SVC_SEARCH", "SET_ACTIVE_BROWSER_COLUMNS", ankiapi::kServiceSearch, ankiapi::kSetActiveBrowserColumns},
     };
 
     for (const auto &want : expectations) {
