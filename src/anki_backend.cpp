@@ -289,3 +289,51 @@ CardState AnkiBackend::cardState(qint64 cardId, QString *error)
     }
     return ankodec::decodeCardState(reply, error);
 }
+
+QByteArray AnkiBackend::importApkgPresets(QString *error)
+{
+    // The reply IS the ImportAnkiPackageOptions; kept raw for verbatim reuse.
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportPresets, {}, &reply, error)) {
+        return {};
+    }
+    return reply;
+}
+
+ImportLogCounts AnkiBackend::importApkg(const QString &packagePath, const QByteArray &optionsRaw,
+                                        QString *error)
+{
+    const QByteArray request = ankodec::encodeImportApkgRequest(packagePath, optionsRaw);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportImportApkg, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeImportLog(reply, error);
+}
+
+qint64 AnkiBackend::exportApkg(const QString &outPath, QString *error)
+{
+    // Backup-grade defaults: scheduling, deck configs and media included,
+    // new (zstd) package format.
+    const QByteArray request = ankodec::encodeExportApkgRequest(outPath, true, true, true, false);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportExportApkg, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeUInt32(reply, error);
+}
+
+QString AnkiBackend::latestProgress(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCollection, ankiapi::kCollectionLatestProgress, {}, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeProgressText(reply, error);
+}
+
+bool AnkiBackend::setWantsAbort(QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceCollection, ankiapi::kCollectionSetWantsAbort, {}, &ignored, error);
+}

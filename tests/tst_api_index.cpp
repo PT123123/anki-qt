@@ -84,7 +84,7 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
                             .arg(generated)));
 
     const auto rust = parseRustApi(rustApi);
-    QVERIFY2(rust.size() >= 20,
+    QVERIFY2(rust.size() >= 25,
              qPrintable(QStringLiteral("only %1 constants parsed from %2").arg(rust.size()).arg(rustApi)));
 
     struct Expectation
@@ -116,6 +116,11 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"bury_or_suspend_cards", "SVC_SCHEDULER", "SCHED_BURY_OR_SUSPEND", ankiapi::kServiceScheduler, ankiapi::kSchedulerBuryOrSuspend},
         {"get_card", "SVC_CARDS", "CARDS_GET", ankiapi::kServiceCards, ankiapi::kCardsGet},
         {"set_flag", "SVC_CARDS", "CARDS_SET_FLAG", ankiapi::kServiceCards, ankiapi::kCardsSetFlag},
+        {"latest_progress", "SVC_COLLECTION", "COL_LATEST_PROGRESS", ankiapi::kServiceCollection, ankiapi::kCollectionLatestProgress},
+        {"set_wants_abort", "SVC_COLLECTION", "COL_SET_WANTS_ABORT", ankiapi::kServiceCollection, ankiapi::kCollectionSetWantsAbort},
+        {"import_anki_package", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_IMPORT_APKG", ankiapi::kServiceImportExport, ankiapi::kImportExportImportApkg},
+        {"get_import_anki_package_presets", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_PRESETS", ankiapi::kServiceImportExport, ankiapi::kImportExportPresets},
+        {"export_anki_package", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_EXPORT_APKG", ankiapi::kServiceImportExport, ankiapi::kImportExportExportApkg},
     };
 
     for (const auto &want : expectations) {

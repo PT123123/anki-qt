@@ -48,11 +48,17 @@ QByteArray encodeGetDeckNames(bool includeFiltered)
 
 QByteArray encodeAddDeck(const QString &name)
 {
-    QByteArray out;
-    ankiwire::appendString(out, 2, name);
+    // anki.decks.Deck { string name = 2; oneof kind { Normal normal = 6; } }
+    // anki.decks.Deck.Normal { int64 config_id = 1; }
     // Empty body still marks the oneof variant present; rslib rejects a Deck
     // without kind with "missing kind".
-    ankiwire::appendMessage(out, 6);
+    // config_id = 1 (default config) must be explicit: an elided 0 makes the
+    // imported/exported deck reference a nonexistent deck config.
+    QByteArray normal;
+    ankiwire::appendInt64(normal, 1, 1);
+    QByteArray out;
+    ankiwire::appendString(out, 2, name);
+    ankiwire::appendMessage(out, 6, normal);
     return out;
 }
 

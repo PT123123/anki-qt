@@ -11,8 +11,15 @@ namespace ankiapi {
 inline constexpr uint32_t kServiceCollection = 3;
 inline constexpr uint32_t kCollectionOpen = 0;
 inline constexpr uint32_t kCollectionClose = 1;
+inline constexpr uint32_t kCollectionLatestProgress = 4;
+inline constexpr uint32_t kCollectionSetWantsAbort = 5;
 inline constexpr uint32_t kCollectionGetUndoStatus = 7;
 inline constexpr uint32_t kCollectionUndo = 8;
+
+inline constexpr uint32_t kServiceImportExport = 39;
+inline constexpr uint32_t kImportExportImportApkg = 2;
+inline constexpr uint32_t kImportExportPresets = 3;
+inline constexpr uint32_t kImportExportExportApkg = 4;
 
 inline constexpr uint32_t kServiceDecks = 7;
 inline constexpr uint32_t kDecksAdd = 1;

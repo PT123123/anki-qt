@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -7,11 +8,13 @@
 #include <QMessageBox>
 #include <QMenu>
 #include <QMainWindow>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -20,6 +23,7 @@
 #include "reviewer.h"
 
 #include <memory>
+#include <thread>
 
 namespace {
 
@@ -79,8 +83,14 @@ public:
         m_newName = new QLineEdit(row);
         m_newName->setPlaceholderText(QStringLiteral("新牌组名"));
         m_add = new QPushButton(QStringLiteral("新建牌组"), row);
+        m_import = new QPushButton(QStringLiteral("导入 apkg"), row);
+        m_import->setToolTip(QStringLiteral("把 .apkg/.colpkg 牌组包导入当前牌库"));
+        m_export = new QPushButton(QStringLiteral("导出备份"), row);
+        m_export->setToolTip(QStringLiteral("全库导出为 .apkg（含调度与媒体）"));
         rowLayout->addWidget(m_newName, 1);
         rowLayout->addWidget(m_add);
+        rowLayout->addWidget(m_import);
+        rowLayout->addWidget(m_export);
         layout->addWidget(row);
 
         // page 1: reviewer
@@ -93,6 +103,8 @@ public:
 
         connect(m_add, &QPushButton::clicked, this, &MainWindow::addDeck);
         connect(m_newName, &QLineEdit::returnPressed, this, &MainWindow::addDeck);
+        connect(m_import, &QPushButton::clicked, this, &MainWindow::importApkg);
+        connect(m_export, &QPushButton::clicked, this, &MainWindow::exportApkg);
         m_decks->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_decks, &QListWidget::customContextMenuRequested,
                 this, &MainWindow::onDeckContextMenu);
@@ -104,6 +116,18 @@ public:
         connect(m_reviewer, &ReviewerView::finished, this, [this]() {
             m_stack->setCurrentIndex(0);
             refresh();
+        });
+
+        // Long backend jobs (import/export) run off the UI thread; poll the
+        // backend's localized progress text while they run.
+        m_progressTimer = new QTimer(this);
+        m_progressTimer->setInterval(400);
+        connect(m_progressTimer, &QTimer::timeout, this, [this]() {
+            QString error;
+            const QString text = m_backend->latestProgress(&error);
+            if (error.isEmpty() && !text.isEmpty() && m_progressDialog) {
+                m_progressDialog->setLabelText(text);
+            }
         });
 
         refresh();
@@ -187,6 +211,122 @@ private:
         refresh();
     }
 
+public:
+    ~MainWindow() override
+    {
+        // The window owns the worker thread; join before members die so the
+        // queued completion is dropped instead of touching dead state.
+        if (m_jobThread.joinable()) {
+            m_jobThread.join();
+        }
+    }
+
+private slots:
+    void importApkg()
+    {
+        if (m_jobThread.joinable()) {
+            return;
+        }
+        const QString path = QFileDialog::getOpenFileName(
+            this, QStringLiteral("导入 Anki 牌组包"), QString(),
+            QStringLiteral("Anki 牌组包 (*.apkg *.colpkg);;所有文件 (*)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        QString error;
+        QByteArray options = m_backend->importApkgPresets(&error);
+        if (!error.isEmpty()) {
+            // Fall back to the backend's proto defaults rather than aborting.
+            options.clear();
+        }
+
+        setJobBusy(true, QStringLiteral("导入"));
+        m_jobThread = std::thread([this, path, options]() {
+            QString jobError;
+            const ImportLogCounts counts = m_backend->importApkg(path, options, &jobError);
+            QMetaObject::invokeMethod(this, [this, jobError, counts]() {
+                finishJob(jobError);
+                if (jobError.isEmpty()) {
+                    refresh();
+                    QMessageBox::information(this, QStringLiteral("导入完成"),
+                                             QStringLiteral("新增 %1 · 更新 %2 · 重复 %3 · 其他 %4")
+                                                 .arg(counts.newNotes)
+                                                 .arg(counts.updated)
+                                                 .arg(counts.duplicate)
+                                                 .arg(counts.total() - counts.newNotes
+                                                          - counts.updated - counts.duplicate));
+                }
+            }, Qt::QueuedConnection);
+        });
+    }
+
+    void exportApkg()
+    {
+        if (m_jobThread.joinable()) {
+            return;
+        }
+        const QString path = QFileDialog::getSaveFileName(
+            this, QStringLiteral("导出牌组备份"),
+            QStringLiteral("anki-qt-backup.apkg"), QStringLiteral("Anki 牌组包 (*.apkg)"));
+        if (path.isEmpty()) {
+            return;
+        }
+
+        setJobBusy(true, QStringLiteral("导出"));
+        m_jobThread = std::thread([this, path]() {
+            QString jobError;
+            const qint64 notes = m_backend->exportApkg(path, &jobError);
+            QMetaObject::invokeMethod(this, [this, jobError, notes, path]() {
+                finishJob(jobError);
+                if (jobError.isEmpty()) {
+                    QMessageBox::information(this, QStringLiteral("导出完成"),
+                                             QStringLiteral("已导出 %1 张笔记到\n%2")
+                                                 .arg(notes)
+                                                 .arg(QDir::toNativeSeparators(path)));
+                }
+            }, Qt::QueuedConnection);
+        });
+    }
+
+    void setJobBusy(bool busy, const QString &label)
+    {
+        m_import->setEnabled(!busy);
+        m_export->setEnabled(!busy);
+        m_add->setEnabled(!busy);
+        if (busy) {
+            m_progressDialog = new QProgressDialog(QStringLiteral("%1中…").arg(label),
+                                                   QStringLiteral("中止"), 0, 0, this);
+            m_progressDialog->setWindowTitle(label);
+            m_progressDialog->setWindowModality(Qt::WindowModal);
+            m_progressDialog->setMinimumDuration(0);
+            // The backend only checks this flag between notes, so the job
+            // stops at the next opportunity, not instantly.
+            connect(m_progressDialog, &QProgressDialog::canceled, this, [this]() {
+                m_backend->setWantsAbort(nullptr);
+            });
+            m_progressTimer->start();
+        }
+    }
+
+    void finishJob(const QString &error)
+    {
+        if (m_progressDialog) {
+            m_progressDialog->reset();
+            m_progressDialog->deleteLater();
+            m_progressDialog = nullptr;
+        }
+        m_progressTimer->stop();
+        if (m_jobThread.joinable()) {
+            m_jobThread.join();
+        }
+        m_import->setEnabled(true);
+        m_export->setEnabled(true);
+        m_add->setEnabled(true);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("操作失败"), error);
+        }
+    }
+
 private:
     AnkiBackend *m_backend;
     QStackedWidget *m_stack = nullptr;
@@ -195,6 +335,11 @@ private:
     CardHost *m_card = nullptr;
     QLineEdit *m_newName = nullptr;
     QPushButton *m_add = nullptr;
+    QPushButton *m_import = nullptr;
+    QPushButton *m_export = nullptr;
+    QTimer *m_progressTimer = nullptr;
+    QProgressDialog *m_progressDialog = nullptr;
+    std::thread m_jobThread;
 };
 
 int main(int argc, char *argv[])

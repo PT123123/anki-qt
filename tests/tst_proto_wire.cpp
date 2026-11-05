@@ -40,7 +40,9 @@ void TestProtoWire::encodesMatchOfficialProtobuf()
     QCOMPARE(ankodec::encodeGetDeckNames(false), QByteArray());
     QCOMPARE(ankodec::encodeCloseCollection(false), QByteArray());
     QCOMPARE(ankodec::encodeAddDeck(QString::fromUtf8(kProbeDeckName)),
-             hex("120ce68ea2e99288e7898ce7bb843200"));
+             // name + Normal{config_id: 1}; the deck must reference the
+             // default config explicitly, an elided 0 breaks apkg import.
+             hex("120ce68ea2e99288e7898ce7bb8432020801"));
 }
 
 void TestProtoWire::decodesOfficialPayload()

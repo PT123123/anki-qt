@@ -8,8 +8,16 @@
 pub const SVC_COLLECTION: u32 = 3;
 pub const COL_OPEN: u32 = 0;
 pub const COL_CLOSE: u32 = 1;
+pub const COL_LATEST_PROGRESS: u32 = 4;
+pub const COL_SET_WANTS_ABORT: u32 = 5;
 pub const COL_GET_UNDO_STATUS: u32 = 7;
 pub const COL_UNDO: u32 = 8;
+
+/// anki.import_export.BackendImportExportService
+pub const SVC_IMPORT_EXPORT: u32 = 39;
+pub const IMPORT_EXPORT_IMPORT_APKG: u32 = 2;
+pub const IMPORT_EXPORT_PRESETS: u32 = 3;
+pub const IMPORT_EXPORT_EXPORT_APKG: u32 = 4;
 
 /// anki.decks.BackendDeckService
 pub const SVC_DECKS: u32 = 7;

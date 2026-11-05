@@ -34,6 +34,18 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-05 13:30:** GLM agent 完成 **B10（导入 apkg / 导出备份）** + **按用户要求移除 C4 CI**（失败邮件噪音，
+  见 C4 条目）。导入/导出：`import_anki_package`(39/2，options 用 39/3 presets **原样透传**)、
+  `export_anki_package`(39/4，全库+调度+媒体+zstd 新格式)、`latest_progress`(3/4)、`set_wants_abort`(3/5)；
+  codec 进 `sched_codec`（encodeImportApkgRequest/encodeExportApkgRequest/decodeImportLog/decodeUInt32/
+  decodeProgressText）；main.cpp 加「导入 apkg / 导出备份」按钮——**std::thread 后台跑 + QProgressDialog
+  忙式进度（轮询后端本地化进度串）+ 中止按钮**（rslib 在笔记间检查中止旗标，非瞬时）+ 完成后刷新牌组并
+  汇总 ImportLogCounts（新增/更新/重复…）。**修了一个真协议 bug**：encodeAddDeck 此前 Normal.config_id
+  缺省 elide 成 0，官方牌组永远引用 config 1——config_id=0 的牌组导出后无法导入（"No such deck config:
+  '0'"）；现在显式写 `Normal{config_id: 1}`，tst_proto_wire ground truth 用官方 protobuf 重生成
+  （`...3 2020801`），proto_ground_truth.py 同步。**实测事实**：进度格在任务结束后保留上一次文本不清空
+  （"正在导出文件…"），轮询 UI 需自行判「已完成」。tst_backend 新增 `apkgExportImportRoundTrip`
+  （建内容→导出→换空库→导入→排队→渲染回读），backend 门 6/6，`just verify` 四道门全绿。
 - **2026-11-05 12:40:** GLM agent 完成 **A4 第二批（复习操作面）**：`undo`(3/8) + `get_undo_status`(3/7)、
   `studied_today`(13/6，后端本地化中文串，含 fluent 隔离符)、`set_flag`(5/4，SetFlagRequest{card_ids=1,flag=2})、
   `bury_or_suspend_cards`(13/14，SUSPEND=0 是缺席默认值)、`restore_buried_and_suspended_cards`(13/12)、
@@ -244,6 +256,27 @@ WebView2）/ `check-all`（4 道门）/ `verify` / `run`。
 - 独占文件：新建 `src/sync.{h,cpp}`
 - 依赖：A4 + 网络
 - 说明：Python 侧 `anki-desktop/lan_sync/` 已做引擎与设备表；C++ 侧需重做客户端。
+
+#### B9 · 牌组选项 / 学习限制（计划外补充，缺口盘点 2026-11-05）
+- 状态：🔲 待领
+- 独占文件：新建 `src/deckoptions.{h,cpp}`
+- 说明：每日新卡/复习上限、学习步长等 deck config；官方按桌面版走 webview，本壳倾向 Qt Widgets 直编。
+  decks(7) 的 get_deck_config/update 也可能落在 cards/scheduler config——下标从 `_backend_generated.py` 查。
+
+#### B10 · 导入 apkg / 导出备份（计划外补充，缺口盘点 2026-11-05）
+- 状态：✅ 已完成并验证（2026-11-05，GLM agent。tst_backend 全链路往返 + verify 四道门；
+  界面路径待真窗口手点：导入/导出按钮、进度对话框、中止）
+- 独占文件：`src/sched_codec.{h,cpp}` 扩 import_export 段 + `src/main.cpp` 加导入/导出按钮（已声明动枢纽）
+- 协议（已核实）：`import_anki_package`=39/2（ImportAnkiPackageRequest{package_path=1,
+  ImportAnkiPackageOptions options=2}，options 用 39/3 presets 原样透传）；`export_anki_package`=39/4
+  （ExportAnkiPackageRequest{out_path=1,options=2,ExportLimit.limit whole_collection=1}→UInt32）；
+  进度 `latest_progress`=3/4（Progress.importing=7/exporting=8 本地化串）、中止 `set_wants_abort`=3/5；
+  `ImportResponse{OpChanges changes=1, Log log=2}`（Log: new=1/updated=2/duplicate=3/conflicting=4/
+  first_field_match=5/missing_notetype=6/missing_deck=7/empty_first_field=8）。
+- 完成标准：界面选 .apkg 后台线程导入（进度可轮询、可中止），完成后刷新牌组并给汇总；
+  导出全库 .apkg 备份；tst_backend 走「建内容→导出→换空库→导入→回读」全链路往返。
+- note：随 B10 修了 encodeAddDeck 的 config_id=0 协议 bug（见 13:30 记录），旧测试牌组不受影响
+  （探针每次重建）。
 
 ### C · 工程 / 质量
 #### C1 · anki-qt git 化 + .gitignore

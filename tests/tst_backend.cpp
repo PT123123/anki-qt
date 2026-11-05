@@ -62,6 +62,7 @@ private slots:
     void bridgeRoundTripsADeck();
     void removeDeckRoundTrips();
     void schedulerAndRenderRoundTrip();
+    void apkgExportImportRoundTrip();
 };
 
 void TestBackend::bridgeRoundTripsADeck()
@@ -254,6 +255,84 @@ void TestBackend::schedulerAndRenderRoundTrip()
     state = backend.cardState(card.cardId, &error);
     QVERIFY2(state.queue != -1, "card must not stay suspended");
 
+    backend.shutdown();
+}
+
+// B10: build content -> export .apkg -> move to a fresh collection -> import ->
+// read the card back out of the queue. Exercises the whole 39 service.
+void TestBackend::apkgExportImportRoundTrip()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), qPrintable(QStringLiteral("backend dll not built: %1").arg(dll)));
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+
+    const QString dir = collectionDir();
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"),
+                           &error), qPrintable(error));
+
+    const QString probeName = QString::fromUtf8(kProbeDeck);
+    const qint64 deckId = backend.addDeck(probeName, &error);
+    QVERIFY2(deckId > 0, qPrintable(error));
+    const qint64 notetypeId = backend.defaultNotetypeId(&error);
+    QVERIFY2(notetypeId > 0, qPrintable(error));
+    QVERIFY2(backend.addNote(notetypeId, deckId,
+                             {QStringLiteral("cppqt6 导出正面"), QStringLiteral("cppqt6 导出背面")},
+                             &error),
+             qPrintable(error));
+
+    const QString apkgPath = QDir::tempPath() + QStringLiteral("/anki-qt-test-export.apkg");
+    QFile::remove(apkgPath);
+    const qint64 exported = backend.exportApkg(apkgPath, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(exported >= 1, qPrintable(QStringLiteral("expected >=1 exported note, got %1").arg(exported)));
+    QVERIFY2(QFileInfo::exists(apkgPath), "apkg file was not written");
+    // The progress cell keeps the last operation's text (it is not reset when
+    // the job ends), so idle here still reports the finished export.
+    qDebug() << "progress after export:" << backend.latestProgress(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    backend.shutdown();
+
+    // Fresh, empty collection as the import target.
+    const QString freshDir = collectionDir();
+    QVERIFY2(backend.start(freshDir + QStringLiteral("/collection.anki2"),
+                           freshDir + QStringLiteral("/media"),
+                           freshDir + QStringLiteral("/media.db"),
+                           &error), qPrintable(error));
+
+    const QByteArray options = backend.importApkgPresets(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    const ImportLogCounts counts = backend.importApkg(apkgPath, options, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(counts.newNotes >= 1, qPrintable(QStringLiteral("import log: new=%1 updated=%2 dup=%3")
+                                                  .arg(counts.newNotes)
+                                                  .arg(counts.updated)
+                                                  .arg(counts.duplicate)));
+
+    // The imported deck's id may differ; find it by name and study it.
+    const auto decks = backend.deckNames(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    qint64 importedDeckId = 0;
+    QVERIFY2(containsDeck(decks, probeName, &importedDeckId), "imported deck missing");
+    QVERIFY2(backend.setCurrentDeck(importedDeckId, &error), qPrintable(error));
+
+    const QueuedCards queued = backend.getQueuedCards(1, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(queued.cards.size(), 1);
+    const RenderedCard rendered = backend.renderExistingCard(queued.cards.first().cardId, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(rendered.questionHtml.contains(QStringLiteral("cppqt6 导出正面")),
+             qPrintable(QStringLiteral("imported card question was: %1").arg(rendered.questionHtml)));
+    QVERIFY2(rendered.answerHtml.contains(QStringLiteral("cppqt6 导出背面")),
+             qPrintable(QStringLiteral("imported card answer was: %1").arg(rendered.answerHtml)));
+
+    QFile::remove(apkgPath);
     backend.shutdown();
 }
 

@@ -51,6 +51,25 @@ struct CardState
     uint32_t flags = 0;
 };
 
+/// Note groups of ImportResponse.Log, tallied for the import summary.
+struct ImportLogCounts
+{
+    int newNotes = 0;
+    int updated = 0;
+    int duplicate = 0;
+    int conflicting = 0;
+    int firstFieldMatch = 0;
+    int missingNotetype = 0;
+    int missingDeck = 0;
+    int emptyFirstField = 0;
+
+    int total() const
+    {
+        return newNotes + updated + duplicate + conflicting + firstFieldMatch
+            + missingNotetype + missingDeck + emptyFirstField;
+    }
+};
+
 /// Subset of anki.notes.Note as returned by new_note; add_note assigns id and
 /// usn itself, so they are not re-encoded.
 struct NoteTemplate
@@ -113,6 +132,32 @@ CardState decodeCardState(const QByteArray &reply, QString *error);
 /// Returns the localized name of the undoable operation, empty when nothing
 /// can be undone.
 QString decodeUndoName(const QByteArray &reply, QString *error);
+
+// ---- import/export (service 39) ----
+
+// anki.import_export.ImportAnkiPackageRequest { string package_path = 1;
+//   ImportAnkiPackageOptions options = 2; }
+// optionsRaw is the verbatim ImportAnkiPackageOptions from the presets call
+// (39/3), passed through without a decode/re-encode round trip.
+QByteArray encodeImportApkgRequest(const QString &packagePath, const QByteArray &optionsRaw);
+
+// anki.import_export.ImportResponse { OpChanges changes = 1; Log log = 2; }
+// Log: repeated Note groups new=1 updated=2 duplicate=3 conflicting=4
+// first_field_match=5 missing_notetype=6 missing_deck=7 empty_first_field=8.
+ImportLogCounts decodeImportLog(const QByteArray &reply, QString *error);
+
+// anki.import_export.ExportAnkiPackageRequest { string out_path = 1;
+//   ExportAnkiPackageOptions options = 2; ExportLimit limit = 3; }
+// limit is the whole_collection oneof arm; options booleans per proto fields.
+QByteArray encodeExportApkgRequest(const QString &outPath, bool withScheduling,
+                                   bool withDeckConfigs, bool withMedia, bool legacy);
+
+// anki.generic.UInt32 { uint32 val = 1; }
+qint64 decodeUInt32(const QByteArray &reply, QString *error);
+
+// anki.collection.Progress oneof value: none=1, …, string importing=7,
+// string exporting=8. Returns the localized text, empty when idle/other.
+QString decodeProgressText(const QByteArray &reply, QString *error);
 
 /// Copies the raw SchedulingState of one slot out of a SchedulingStates body.
 /// Slots: 1=current 2=again 3=hard 4=good 5=easy. Empty when absent.

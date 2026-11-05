@@ -2,7 +2,7 @@ import anki.backend_pb2 as b
 import anki.collection_pb2 as c
 import anki.decks_pb2 as d
 
-deck = d.Deck(name="\u63a2\u9488\u724c\u7ec4", normal=d.Deck.Normal())
+deck = d.Deck(name="\u63a2\u9488\u724c\u7ec4", normal=d.Deck.Normal(config_id=1))
 print("AddDeck", deck.SerializeToString().hex())
 
 names = d.DeckNames(entries=[

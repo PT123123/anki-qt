@@ -559,4 +559,137 @@ QString decodeUndoName(const QByteArray &reply, QString *error)
     return {};
 }
 
+QByteArray encodeImportApkgRequest(const QString &packagePath, const QByteArray &optionsRaw)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, packagePath);
+    ankiwire::appendMessage(out, 2, optionsRaw);
+    return out;
+}
+
+ImportLogCounts decodeImportLog(const QByteArray &reply, QString *error)
+{
+    ImportLogCounts counts;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 2 && tag->second == 2) {
+            const auto log = reader.readLengthDelimited();
+            if (!log) {
+                fail(error, reader.error());
+                return {};
+            }
+            ankiwire::Reader logReader(*log);
+            while (!logReader.atEnd()) {
+                const auto logTag = logReader.nextTag();
+                if (!logTag) {
+                    fail(error, logReader.error());
+                    return {};
+                }
+                if (logTag->second == 2 && logTag->first >= 1 && logTag->first <= 8) {
+                    if (!logReader.readLengthDelimited()) {
+                        fail(error, logReader.error());
+                        return {};
+                    }
+                    switch (logTag->first) {
+                    case 1: ++counts.newNotes; break;
+                    case 2: ++counts.updated; break;
+                    case 3: ++counts.duplicate; break;
+                    case 4: ++counts.conflicting; break;
+                    case 5: ++counts.firstFieldMatch; break;
+                    case 6: ++counts.missingNotetype; break;
+                    case 7: ++counts.missingDeck; break;
+                    case 8: ++counts.emptyFirstField; break;
+                    }
+                } else if (!logReader.skip(logTag->second)) {
+                    fail(error, logReader.error());
+                    return {};
+                }
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return counts;
+}
+
+QByteArray encodeExportApkgRequest(const QString &outPath, bool withScheduling,
+                                   bool withDeckConfigs, bool withMedia, bool legacy)
+{
+    // ExportAnkiPackageOptions { bool with_scheduling = 1; bool with_deck_configs = 2;
+    //   bool with_media = 3; bool legacy = 4; }
+    QByteArray options;
+    ankiwire::appendBool(options, 1, withScheduling);
+    ankiwire::appendBool(options, 2, withDeckConfigs);
+    ankiwire::appendBool(options, 3, withMedia);
+    ankiwire::appendBool(options, 4, legacy);
+
+    QByteArray out;
+    ankiwire::appendString(out, 1, outPath);
+    ankiwire::appendMessage(out, 2, options);
+    // ExportLimit { oneof limit { generic.Empty whole_collection = 1; … } }
+    ankiwire::appendMessage(out, 3);
+    return out;
+}
+
+qint64 decodeUInt32(const QByteArray &reply, QString *error)
+{
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return -1;
+        }
+        if (tag->first == 1 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return -1;
+            }
+            fail(error, QString());
+            return static_cast<qint64>(*value);
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return -1;
+        }
+    }
+    fail(error, QStringLiteral("回包里找不到 val 字段"));
+    return -1;
+}
+
+QString decodeProgressText(const QByteArray &reply, QString *error)
+{
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if ((tag->first == 7 || tag->first == 8) && tag->second == 2) {
+            const auto text = reader.readLengthDelimited();
+            if (!text) {
+                fail(error, reader.error());
+                return {};
+            }
+            fail(error, QString());
+            return QString::fromUtf8(*text);
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return {};
+}
+
 } // namespace ankodec

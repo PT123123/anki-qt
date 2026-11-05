@@ -56,6 +56,18 @@ public:
     bool unsuspendCard(qint64 cardId, QString *error);
     CardState cardState(qint64 cardId, QString *error);
 
+    /// Import/export (B10). importApkg runs a potentially long import on the
+    /// calling thread; poll latestProgress from another thread for the
+    /// backend-localized progress text, setWantsAbort to request a stop.
+    /// importApkgPresets returns the raw ImportAnkiPackageOptions (39/3).
+    QByteArray importApkgPresets(QString *error);
+    ImportLogCounts importApkg(const QString &packagePath, const QByteArray &optionsRaw,
+                               QString *error);
+    /// Full-collection .apkg backup. Returns the number of exported notes.
+    qint64 exportApkg(const QString &outPath, QString *error);
+    QString latestProgress(QString *error);
+    bool setWantsAbort(QString *error);
+
     /// Raw service call. False leaves a message in *error when the backend
     /// supplied one; an empty *output with true means "no reply body".
     bool run(uint32_t service, uint32_t method, const QByteArray &input, QByteArray *output, QString *error);
