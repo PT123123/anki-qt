@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QString>
 
+#include <cstring>
 #include <optional>
 #include <utility>
 
@@ -54,6 +55,17 @@ inline void appendString(QByteArray &out, int field, const QString &value)
     appendTag(out, field, 2);
     appendVarint(out, static_cast<quint64>(utf8.size()));
     out.append(utf8);
+}
+
+/// Proto `float` is little-endian fixed32 (wire type 5, no length prefix).
+/// Unlike the integer helpers this always writes: 0.0 is a meaningful speed.
+inline void appendFloat(QByteArray &out, int field, float value)
+{
+    static_assert(sizeof(float) == 4, "unexpected float size");
+    char bytes[4];
+    memcpy(bytes, &value, 4); // Windows targets are little-endian
+    appendTag(out, field, 5);
+    out.append(bytes, 4);
 }
 
 /// Emit a length-delimited sub-message. An empty body is still written, which

@@ -42,6 +42,17 @@ public:
     bool answerCard(qint64 cardId, const QByteArray &statesBody, int rating,
                     qint64 answeredAtMillis, uint32_t millisecondsTaken, QString *error);
     RenderedCard renderExistingCard(qint64 cardId, bool browser, QString *error);
+
+    /// Card audio. extractAvTags splits a rendered face into marker text plus
+    /// the ordered sound/TTS tags; the shell plays them natively because
+    /// WebView2 blocks autoplay on an unactivated document. writeTtsStream
+    /// synthesizes through the OS speech engine and blocks until the file is
+    /// written, so call it off the GUI thread.
+    ExtractedAvTags extractAvTags(const QString &text, bool questionSide, QString *error);
+    QVector<TtsVoice> allTtsVoices(bool validate, QString *error);
+    bool writeTtsStream(const QString &path, const QString &voiceId, float speed,
+                        const QString &text, QString *error);
+
     qint64 defaultNotetypeId(QString *error);
     /// Creates the note through new_note (backend-canonical guid) + add_note.
     bool addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error);

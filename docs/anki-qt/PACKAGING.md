@@ -31,10 +31,10 @@ just install -Target D:\tmp\anki-qt   # 同一条码路，装到别处（本轮�
 | configure | Ninja + `CMAKE_BUILD_TYPE=Release` + `CMAKE_PREFIX_PATH` | cmake 退出码 |
 | build | `--target anki-qt anki-qt-smoke` | cmake 退出码 |
 | 新鲜度 | C++ 侧问 ninja：`ninja -C <build> -n anki-qt anki-qt-smoke` 必须回 `no work to do`；Rust 侧 `anki_cxx.dll` 比 `backend/src/**`+`Cargo.toml` | 有活没干完 / dll 旧 = throw |
-| 拷贝 | `anki-qt.exe`、`anki-qt-smoke.exe`、`anki_cxx.dll`、`WebView2Loader.dll`（vendored NuGet SDK 1.0.4314.35 的 x64 那份） | 缺文件即 throw |
+| 拷贝 | `anki-qt.exe`、`anki-qt-smoke.exe`、`anki_cxx.dll`、`WebView2Loader.dll`（vendored NuGet SDK 1.0.4314.35 的 x64 那份）、`Qt6Multimedia.dll`（Qt Multimedia 的运行库，2026-11-08 加） | 缺文件即 throw |
 | windeployqt | `--release --no-compiler-runtime --no-translations --no-system-d3d-compiler --no-opengl-sw`，两个 exe 各跑一次 | windeployqt 退出码 |
 | CRT | 从 `$env:VCToolsRedistDir/x64/Microsoft.VC143.CRT` 拷 10 个 dll 到旁边 | 目录不存在即 throw |
-| 清单 | 必须有 `anki_cxx.dll`、`WebView2Loader.dll`、`platforms\qwindows.dll` | 缺即 throw |
+| 清单 | 必须有 `anki_cxx.dll`、`WebView2Loader.dll`、`platforms\qwindows.dll`、`multimedia\*.dll`（2026-11-08 起；实测两个后端 `ffmpegmediaplugin.dll` / `windowsmediaplugin.dll`） | 缺即 throw |
 | 冒烟 | 见 §3 | 退出码 / 最后一行 |
 | control | 见 §4 | **本该红却没红**才 throw |
 | GUI | 见 §5 | 6 秒内退出即 throw |
@@ -86,20 +86,27 @@ ninja -C out/build-rel -n anki-qt          →  ninja: no work to do.           
 4. 真开一个 `CardHost` 窗口（WebView2 起不来就直接红），`setHtml` 后用 `evalJs` 回读 DOM，
    在 C++ 侧和 `"出包卡面"` **逐字符比对**，日志只打 ASCII（`card dom ok (6 chars)`）——
    控制台多半不是 UTF-8，打中文会变成一串 `?`，看着像证据其实什么都不是。
-5. `shutdown()` → `PASS`。
+5. 卡面音频：在 smoke 目录写一个 120ms 的 WAV，用 `QMediaPlayer` 真加载，必须走到
+   `LoadedMedia`/`BufferedMedia`/`EndOfMedia`；`InvalidMedia`/`NoMedia` 判 `FAIL[audio]`。
+   这一步**不需要声卡**（只 demux），但缺 `multimedia\` 时一定红——卡片能画、就是不出声，正是要拦的形态。
+6. `shutdown()` → `PASS`。
 
-退出码分段：2=加载 dll、3=开库/牌组、4=WebView2/渲染。
+退出码分段：2=加载 dll、3=开库/牌组、4=WebView2/渲染、5=卡面音频。
 
-最近一次实测（Release，2026-11-05 19:43 全量出包，`anki_cxx.dll` 31,203 KB、19:43:12 由 cargo
-重链）：
+最近一次实测（Release，2026-11-08 出包，**40 个文件 / 92.7 MB**；比没有多媒体时多 8 个文件、
+约 19 MB，`multimedia\` 下是 `ffmpegmediaplugin.dll` + `windowsmediaplugin.dll`）：
 
 ```
 buildhash 2ef2f7ca
 decks 1
-deck round-trip ok id=1793879000117
+deck round-trip ok id=...
 card dom ok (6 chars)
+multimedia ok (status 2)
 PASS
 ```
+
+stderr 里同时有 FFmpeg 的 `Input #0, wav, from '...\smoke-audio.wav'`（0.12s / 8000Hz / mono），
+这行是 demux 真的发生的证据，不靠「状态看着对」。
 
 `buildhash` 是 rslib 自己带出来的串，**跟新鲜度无关**：15:29 那次 cargo 重链了
 `anki_cxx.dll`（11:51 → 15:29:43），19:43 这次又重链了一遍（→ 19:43:12），这一行两次都印
@@ -113,10 +120,15 @@ PASS
 |---|---|
 | `anki_cxx.dll` | exit **2**，`FAIL[load] ... Cannot load library ...` |
 | `platforms\qwindows.dll` | exit **-1073740791**（`0xC0000409`，Qt 找不到平台插件后 fastfail），最后一行**空** |
+| `multimedia\`（整目录移走，2026-11-08 加） | exit **5**，`FAIL[audio] multimedia backend did not load the probe wav (status 0)` |
 
 两个都必须非 0，否则脚本 throw。第二行「最后一行为空」是**预期**而不是缺陷：fastfail 之前
 进程没机会写字节，而且 GUI 子进程重定向的 stdout 本来就恒 0 字节——所以这道门认的是退出码，
 不是「日志里有 FAIL 字样」。**19:43 那轮 `%TEMP%` 里连 `anki-qt-control-*` 目录都没留**（跑完即删）。
+
+第三条（2026-11-08）走的是**先绿后红**：同一个复制目录先跑一次拿到 `multimedia ok (status 2)`，
+再把 `multimedia\` 用 `Move-Item` 挪到 `%TEMP%\anki-qt-mm-<ts>`，重跑必须非 0；跑完移回。
+它不是「删文件」而是「换掉整条音频后端」，因为缺的可能是任意一个插件 dll。
 
 ## 5. 真 GUI 存活
 
@@ -153,24 +165,28 @@ anki-qt.exe alive after 6s (pid 99128)     # 安装位置
 - **WebView2 运行时**（Evergreen，Win11 自带；`evalJs` 走 `ICoreWebView2_21`，运行时过旧会明确报
   「WebView2 运行时过旧，缺少 ICoreWebView2_21」）。这是产物里唯一不带上的系统依赖。
 - Qt 6.8.3 / VC143 CRT 全部侧载在 exe 旁边，不需要装 Qt、不需要 `vc_redist`。
+- **卡面音频**不需要额外安装：声音由 Qt Multimedia 自带的 FFmpeg 后端解码（`multimedia\` 已侧载），
+  TTS 用系统自带的 Windows 语音（WinRT `SpeechSynthesizer`，Win11 自带中英文语音）；
+  机器上没有对应语种的语音时底栏会直说，不会静默。
 - 不需要 Python、不需要 cargo、不需要开发者 shell。
 
 ## 7. 归档与装机（`just install` → `scripts/install.ps1`）
 
 C5 出的是**目录**，这一步把它变成能搬走的**归档**，并证明归档够用：
 
-| 步 | 断言 | 实测（2026-11-05 19:45，全量出包后） |
+| 步 | 断言 | 实测（2026-11-08 14:01，发音切片出包后） |
 |---|---|---|
-| 命名 | `anki-qt-<git short>-<dirty 可选>-<yyyyMMdd-HHmm>.zip` | `anki-qt-5f07756-dirty-20261105-1945.zip`（commit `5f07756`，工作树 dirty） |
-| 打包 | 整个目录进压缩包根 `anki-qt/`（解开不散落一地 DLL） | 30,436,999 B = **29.0 MB**（73.3 MB → 29.0 MB） |
-| 校验和 | 同目录写 `<zip>.sha256` | `C34FDE9AB82EBB2C…EA70A`；13:20 那轮连压三次内容相同 → 哈希相同 |
-| 完整性 | 解到 `%TEMP%` 后**逐文件 SHA-256 对账**，文件数也要相等 | 32 个文件全部一致，解出 73.3 MB |
-| 够用性 | 从**解压出来的那份**跑 `anki-qt-smoke.exe`（PATH 摘掉 Qt bin） | `PASS` |
-| 装机 | 旧副本 `Move-Item` 到同级 `.quarantine-anki-qt-<ts>`（**不删**），再拷进 `-Target` | 三条都走过：13:20 先隔离再装；15:32 / 19:45 目标位空着、直接装 |
-| 装机后 | 从**安装位置**再跑一遍冒烟 + GUI 6 秒存活 | `smoke PASS` / `anki-qt.exe alive after 6s (pid 99128)` |
+| 命名 | `anki-qt-<git short>-<dirty 可选>-<yyyyMMdd-HHmm>.zip` | `anki-qt-8adc3f9-dirty-20261108-1401.zip`（commit `8adc3f9`，工作树 dirty） |
+| 打包 | 整个目录进压缩包根 `anki-qt/`（解开不散落一地 DLL） | **37.6 MB**（92.7 MB → 37.6 MB；上次无多媒体时 29.0 MB） |
+| 校验和 | 同目录写 `<zip>.sha256` | `4B52D3E209B7915C…353693` |
+| 完整性 | 解到 `%TEMP%` 后**逐文件 SHA-256 对账**，文件数也要相等 | **40 个文件**全部一致，解出 92.7 MB |
+| 够用性 | 从**解压出来的那份**跑 `anki-qt-smoke.exe`（PATH 摘掉 Qt bin） | `PASS`（含 `multimedia ok (status 2)`） |
+| 装机 | 旧副本 `Move-Item` 到同级 `.quarantine-anki-qt-<ts>`（**不删**），再拷进 `-Target` | 2026-11-08 目标位为空、直接装 |
+| 装机后 | 从**安装位置**再跑一遍冒烟 + GUI 6 秒存活 | `smoke PASS` / `anki-qt.exe alive after 6s (pid 145272)` |
 
 `-Target` 默认 `%LOCALAPPDATA%\Programs\anki-qt`；`just install -SkipInstall` 只归档 + 校验，不写任何目录。
-本轮**没有往默认真机位置装**（装机要用户点头），跑的是 `-Target` 指到 `%TEMP%` 的同一条码路。
+2026-11-08 用户点头 deploy，本轮**装进了默认位置**（`%LOCALAPPDATA%\Programs\anki-qt`）；
+此前的演练轮只装 `-Target %TEMP%` 的同一条码路。
 不写注册表、不建开始菜单快捷方式，卸载 = 删那个目录。脚本本身不构建：没有 `out/dist/anki-qt` 直接 throw，
 先 `just package` 再 `just install`。
 

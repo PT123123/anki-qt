@@ -66,6 +66,7 @@ private slots:
     void browserSearchAndRows();
     void deckConfigRoundTrip();
     void notetypeNamesAndFields();
+    void ttsSynthesizesWavThroughTheRealBackend();
 };
 
 void TestBackend::bridgeRoundTripsADeck()
@@ -490,6 +491,62 @@ void TestBackend::notetypeNamesAndFields()
     QVERIFY2(fields.size() >= 2, qPrintable(QStringLiteral("expected >=2 fields, got %1").arg(fields.size())));
     QVERIFY2(!fields.first().isEmpty(), "field names must be non-empty");
     qDebug() << "fields of first notetype:" << fields;
+
+    backend.shutdown();
+}
+
+// The reviewer's TTS leg goes through the real backend: voice enumeration, then
+// synthesis to a WAV file. Skips only when the machine really has no voices, so
+// a green run on a normal Windows box means WinRT speech actually produced audio.
+void TestBackend::ttsSynthesizesWavThroughTheRealBackend()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), qPrintable(QStringLiteral("backend dll not built: %1").arg(dll)));
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+
+    const QString dir = collectionDir();
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"),
+                           &error), qPrintable(error));
+
+    const QVector<TtsVoice> voices = backend.allTtsVoices(false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(!voices.isEmpty(), "this machine reports no TTS voices");
+    for (const TtsVoice &voice : voices) {
+        qDebug() << "tts voice:" << voice.id << voice.name << voice.language << voice.available;
+    }
+
+    const TtsVoice *chosen = nullptr;
+    for (const TtsVoice &voice : voices) {
+        if (voice.available && voice.language.startsWith(QStringLiteral("zh"), Qt::CaseInsensitive)) {
+            chosen = &voice;
+            break;
+        }
+    }
+    if (chosen == nullptr && voices.first().available) {
+        chosen = &voices.first();
+    }
+    QVERIFY2(chosen != nullptr, "every reported voice is unavailable");
+
+    const QString wav = dir + QStringLiteral("/tts-probe.wav");
+    QFile::remove(wav);
+    QVERIFY2(backend.writeTtsStream(wav, chosen->id, 1.0f,
+                                    QString::fromUtf8("发音测试"), &error), qPrintable(error));
+
+    const QFileInfo info(wav);
+    QVERIFY2(info.isFile(), qPrintable(QStringLiteral("no wav at %1").arg(wav)));
+    QVERIFY2(info.size() > 44, qPrintable(QStringLiteral("wav is empty, size=%1").arg(info.size())));
+
+    QFile file(wav);
+    QVERIFY2(file.open(QIODevice::ReadOnly), "synthesized wav must be readable");
+    const QByteArray head = file.read(12);
+    QCOMPARE(head.left(4), QByteArrayLiteral("RIFF"));
+    QCOMPARE(head.mid(8, 4), QByteArrayLiteral("WAVE"));
+    qDebug() << "tts wav bytes:" << info.size() << "voice:" << chosen->id;
 
     backend.shutdown();
 }

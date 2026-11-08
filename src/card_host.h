@@ -13,6 +13,16 @@ class QShowEvent;
 /// documents carry a matching <base> so relative <img>/<audio> sources resolve.
 inline QString mediaVirtualHost() { return QStringLiteral("anki-media.local"); }
 
+/// Turns the [anki:play:q:N] / [anki:play:a:N] markers that extract_av_tags left
+/// in the face HTML into replay buttons. A click posts {type:"anki-audio",
+/// side:"q"|"a", index:N} to the host, which plays the tag natively — an
+/// <audio> element cannot, because WebView2 blocks autoplay on a document the
+/// user has not activated.
+QString cardAudioMarkersScript();
+
+/// Decodes that message. False for anything else the page may post.
+bool decodeCardAudioMessage(const QString &json, bool *answerSide, int *index);
+
 // Renders one card face. The shell stays Qt Widgets; only the card content area
 // is a system WebView2, because user templates are arbitrary HTML/CSS/JS.
 class CardHost : public QWidget
@@ -46,8 +56,10 @@ signals:
     void ready();
     void failedToInitialize(const QString &message);
     /// Windows virtual-key code of a key down the shell claims (digits, space,
-    /// return, escape). Delivered before web content sees it.
+    /// return, escape, r, F5). Delivered before web content sees it.
     void acceleratorKeyPressed(int virtualKey);
+    /// Raw JSON string the page posted through window.chrome.webview.
+    void webMessageReceived(const QString &json);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -61,6 +73,7 @@ private:
     void flushPendingHtml();
     void mapMediaFolder();
     void registerAcceleratorBridge();
+    void registerWebMessageBridge();
 
     std::unique_ptr<Private> d;
     bool m_ready = false;

@@ -3,10 +3,16 @@
 // One line per step; exits 0 only after PASS.
 
 #include <QApplication>
+#include <QAudioOutput>
 #include <QDir>
 #include <QDateTime>
+#include <QEventLoop>
+#include <QFile>
+#include <QMediaPlayer>
 #include <QStandardPaths>
 #include <QThread>
+#include <QTimer>
+#include <QUrl>
 
 #include <cstdio>
 
@@ -25,6 +31,43 @@ int fail(int code, const QString &stage, const QString &message)
 {
     log(QStringLiteral("FAIL[%1] %2").arg(stage, message));
     return code;
+}
+
+/// 120 ms of silence, enough for the demuxer to recognise a real file.
+QByteArray silentWav()
+{
+    const quint32 rate = 8000;
+    const quint16 channels = 1;
+    const quint16 bits = 16;
+    const quint32 frames = rate * 120 / 1000;
+    const quint32 dataBytes = frames * channels * bits / 8;
+
+    QByteArray out;
+    auto put32 = [&out](quint32 value) {
+        for (int i = 0; i < 4; ++i) {
+            out.append(static_cast<char>((value >> (8 * i)) & 0xFF));
+        }
+    };
+    auto put16 = [&out](quint16 value) {
+        for (int i = 0; i < 2; ++i) {
+            out.append(static_cast<char>((value >> (8 * i)) & 0xFF));
+        }
+    };
+    out.append("RIFF");
+    put32(36 + dataBytes);
+    out.append("WAVE");
+    out.append("fmt ");
+    put32(16);
+    put16(1);
+    put16(channels);
+    put32(rate);
+    put32(rate * channels * bits / 8);
+    put16(channels * bits / 8);
+    put16(bits);
+    out.append("data");
+    put32(dataBytes);
+    out.append(QByteArray(static_cast<int>(dataBytes), '\0'));
+    return out;
 }
 
 } // namespace
@@ -115,6 +158,43 @@ int main(int argc, char *argv[])
                     QStringLiteral("card dom is %1 chars, expected %2").arg(json.length()).arg(expected.length()));
     }
     log(QStringLiteral("card dom ok (%1 chars)").arg(json.length()));
+
+    // The multimedia runtime is part of the product: without its plugin the app
+    // still starts and still renders cards, it just never makes a sound. Load a
+    // real file here so a dist that lost multimedia\windowsmediaplugin.dll
+    // fails instead of passing quietly. No audio device is needed to demux.
+    {
+        const QString wav = dir + QStringLiteral("/smoke-audio.wav");
+        QFile file(wav);
+        if (!file.open(QIODevice::WriteOnly) || file.write(silentWav()) <= 0) {
+            return fail(5, QStringLiteral("audio"), QStringLiteral("cannot write %1").arg(wav));
+        }
+        file.close();
+
+        QAudioOutput output;
+        QMediaPlayer player;
+        player.setAudioOutput(&output);
+        QEventLoop loop;
+        QObject::connect(&player, &QMediaPlayer::mediaStatusChanged, &loop,
+                         [&loop](QMediaPlayer::MediaStatus status) {
+                             if (status == QMediaPlayer::LoadedMedia
+                                 || status == QMediaPlayer::BufferedMedia
+                                 || status == QMediaPlayer::EndOfMedia
+                                 || status == QMediaPlayer::InvalidMedia) {
+                                 loop.quit();
+                             }
+                         });
+        QTimer::singleShot(8000, &loop, &QEventLoop::quit);
+        player.setSource(QUrl::fromLocalFile(wav));
+        loop.exec();
+        if (player.mediaStatus() == QMediaPlayer::InvalidMedia
+            || player.mediaStatus() == QMediaPlayer::NoMedia) {
+            return fail(5, QStringLiteral("audio"),
+                        QStringLiteral("multimedia backend did not load the probe wav (status %1)")
+                            .arg(static_cast<int>(player.mediaStatus())));
+        }
+        log(QStringLiteral("multimedia ok (status %1)").arg(static_cast<int>(player.mediaStatus())));
+    }
 
     backend.shutdown();
     log(QStringLiteral("PASS"));

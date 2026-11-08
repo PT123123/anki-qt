@@ -52,6 +52,9 @@ inline constexpr uint32_t kCardsGet = 0;
 inline constexpr uint32_t kCardsSetFlag = 4;
 
 inline constexpr uint32_t kServiceCardRendering = 27;
+inline constexpr uint32_t kCardRenderingAllTtsVoices = 1;
+inline constexpr uint32_t kCardRenderingWriteTtsStream = 2;
+inline constexpr uint32_t kCardRenderingExtractAvTags = 3;
 inline constexpr uint32_t kCardRenderingRenderExistingCard = 6;
 
 inline constexpr uint32_t kServiceNotes = 25;

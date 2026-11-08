@@ -9,7 +9,7 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test Svg)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test Svg Multimedia Concurrent)
 
 set(ANKI_DESKTOP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../anki-desktop")
 file(TO_CMAKE_PATH "${ANKI_DESKTOP_ROOT}" ANKI_DESKTOP_ROOT)
@@ -48,10 +48,12 @@ add_library(anki_core STATIC
     src/sched_codec.cpp
     src/deckoptions.cpp
     src/anki_backend.cpp
+    src/audio_player.cpp
     src/card_host.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
-target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
+target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
+    "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
 add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp)
 target_link_libraries(anki-qt PRIVATE anki_core Qt6::Widgets)
@@ -152,6 +154,17 @@ add_executable(tst_card_ir_store tests/tst_card_ir_store.cpp)
 target_link_libraries(tst_card_ir_store PRIVATE anki_ir Qt6::Test)
 anki_test(card_ir_store tst_card_ir_store)
 set_tests_properties(card_ir_store PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Pronunciation path. Two layers, both real: the wire split that turns a
+# rendered face into text + AV tags (extract_av_tags, TTS voices, the
+# write_tts_stream request), and the native player's queue/termination
+# behaviour driven by generated 120 ms WAVs. Offscreen: no window is needed,
+# and an unavailable audio device is exercised through the error path rather
+# than skipped silently.
+add_executable(tst_audio tests/tst_audio.cpp)
+target_link_libraries(tst_audio PRIVATE anki_core Qt6::Test)
+anki_test(audio tst_audio)
+set_tests_properties(audio PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # B4/B6 shell drive inside a real window: QTest injects the clicks and the keys,
 # the card assertions read the DOM back through the WebView2 host, so this one

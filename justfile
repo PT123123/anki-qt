@@ -82,6 +82,10 @@ check-card:
 check-e2e:
     {{devshell}} ctest --test-dir {{BUILD}} -R "window_e2e" --output-on-failure
 
+# Gate for card audio: AV-tag decode, marker script, message contract, native player
+check-audio:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^audio$" --output-on-failure
+
 # Gate for the LAN sync v2 protocol core: recomputes docs/lan-sync/vectors.json with a
 # third implementation (C++), so it is the interop check between Python and Kotlin.
 check-lansync:

@@ -116,9 +116,14 @@ Step ("dist: {0} files, {1:N1} MB" -f $files.Count, ($bytes / 1MB))
 foreach ($f in ($files | Sort-Object -Property Length -Descending | Select-Object -First 10)) {
     Write-Host ("  {0,9:N0} KB  {1}" -f ($f.Length / 1KB), $f.FullName.Substring((Resolve-Path $Dist).Path.Length + 1))
 }
-foreach ($needed in @("anki_cxx.dll", "WebView2Loader.dll", "platforms\qwindows.dll")) {
+foreach ($needed in @("anki_cxx.dll", "WebView2Loader.dll", "platforms\qwindows.dll", "Qt6Multimedia.dll")) {
     if (-not (Test-Path (Join-Path $Dist $needed))) { throw "dist is missing $needed" }
 }
+# windeployqt drops the multimedia backends here; without one, cards render but
+# never make a sound, which the smoke below is able to detect.
+$mmPlugins = @(Get-ChildItem (Join-Path $Dist "multimedia") -Filter *.dll -ErrorAction SilentlyContinue)
+if ($mmPlugins.Count -eq 0) { throw "dist has no multimedia plugin under multimedia\" }
+Write-Host ("  multimedia plugins: {0}" -f (($mmPlugins | ForEach-Object { $_.Name }) -join ", "))
 
 if ($SkipSmoke) {
     Step "smoke skipped"
@@ -151,6 +156,21 @@ foreach ($missing in @("anki_cxx.dll", "platforms\qwindows.dll")) {
     Write-Host ("  without {0}: exit {1}, last line '{2}'" -f $missing, $bad.Exit, (LastLine $bad.Log))
     Copy-Item (Join-Path (Resolve-Path $Dist).Path $missing) $victim
 }
+
+# The audio check in the smoke must be able to fail too. Make it green first
+# (the plain run above), then take the multimedia backends out and re-run.
+$mmDir = Join-Path $controlDir "multimedia"
+if (-not (Test-Path $mmDir)) { throw "control setup: multimedia\ is not in the copied dist" }
+$mmStash = Join-Path $env:TEMP ("anki-qt-mm-" + (Get-Date -Format "yyyyMMddHHmmssfff"))
+Move-Item $mmDir $mmStash
+$deaf = Invoke-AnkiSmoke -Dir $controlDir -QtBin $qtBin
+if ($deaf.Exit -eq 0) {
+    Move-Item $mmStash $mmDir
+    throw "control: smoke PASSED without the multimedia plugins (last line '$(LastLine $deaf.Log)')"
+}
+Write-Host ("  without multimedia\: exit {0}, last line '{1}'" -f $deaf.Exit, (LastLine $deaf.Log))
+Move-Item $mmStash $mmDir
+
 Remove-Item -Recurse -Force $controlDir
 
 Step "gui: anki-qt.exe must still be alive 6s after launching from the dist"

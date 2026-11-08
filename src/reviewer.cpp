@@ -1,6 +1,7 @@
 #include "reviewer.h"
 
 #include "anki_backend.h"
+#include "audio_player.h"
 #include "card_host.h"
 
 #include <QApplication>
@@ -33,6 +34,8 @@ constexpr int VkEscape = 0x1B;
 constexpr int VkDigit1 = 0x31;
 constexpr int VkNumpad1 = 0x61;
 constexpr int VkControlZ = 0x5A; // bridge only forwards Z while Ctrl is held
+constexpr int VkR = 0x52;
+constexpr int VkF5 = 0x74;
 
 const char *const kRatingNames[4] = {"忘记", "困难", "良好", "简单"};
 
@@ -141,7 +144,7 @@ QString reviewerStyleSheet()
 QWidget#reviewTop { background: transparent; }
 QFrame#reviewDock { background: %2; border: 1px solid %3; border-radius: 14px; }
 QLabel#reviewTitle { color: %4; font-size: 14px; font-weight: 600; }
-QLabel#reviewStatus, QLabel#reviewTimer { color: %5; font-size: 13px; }
+QLabel#reviewStatus, QLabel#reviewTimer, QLabel#reviewAudio { color: %5; font-size: 13px; }
 QPushButton#reviewIcon { background: transparent; border: none; border-radius: 17px; padding: 0; }
 QPushButton#reviewIcon:hover { background: %6; }
 QPushButton#reviewIcon:pressed { background: %3; }
@@ -277,61 +280,10 @@ const char *const kForceDarkElementsScript = R"JS(
 })();
 )JS";
 
-// Card fields keep [sound:file] as literal text; the official client turns
-// those into replay buttons with its own card JS. This is the minimal
-// equivalent: replace each tag with a hidden <audio> plus a play button.
-const char *const kSoundTagScript = R"JS(
-(function () {
-  var re = /\[sound:([^\]\r\n]+)\]/g;
-  var root = document.getElementById('qa') || document.body;
-  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-  var targets = [];
-  while (walker.nextNode()) {
-    var node = walker.currentNode;
-    if (re.test(node.nodeValue)) targets.push(node);
-    re.lastIndex = 0;
-  }
-  targets.forEach(function (node) {
-    var text = node.nodeValue;
-    var frag = document.createDocumentFragment();
-    var last = 0, m;
-    re.lastIndex = 0;
-    while ((m = re.exec(text))) {
-      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
-      var audio = document.createElement('audio');
-      audio.preload = 'none';
-      audio.src = encodeURIComponent(m[1]);
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'qt-audio-btn';
-      btn.textContent = '\u25B6';
-      btn.title = m[1];
-      btn.addEventListener('click', function (ev) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        if (audio.paused) {
-          audio.play().then(function () { btn.textContent = '\u23F8'; },
-                            function () { btn.textContent = '\u25B6'; });
-        } else {
-          audio.pause();
-          btn.textContent = '\u25B6';
-        }
-      });
-      audio.addEventListener('ended', function () { btn.textContent = '\u25B6'; });
-      var wrap = document.createElement('span');
-      wrap.className = 'qt-audio';
-      wrap.appendChild(audio);
-      wrap.appendChild(btn);
-      frag.appendChild(wrap);
-      last = m.index + m[0].length;
-    }
-    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
-    node.parentNode.replaceChild(frag, node);
-  });
-  var first = root.querySelector('audio');
-  if (first) { first.play().catch(function () {}); }
-})();
-)JS";
+// The replay buttons are drawn by cardAudioMarkersScript() (card_host.cpp) from
+// the [anki:play:{q|a}:N] markers extract_av_tags leaves behind; the sound
+// itself comes from AudioPlayer. WebView2 refuses to autoplay an <audio>
+// element on a document the user has not activated.
 
 } // namespace
 
@@ -379,8 +331,28 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     topLayout->addWidget(titleBalance);
     layout->addWidget(m_topBar);
 
+    m_audio = new AudioPlayer(this);
+    m_audio->setBackend(backend);
+    connect(m_audio, &AudioPlayer::started, this, [this](const QString &label) {
+        m_audioHint->setText(QStringLiteral("发音中：%1").arg(label));
+    });
+    connect(m_audio, &AudioPlayer::failed, this, [this](const QString &message) {
+        m_audioError = message;
+        m_audioHint->setText(message);
+    });
+    connect(m_audio, &AudioPlayer::finished, this, [this]() {
+        m_audioHint->setText(m_audioError);
+    });
+
     m_card = new CardHost(this);
     connect(m_card, &CardHost::acceleratorKeyPressed, this, &ReviewerView::onAccelerator);
+    connect(m_card, &CardHost::webMessageReceived, this, [this](const QString &json) {
+        bool answerSide = false;
+        int index = -1;
+        if (decodeCardAudioMessage(json, &answerSide, &index)) {
+            playMarkedTag(answerSide, index);
+        }
+    });
     connect(m_card, &CardHost::failedToInitialize, this, [this](const QString &message) {
         QMessageBox::warning(this, QStringLiteral("卡片区不可用"), message);
     });
@@ -404,6 +376,13 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     m_status = new QLabel(meta);
     m_status->setObjectName(QStringLiteral("reviewStatus"));
     metaLayout->addWidget(m_status, 0, Qt::AlignLeft | Qt::AlignVCenter);
+
+    // Audio state lives on the same bottom line as the counts, so a missing
+    // file or a missing speech voice is visible instead of silent.
+    m_audioHint = new QLabel(meta);
+    m_audioHint->setObjectName(QStringLiteral("reviewAudio"));
+    metaLayout->addWidget(m_audioHint, 0, Qt::AlignLeft | Qt::AlignVCenter);
+
     metaLayout->addStretch(1);
 
     m_timerIcon = new QLabel(meta);
@@ -515,6 +494,7 @@ void ReviewerView::resizeEvent(QResizeEvent *event)
 void ReviewerView::setMediaDirectory(const QString &dir)
 {
     m_card->setMediaDirectory(dir);
+    m_audio->setMediaDirectory(dir);
 }
 
 bool ReviewerView::start(qint64 deckId)
@@ -538,6 +518,7 @@ bool ReviewerView::start(qint64 deckId)
                              error.isEmpty() ? QStringLiteral("切换牌组失败") : error);
         return false;
     }
+    loadAudioPolicy();
     if (!fetchQueue()) {
         QMessageBox::information(this, QStringLiteral("复习"),
                                  QStringLiteral("该牌组当前没有到期卡片。"));
@@ -548,6 +529,12 @@ bool ReviewerView::start(qint64 deckId)
 
 bool ReviewerView::fetchQueue()
 {
+    // The previous card's sound must not bleed into the next one (answer, undo,
+    // suspend and the initial load all come through here).
+    m_audio->stop();
+    m_audioError.clear();
+    m_audioHint->clear();
+
     QString error;
     const QueuedCards queued = m_backend->getQueuedCards(1, false, &error);
     if (!error.isEmpty()) {
@@ -567,13 +554,37 @@ bool ReviewerView::fetchQueue()
 
 void ReviewerView::showQuestion()
 {
+    m_questionAv = {};
+    m_answerAv = {};
+
+    // Splitting the face into text + tags has to happen on the backend, which
+    // owns the [sound:] and [anki:tts] grammar. A failure degrades to the raw
+    // HTML (tags visible as text) rather than a blank card, and says so.
+    auto extract = [this](const QString &html, bool questionSide, ExtractedAvTags *out) {
+        QString avError;
+        *out = m_backend->extractAvTags(html, questionSide, &avError);
+        if (avError.isEmpty()) {
+            return out->text;
+        }
+        m_audioError = QStringLiteral("音频标签解析失败：%1").arg(avError);
+        m_audioHint->setText(m_audioError);
+        out->tags.clear();
+        return html;
+    };
+
     QString error;
     m_rendered = m_backend->renderExistingCard(m_current.cardId, false, &error);
     if (!error.isEmpty()) {
-        setCardDocument(QStringLiteral("<p>卡片渲染失败：%1</p>").arg(error.toHtmlEscaped()),
-                        QString(), 0);
+        m_questionText = QStringLiteral("<p>卡片渲染失败：%1</p>").arg(error.toHtmlEscaped());
+        m_answerText = m_questionText;
+        setCardDocument(m_questionText, QString(), 0);
     } else {
-        setCardDocument(m_rendered.questionHtml, m_rendered.css, m_current.templateOrd);
+        m_questionText = extract(m_rendered.questionHtml, true, &m_questionAv);
+        m_answerText = extract(m_rendered.answerHtml, false, &m_answerAv);
+        setCardDocument(m_questionText, m_rendered.css, m_current.templateOrd);
+        if (m_autoplay) {
+            m_audio->playTags(m_questionAv.tags);
+        }
     }
 
     m_showingAnswer = false;
@@ -595,7 +606,17 @@ void ReviewerView::showAnswer()
     m_showingAnswer = true;
     m_showAnswerRow->setVisible(false);
     m_ratingRow->setVisible(true);
-    setCardDocument(m_rendered.answerHtml, m_rendered.css, m_current.templateOrd);
+    setCardDocument(m_answerText, m_rendered.css, m_current.templateOrd);
+
+    // Official behaviour: revealing the answer autoplays the answer-side tags
+    // only. The question's sound is replayed on demand (r / F5), where the
+    // deck config decides whether the question tags go first.
+    m_audio->stop();
+    m_audioError.clear();
+    m_audioHint->clear();
+    if (m_autoplay) {
+        m_audio->playTags(m_answerAv.tags);
+    }
 
     for (int rating = 0; rating < 4; ++rating) {
         const QByteArray state = ankodec::schedulingStateSlot(m_current.states, 2 + rating);
@@ -636,6 +657,7 @@ void ReviewerView::answer(int rating)
 
 void ReviewerView::showCongrats()
 {
+    m_audio->stop();
     m_showAnswerRow->setVisible(false);
     m_ratingRow->setVisible(false);
     for (auto *button : m_ease) {
@@ -684,8 +706,7 @@ void ReviewerView::setCardDocument(const QString &bodyHtml, const QString &css, 
         html += QStringLiteral("<script>") + QString::fromLatin1(kForceDarkElementsScript)
                 + QStringLiteral("</script>");
     }
-    html += QStringLiteral("<script>") + QString::fromLatin1(kSoundTagScript)
-            + QStringLiteral("</script></body></html>");
+    html += QStringLiteral("<script>") + cardAudioMarkersScript() + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }
 
@@ -710,6 +731,48 @@ void ReviewerView::updateTimerLabel()
     m_timerLabel->setText(QStringLiteral("耗时 %1 秒").arg(m_questionTime.elapsed() / 1000));
 }
 
+void ReviewerView::loadAudioPolicy()
+{
+    QString error;
+    const DeckConfigsForUpdateData configs = m_backend->getDeckConfigsForUpdate(m_deckId, &error);
+    if (!error.isEmpty()) {
+        return; // proto3 defaults: autoplay on, replay question on
+    }
+    if (const DeckConfigEntry *current = configs.current()) {
+        m_autoplay = !current->disableAutoplay;
+        m_replayQuestionOnAnswer = !current->skipQuestionWhenReplayingAnswer;
+    }
+}
+
+void ReviewerView::replayAudio()
+{
+    m_audioError.clear();
+    QVector<AvTag> tags;
+    if (!m_showingAnswer) {
+        tags = m_questionAv.tags;
+    } else {
+        if (m_replayQuestionOnAnswer) {
+            tags += m_questionAv.tags;
+        }
+        tags += m_answerAv.tags;
+    }
+    if (tags.isEmpty()) {
+        m_audioHint->setText(QStringLiteral("本面没有可播放的发音"));
+        return;
+    }
+    m_audio->playTags(tags);
+}
+
+void ReviewerView::playMarkedTag(bool answerSide, int index)
+{
+    const ExtractedAvTags &face = answerSide ? m_answerAv : m_questionAv;
+    if (index < 0 || index >= face.tags.size()) {
+        return;
+    }
+    m_audioError.clear();
+    m_audio->playTag(face.tags.at(index));
+}
+
 void ReviewerView::onAccelerator(int key)
 {
     // Called from inside the WebView2 accelerator callback; hop back onto the
@@ -728,6 +791,8 @@ void ReviewerView::handleAccelerator(int key)
         if (!m_showingAnswer) {
             showAnswer();
         }
+    } else if (key == VkR || key == VkF5) {
+        replayAudio();
     } else if (key == VkControlZ) {
         undoLastAnswer();
     } else if (key == VkEscape) {

@@ -215,7 +215,8 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                         }
                     }
                     // Config: learn_steps=1 / relearn_steps=2 (packed float),
-                    // new_per_day=9, reviews_per_day=10, initial_ease=11 (wt5).
+                    // new_per_day=9, reviews_per_day=10, initial_ease=11 (wt5),
+                    // disable_autoplay=23, skip_question_when_replaying_answer=26.
                     ankiwire::Reader bodyReader(entry.configRaw);
                     while (!bodyReader.atEnd()) {
                         const auto field = bodyReader.nextTag();
@@ -244,6 +245,20 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                                 return {};
                             }
                             entry.initialEase = readFixed32(bytes->constData());
+                        } else if (field->first == 23 && field->second == 0) {
+                            const auto value = bodyReader.readVarint();
+                            if (!value) {
+                                fail(error, bodyReader.error());
+                                return {};
+                            }
+                            entry.disableAutoplay = *value != 0;
+                        } else if (field->first == 26 && field->second == 0) {
+                            const auto value = bodyReader.readVarint();
+                            if (!value) {
+                                fail(error, bodyReader.error());
+                                return {};
+                            }
+                            entry.skipQuestionWhenReplayingAnswer = *value != 0;
                         } else if (!bodyReader.skip(field->second)) {
                             fail(error, bodyReader.error());
                             return {};

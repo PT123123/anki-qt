@@ -181,6 +181,37 @@ RenderedCard AnkiBackend::renderExistingCard(qint64 cardId, bool browser, QStrin
     return ankodec::decodeRenderCardResponse(reply, error);
 }
 
+ExtractedAvTags AnkiBackend::extractAvTags(const QString &text, bool questionSide, QString *error)
+{
+    const QByteArray request = ankodec::encodeExtractAvTags(text, questionSide);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCardRendering, ankiapi::kCardRenderingExtractAvTags,
+             request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeExtractAvTags(reply, error);
+}
+
+QVector<TtsVoice> AnkiBackend::allTtsVoices(bool validate, QString *error)
+{
+    const QByteArray request = ankodec::encodeAllTtsVoices(validate);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCardRendering, ankiapi::kCardRenderingAllTtsVoices,
+             request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeAllTtsVoices(reply, error);
+}
+
+bool AnkiBackend::writeTtsStream(const QString &path, const QString &voiceId, float speed,
+                                 const QString &text, QString *error)
+{
+    const QByteArray request = ankodec::encodeWriteTtsStream(path, voiceId, speed, text);
+    QByteArray ignored;
+    return run(ankiapi::kServiceCardRendering, ankiapi::kCardRenderingWriteTtsStream,
+               request, &ignored, error);
+}
+
 qint64 AnkiBackend::defaultNotetypeId(QString *error)
 {
     QByteArray reply;

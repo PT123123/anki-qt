@@ -57,6 +57,9 @@ pub const CARDS_SET_FLAG: u32 = 4;
 
 /// anki.card_rendering.BackendCardRenderingService
 pub const SVC_CARD_RENDERING: u32 = 27;
+pub const CARD_RENDERING_ALL_TTS_VOICES: u32 = 1;
+pub const CARD_RENDERING_WRITE_TTS_STREAM: u32 = 2;
+pub const CARD_RENDERING_EXTRACT_AV_TAGS: u32 = 3;
 pub const CARD_RENDERING_RENDER_EXISTING: u32 = 6;
 
 /// anki.notes.BackendNotesService

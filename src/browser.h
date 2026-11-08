@@ -8,6 +8,7 @@
 #include "sched_codec.h"
 
 class AnkiBackend;
+class AudioPlayer;
 class CardHost;
 class QLabel;
 class QLineEdit;
@@ -41,6 +42,7 @@ private:
     void applyRowTint(int row, int color);
 
     AnkiBackend *m_backend;
+    AudioPlayer *m_audio = nullptr;
     QLineEdit *m_search = nullptr;
     QPushButton *m_back = nullptr;
     QPushButton *m_searchButton = nullptr;
@@ -51,6 +53,10 @@ private:
 
     QVector<qint64> m_ids;
     RenderedCard m_rendered;
+    ExtractedAvTags m_questionAv;
+    ExtractedAvTags m_answerAv;
+    QString m_questionText;
+    QString m_answerText;
     qint64 m_currentCardId = 0;
     bool m_showingAnswer = false;
 };

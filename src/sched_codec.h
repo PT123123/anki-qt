@@ -42,6 +42,39 @@ struct RenderedCard
     bool isEmpty = false;
 };
 
+/// One anki.card_rendering.AVTag. Sound carries a media basename; Tts carries
+/// the text plus the voice request the template asked for.
+struct AvTag
+{
+    enum Kind { Sound, Tts };
+    Kind kind = Sound;
+    QString filename;
+    QString text;
+    QString lang;
+    QStringList voices;
+    float speed = 1.0f;
+};
+
+/// anki.card_rendering.ExtractAvTagsResponse: the face HTML with every
+/// [sound:…] / [anki:tts …] replaced by an [anki:play:{q|a}:N] marker, and the
+/// tags in marker order. The shell plays them natively — WebView2 refuses
+/// autoplay on a document the user has not activated.
+struct ExtractedAvTags
+{
+    QString text;
+    QVector<AvTag> tags;
+};
+
+/// anki.card_rendering.AllTtsVoicesResponse.TtsVoice. `available` is an optional
+/// proto bool: only an explicit false means the voice cannot synthesize.
+struct TtsVoice
+{
+    QString id;
+    QString name;
+    QString language;
+    bool available = true;
+};
+
 /// cards.Card snapshot from cards get_card. queue is the proto sint32
 /// (zigzag-decoded): -1 = suspended, 0 = new, 1 = intraday learning,
 /// 2 = review, 3 = day learning, 4 = preview.
@@ -131,6 +164,21 @@ QByteArray encodeAddNote(const NoteTemplate &note, qint64 deckId, const QStringL
 
 QueuedCards decodeQueuedCards(const QByteArray &reply, QString *error);
 RenderedCard decodeRenderCardResponse(const QByteArray &reply, QString *error);
+
+// ---- card audio / TTS (service 27) ----
+
+// anki.card_rendering.ExtractAvTagsRequest { string text = 1; bool question_side = 2; }
+QByteArray encodeExtractAvTags(const QString &text, bool questionSide);
+ExtractedAvTags decodeExtractAvTags(const QByteArray &reply, QString *error);
+
+// anki.card_rendering.AllTtsVoicesRequest { bool validate = 1; }
+QByteArray encodeAllTtsVoices(bool validate);
+QVector<TtsVoice> decodeAllTtsVoices(const QByteArray &reply, QString *error);
+
+// anki.card_rendering.WriteTtsStreamRequest { string path = 1; string voice_id = 2;
+//   float speed = 3; string text = 4; } — speed is fixed32 (wire type 5).
+QByteArray encodeWriteTtsStream(const QString &path, const QString &voiceId, float speed,
+                                const QString &text);
 
 // anki.notes.DeckAndNotetype { int64 deck_id = 1; int64 notetype_id = 2; }
 qint64 decodeDefaultNotetypeId(const QByteArray &reply, QString *error);

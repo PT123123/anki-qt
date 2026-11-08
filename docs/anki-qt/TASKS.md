@@ -34,6 +34,46 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-08:** Qoder agent 把**卡面发音**从「页面自己 `audio.play()`」改成**宿主原生播放**，
+  补了新门 `audio`，并在真库副本上量到了真实出声。
+  ① **病因（实测，不是猜）**：WebView2/Chromium 的自动播放策略下，未激活文档里
+  `audio.play()` 会抛 `NotAllowedError: play() failed because the user didn't interact with the
+  document first`，旧脚本用 `.catch(function () {})` 一口吞掉——卡面文字正常、永远没声。
+  旧实现还有第二个坑：`<audio src>` 用 `encodeURIComponent` 拼文件名（真库 31,893 个媒体里
+  **13,860 个**带 unicode/空格，如 `pronunciation_ja_ない.mp3`）。
+  ② **方案**：后端 27/3 `extract_av_tags` 把渲染后的卡面拆成「文本 + 有序 AVTag」——文本里的
+  `[anki:play:{q|a}:N]` 标记由页面换成 ▶ 按钮，按钮只 `postMessage({type:'anki-audio',side,index})`；
+  播放交给宿主的 `AudioPlayer`（QMediaPlayer + QAudioOutput），文件名走 `QUrl::fromLocalFile`。
+  TTS 走 27/1 `all_tts_voices` + 27/2 `write_tts_stream`：后端在 GUI 线程外合成（`QtConcurrent` +
+  `QFutureWatcher`），WAV 按 sha1 缓存在 `QStandardPaths::TempLocation/anki-qt-tts/`，速度夹在
+  [0.5, 6.0]；语音匹配按 aqt 的规矩（名字/语言把空格与 `-` 换成 `_`，先同名同语种，再同语种第一个，
+  `available=false` 视为不可用）。重播键 **R / F5**；自动播放与「答后重播是否带问题面」读牌组配置
+  `disable_autoplay`(23) / `skip_question_when_replaying_answer`(26)（两者在 proto 里是**取反**存储）。
+  缺文件、缺语音都在底栏写人话（「音频文件缺失：xxx」「没有说法语的语音」类），不再静默。
+  ③ **真库实测**（集合副本 `out/audio-probe/col2`，deck 1793887430884，不碰真收集目录）：
+  首张卡 `1466015465177` = `pronunciation_ja_ない.mp3`（Forvo，0.70s / 64kbps / 44.1kHz 单声道）。
+  启动后**自动播放**：默认渲染设备峰值 **0.4125**（756 次采样里 42 次过阈值），anki-qt 自己的
+  音频会话（会话 PID = 应用 PID）峰值 **0.2718**；stderr 里 FFmpeg 原样打出
+  `Input #0, mp3, from '.../col2/media/pronunciation_ja_ない.mp3'`。在卡面里点 ▶（CDP 触发
+  `postMessage` 那条真路径）：设备峰值 **0.6138**。端点 `muted=False volume=0.17`。
+  取证工具与产物都在 `out/audio-probe/`（`meter.ps1` 走 WASAPI 会话峰值表，`run.err.txt`、
+  `autoplay-meter.txt`、`replay-meter.txt`）。**没动真库**；CDP 注入的按键不会进
+  `AcceleratorKeyPressed`（那是真实键盘专用通道），所以答案面靠下面的 `window_e2e` 覆盖。
+  ④ **门**：新 CTest `audio`（`tests/tst_audio.cpp`，离屏，10 槽）——extract 解码（未知字段 skip
+  作 control）、截断必须报错、`available` 缺省为真、speed 走 fixed32、标记脚本（断言脚本里
+  **没有** `createElement('audio')` / `.play()`）、消息契约的 5 条拒绝 control、按序播两个生成的
+  WAV（FFmpeg 真 demux）、缺文件仍走完队列。`tst_backend` 加 `ttsSynthesizesWavThroughTheRealBackend`
+  （真 dll：本机列到 3 个 zh-CN 语音 `Microsoft Huihui/Yaoyao/Kangkang`，全部 `available=true`；
+  合成「发音测试」→ **58,126 B** 的 RIFF/WAVE，`tests=10 failures=0 skipped=0`）。
+  `window_e2e` 的音频槽补断言底栏点名缺的文件。
+  ⑤ **`just verify` 2026-11-08 实测 11/11 门 100% 通过**，两批：第一批 `Total = 67.01s`
+  （`audio` 2.36s、`window_e2e` 33.12s）；补上 TTS 真合成槽后第二批 `Total = 87.55s`
+  （`audio` 3.54s、`card_host` 19.13s、`window_e2e` 38.52s、`backend` 3.74s），布局门两批 10+3+1 绿。新门首跑即绿，按规矩补了**离树可红性**：
+  源码副本先跑逐字节相同 control（10 槽 0 失败），再把 `decodeExtractAvTags` 的
+  `entry.filename` 改成 `entry.text` → 10 槽 1 失败，红的正是 `extractAvTagsDecodesSoundAndTts`
+  （`Actual "" / Expected "pronunciation_ja_それ.mp3"`），其余 9 槽保持绿；仓内源文件 SHA-256
+  前后相等（`67aecfc0…71c4`），`out/build` 未动，副本树用完即删。
+
 - **2026-11-05 23:1x:** Qoder agent 按用户「有没有设计意识」的反馈，把复习页从「上下两条通栏 + 四个角落
   各放一个控件」改成**居中阅读列 + 悬浮控制台**。
   ① **卡片垂直居中**：`setCardDocument` 在 `#qa` 外包一层 `#qt-stage`（flex column，
@@ -497,11 +537,16 @@
 - `src/api.h`：collection(3) + decks(7) 服务常量（含 `kDecksRemove = 16`）。
 - `src/card_host.{h,cpp}`：**WebView2 卡片宿主**（`CreateCoreWebView2EnvironmentWithOptions` +
   `CreateCoreWebView2Controller(winId())` + `NavigateToString` + `ICoreWebView2_21::ExecuteScriptWithResult`）。
+- `src/audio_player.{h,cpp}`：**卡面发音的宿主播放器**——`extract_av_tags` 标记 → ▶ 按钮
+  `postMessage` → QMediaPlayer 按序播放；TTS 走 `all_tts_voices` + `write_tts_stream`，
+  GUI 线程外合成、按 sha1 缓存 WAV；缺文件/缺语音在底栏留人话（2026-11-08 B11）。
 - `src/main.cpp`：牌组浏览器雏形（左列牌组 + 新建 + 右键删除）｜右侧 `CardHost` 卡面区（当前示例卡）。
 - `tests/`：`tst_proto_wire`（与官方 protobuf 逐字节对账）、`tst_backend`（真 DLL 往返，2026-11-05 13:55
   实测 7 用例：牌组增删 / 调度渲染评分撤销旗帜暂停 / apkg 导出导入 / 浏览器列与搜索 / 牌组配置 /
-  notetype 字段读取，`failures=0 skipped=0`）、`tst_api_index`（三方下标对账）、`tst_card_host`
-  （真窗口 + DOM 读回，**不能离屏**）、**`tst_window_e2e`（C3：真窗口里进程内驱动 reviewer/browser，
+  notetype 字段读取；2026-11-08 加第 8 条 TTS 真合成——列语音 → 写 WAV → 断言 RIFF/WAVE，
+  `failures=0 skipped=0`）、`tst_api_index`（三方下标对账）、`tst_card_host`
+  （真窗口 + DOM 读回，**不能离屏**）、**`tst_audio`（B11：离屏 10 槽，AV 解码 / 标记脚本 /
+  消息契约 / 原生播放器，2026-11-08）**、**`tst_window_e2e`（C3：真窗口里进程内驱动 reviewer/browser，
   8 用例 6–9 秒，见 `TESTING.md`）**、`tst_ir_card` + `tst_card_ir_store`（Card IR 与侧车存储）、
   **`tst_lansync`（B8 第一刀：LAN sync v2 协议核心与 `docs/lan-sync/vectors.json` 逐字节对账，
   21 槽 = 19 条用例（含 7 条 `control*`）、0.20 秒，见 `LAN-SYNC.md`）**、
@@ -520,7 +565,8 @@
 ### 构建（justfile）
 `backend`（cargo 编 cdylib）/ `configure`（cmake + Ninja + MSVC + Qt6.8.3）/ `compile` /
 `check`（proto_wire + api_index，离屏）/ `check-backend`（真 DLL，离屏）/ `check-card`（真窗口
-WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ `check-ir` + `check-layout`（Card IR、
+WebView2）/ **`check-e2e`（真窗口端到端外壳门，2026-11-05 C3）**/ **`check-audio`（B11：卡面发音，
+离屏，2026-11-08）**/ `check-ir` + `check-layout`（Card IR、
 Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN sync v2 协议核心与
 `docs/lan-sync/vectors.json` 逐字节对账，2026-11-05 20:1x，见 `LAN-SYNC.md`）**/
 **`check-lansync-store`（B8 第二/三刀：互信表 §4.5 与配对码本 §4.1 的落盘规矩，2026-11-05 21:2x，见 `LAN-SYNC.md`）**/
@@ -763,6 +809,22 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   导出全库 .apkg 备份；tst_backend 走「建内容→导出→换空库→导入→回读」全链路往返。
 - note：随 B10 修了 encodeAddDeck 的 config_id=0 协议 bug（见 13:30 记录），旧测试牌组不受影响
   （探针每次重建）。
+
+#### B11 · 卡面发音（[sound:] / ▶ 重播 / TTS；计划外补充，2026-11-08）
+- 状态：✅ 已完成并验证（2026-11-08，Qoder agent。真库副本上量到设备峰值；`audio` 门 10 槽 +
+  `tst_backend` 的 TTS 真合成槽；`window_e2e` 补缺文件断言；`just verify` 11/11 绿）
+- 协议（已核实）：`extract_av_tags`=27/3（ExtractAvTagsRequest{text=1, question_side=2} →
+  ExtractAvTagsResponse{text=1, repeated AVTag av_tags=2}；AVTag{oneof sound_or_video=1, TTSTag tts=2}；
+  TTSTag{field_text=1, lang=2, repeated voices=3, speed=4 float, other_args=5}）；
+  `all_tts_voices`=27/1（TtsVoice{id=1,name=2,language=3,optional available=4}）；
+  `write_tts_stream`=27/2（path=1, voice_id=2, speed=3 float, text=4）。
+- 落在：`src/sched_codec.{h,cpp}`（`appendFloat` fixed32 + 三个编解码）、`src/anki_backend.{h,cpp}`、
+  `src/audio_player.{h,cpp}`（QMediaPlayer/QAudioOutput + 按序队列 + TTS 缓存）、
+  `src/card_host.{h,cpp}`（`cardAudioMarkersScript()` + `add_WebMessageReceived` 桥）、
+  `src/reviewer.{h,cpp}`（R/F5、牌组配置 23/26、底栏提示）、`src/browser.{h,cpp}`（预览面同一条腿）、
+  `src/deckoptions.{h,cpp}`（读 23/26）、`CMakeLists.txt`（Qt6 Multimedia + Concurrent，`audio` 门）。
+- 未做：句尾/整句 TTS 的 `other_args` 透传（目前只发空）、视频 AVTag（`sound_or_video` 只处理 sound 一侧，
+  卡片里没有视频素材）、真机上「无语音」时的语音选择界面（现在只报不可用）。
 
 ### C · 工程 / 质量
 #### C1 · anki-qt git 化 + .gitignore

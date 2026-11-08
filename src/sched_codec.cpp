@@ -1,6 +1,8 @@
 #include "sched_codec.h"
 #include "proto_wire.h"
 
+#include <cstring>
+
 namespace ankodec {
 
 namespace {
@@ -902,6 +904,202 @@ QStringList decodeNotetypeFieldNames(const QByteArray &reply, QString *error)
     }
     fail(error, QString());
     return names;
+}
+
+QByteArray encodeExtractAvTags(const QString &text, bool questionSide)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, text);
+    ankiwire::appendBool(out, 2, questionSide);
+    return out;
+}
+
+ExtractedAvTags decodeExtractAvTags(const QByteArray &reply, QString *error)
+{
+    ExtractedAvTags out;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto text = reader.readLengthDelimited();
+            if (!text) {
+                fail(error, reader.error());
+                return {};
+            }
+            out.text = QString::fromUtf8(*text);
+        } else if (tag->first == 2 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return {};
+            }
+            AvTag entry;
+            ankiwire::Reader tagReader(*body);
+            while (!tagReader.atEnd()) {
+                const auto inner = tagReader.nextTag();
+                if (!inner) {
+                    fail(error, tagReader.error());
+                    return {};
+                }
+                if (inner->first == 1 && inner->second == 2) {
+                    const auto name = tagReader.readLengthDelimited();
+                    if (!name) {
+                        fail(error, tagReader.error());
+                        return {};
+                    }
+                    entry.kind = AvTag::Sound;
+                    entry.filename = QString::fromUtf8(*name);
+                } else if (inner->first == 2 && inner->second == 2) {
+                    const auto tts = tagReader.readLengthDelimited();
+                    if (!tts) {
+                        fail(error, tagReader.error());
+                        return {};
+                    }
+                    entry.kind = AvTag::Tts;
+                    ankiwire::Reader ttsReader(*tts);
+                    while (!ttsReader.atEnd()) {
+                        const auto field = ttsReader.nextTag();
+                        if (!field) {
+                            fail(error, ttsReader.error());
+                            return {};
+                        }
+                        if (field->first == 1 && field->second == 2) {
+                            const auto text = ttsReader.readLengthDelimited();
+                            if (!text) {
+                                fail(error, ttsReader.error());
+                                return {};
+                            }
+                            entry.text = QString::fromUtf8(*text);
+                        } else if (field->first == 2 && field->second == 2) {
+                            const auto lang = ttsReader.readLengthDelimited();
+                            if (!lang) {
+                                fail(error, ttsReader.error());
+                                return {};
+                            }
+                            entry.lang = QString::fromUtf8(*lang);
+                        } else if (field->first == 3 && field->second == 2) {
+                            const auto voice = ttsReader.readLengthDelimited();
+                            if (!voice) {
+                                fail(error, ttsReader.error());
+                                return {};
+                            }
+                            entry.voices.push_back(QString::fromUtf8(*voice));
+                        } else if (field->first == 4 && field->second == 5) {
+                            const auto bytes = ttsReader.readFixedBytes(4);
+                            if (!bytes) {
+                                fail(error, ttsReader.error());
+                                return {};
+                            }
+                            float speed = 0;
+                            memcpy(&speed, bytes->constData(), 4);
+                            entry.speed = speed;
+                        } else if (!ttsReader.skip(field->second)) {
+                            fail(error, ttsReader.error());
+                            return {};
+                        }
+                    }
+                } else if (!tagReader.skip(inner->second)) {
+                    fail(error, tagReader.error());
+                    return {};
+                }
+            }
+            out.tags.push_back(entry);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return out;
+}
+
+QByteArray encodeAllTtsVoices(bool validate)
+{
+    QByteArray out;
+    ankiwire::appendBool(out, 1, validate);
+    return out;
+}
+
+QVector<TtsVoice> decodeAllTtsVoices(const QByteArray &reply, QString *error)
+{
+    QVector<TtsVoice> out;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return {};
+            }
+            TtsVoice voice;
+            ankiwire::Reader voiceReader(*body);
+            while (!voiceReader.atEnd()) {
+                const auto field = voiceReader.nextTag();
+                if (!field) {
+                    fail(error, voiceReader.error());
+                    return {};
+                }
+                if (field->first == 1 && field->second == 2) {
+                    const auto id = voiceReader.readLengthDelimited();
+                    if (!id) {
+                        fail(error, voiceReader.error());
+                        return {};
+                    }
+                    voice.id = QString::fromUtf8(*id);
+                } else if (field->first == 2 && field->second == 2) {
+                    const auto name = voiceReader.readLengthDelimited();
+                    if (!name) {
+                        fail(error, voiceReader.error());
+                        return {};
+                    }
+                    voice.name = QString::fromUtf8(*name);
+                } else if (field->first == 3 && field->second == 2) {
+                    const auto lang = voiceReader.readLengthDelimited();
+                    if (!lang) {
+                        fail(error, voiceReader.error());
+                        return {};
+                    }
+                    voice.language = QString::fromUtf8(*lang);
+                } else if (field->first == 4 && field->second == 0) {
+                    const auto available = voiceReader.readVarint();
+                    if (!available) {
+                        fail(error, voiceReader.error());
+                        return {};
+                    }
+                    voice.available = *available != 0;
+                } else if (!voiceReader.skip(field->second)) {
+                    fail(error, voiceReader.error());
+                    return {};
+                }
+            }
+            out.push_back(voice);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return out;
+}
+
+QByteArray encodeWriteTtsStream(const QString &path, const QString &voiceId, float speed,
+                                const QString &text)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, path);
+    ankiwire::appendString(out, 2, voiceId);
+    ankiwire::appendFloat(out, 3, speed);
+    ankiwire::appendString(out, 4, text);
+    return out;
 }
 
 } // namespace ankodec

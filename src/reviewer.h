@@ -8,6 +8,7 @@
 #include "sched_codec.h"
 
 class AnkiBackend;
+class AudioPlayer;
 class CardHost;
 class QLabel;
 class QPushButton;
@@ -46,6 +47,9 @@ private:
     void setCardDocument(const QString &bodyHtml, const QString &css, uint32_t ord);
     void updateCounts(const QueuedCards &queued);
     void updateTimerLabel();
+    void loadAudioPolicy();
+    void replayAudio();
+    void playMarkedTag(bool answerSide, int index);
     void onAccelerator(int key);
     void handleAccelerator(int key);
     void undoLastAnswer();
@@ -55,8 +59,10 @@ private:
     void updateTodayString();
 
     AnkiBackend *m_backend;
+    AudioPlayer *m_audio = nullptr;
     CardHost *m_card = nullptr;
     QLabel *m_status = nullptr;
+    QLabel *m_audioHint = nullptr;
     QLabel *m_timerLabel = nullptr;
     QLabel *m_timerIcon = nullptr;
     QLabel *m_deckTitle = nullptr;
@@ -75,7 +81,14 @@ private:
     QElapsedTimer m_questionTime;
     QueuedCardEntry m_current;
     RenderedCard m_rendered;
+    ExtractedAvTags m_questionAv;
+    ExtractedAvTags m_answerAv;
+    QString m_questionText;
+    QString m_answerText;
+    QString m_audioError;
     qint64 m_deckId = 0;
     int m_answeredCount = 0;
     bool m_showingAnswer = false;
+    bool m_autoplay = true;
+    bool m_replayQuestionOnAnswer = true;
 };

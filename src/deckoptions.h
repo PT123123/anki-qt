@@ -26,6 +26,10 @@ struct DeckConfigEntry
     float initialEase = 0;
     QVector<float> learnSteps;   // minutes
     QVector<float> relearnSteps; // minutes
+    // Reviewer audio policy. Both are stored inverted in the proto, so the
+    // proto3 defaults (false) mean autoplay on and replay-question on.
+    bool disableAutoplay = false;
+    bool skipQuestionWhenReplayingAnswer = false;
 };
 
 struct DeckConfigsForUpdateData

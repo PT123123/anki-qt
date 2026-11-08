@@ -1,7 +1,8 @@
 # 验证门梯子（C3）
 
-一句话：**十道 CTest 门 + 一道 Rust 布局门，各管一段，越往下越接近用户**。`proto_wire` / `api_index` 管协议字节与下标，
+一句话：**十一道 CTest 门 + 一道 Rust 布局门，各管一段，越往下越接近用户**。`proto_wire` / `api_index` 管协议字节与下标，
 `backend` 管真 `anki_cxx.dll` 的往返，`card_host` 管 WebView2 能不能出 DOM，
+`audio` 管卡面音频（AV 标记解码、▶ 按钮脚本、postMessage 契约、宿主原生播放器），
 `window_e2e` 管**外壳真的把这几段接起来了**，`ir_card` / `card_ir_store` 管 Card IR 原生渲染那条新腿，
 `lansync` 管局域网同步 v2 的字节与另两端对得上，`lansync_store` 管互信表与配对码本的读写规矩，
 `lansync_pairing` 管 §4.1 双端配对会话（烧码顺序、同密钥入库），
@@ -19,11 +20,17 @@
 > （`backend` 1.35→3.71、`card_host` 7.92→9.53、`window_e2e` 9.99→10.47）。跨批次的秒数**不可比**，
 > 只有「几道门过没过」可比——别拿另一批的秒数去论证「某道门变慢了」。
 
+2026-11-08 发音切片落地后整条 `just verify` 复跑**两批**：第一批 **11/11 通过、`Total = 67.01 sec`**
+（`audio` 2.36s、`card_host` 16.16s、`window_e2e` 33.12s）；给 `tst_backend` 补上 TTS 真合成槽后
+再跑第二批 **11/11、`Total = 87.55 sec`**（`audio` 3.54s、`card_host` 19.13s、`window_e2e` 38.52s、
+`backend` 3.74s）。两批都绿；秒数按上面的规矩不可跨批比较。Rust 布局门两批均 10+3+1 绿。
+
 | 门 | CTest 名 | 离屏? | 2026-11-05 20:40 实测 | 证明的东西 |
 |---|---|---|---|---|
 | `just check` | `proto_wire` `api_index` | 是 | 0.09s / 0.10s | 手写 protobuf 编解码逐字节等于官方；service/method 下标与 `_backend_generated.py` / `api.rs` 三方一致 |
 | `just check-backend` | `backend` | 是 | 1.35s | 真 dll 开新库的协议往返：牌组增删、取卡→渲染→评分→撤销、旗帜/暂停、apkg 导出导入、浏览器列与搜索 |
 | `just check-card` | `card_host` | **否** | 7.92s | WebView2 宿主能在真窗口里出 DOM（文本 / `document.title` / 计算样式），异常脚本判红 |
+| `just check-audio` | `audio` | 是 | 2.36s / 3.54s（10 槽） | 卡面发音的字节与契约：`extract_av_tags` 的 sound/TTS 解码（未知字段 skip 作 control）、截断必须报错、`available` 缺省为真、speed 走 fixed32、标记脚本只画按钮（断言脚本里**没有** `createElement('audio')` / `play()`）、`{type:'anki-audio'}` 消息的 5 条拒绝 control、宿主按序播两个真 WAV（FFmpeg 日志确认 demux）、缺文件也走完队列 |
 | `just check-e2e` | `window_e2e` | **否** | 9.99s | `ReviewerView` / `BrowserView` 的界面路径：按钮、加速键信号、表格点击、行色、菜单动作真的落到后端并改了卡面 |
 | `just check-ir` | `ir_card` `card_ir_store` | 是 | 1.23s / 0.49s | Card IR 只读模型（变体选择 / 样式合并 / 字体栈）+ QPainter 渲染 + 运行时 IR 存储；`ir_card` 靠 `QT_QPA_FONTDIR` 才有字形 |
 | `just check-lansync` | `lansync` | 是 | 0.37s（21 槽 = 19 条用例，含 7 条 `control*`） | LAN sync v2 的字节层与 `docs/lan-sync/vectors.json` 逐字节一致——即与 Python 权威实现、Kotlin 安卓实现对账；7 条 `control*` 每次绿都跑过。细节见 `LAN-SYNC.md` |
@@ -53,6 +60,7 @@
 |---|---|---|
 | `reviewerRevealsAnswerWithSpaceAndExitsWithEscape` | `emit CardHost::acceleratorKeyPressed(0x20)` / `0x1B` | 正面 DOM 有 FRONT 且**无** BACK → 翻面后有 BACK；`(1)…(4)` 四颗评分按钮出现、「显示答案」消失，GOOD 文本 `良好 10分钟 (3)`；`finished()` 收到 1 次 |
 | `reviewerEaseButtonAnswersAndCtrlZUndoes` | `QTest::mouseClick` 点「显示答案」和「(3)」，`emit …(0x5A)` 撤销 | 状态行 `新 1 · 学 0 · … · 已答 0` → `新 0 · 学 1 · … · 已答 1` → 撤销后回到 `新 1`；「撤销」按钮由 `undoStatus` 点亮 |
+| `reviewerRendersSoundTagsAndNightModeClasses` | 真窗口 + `evalJs` 读 DOM；翻面用 `QTest::mouseClick` | 问答题面 `[sound:E2ESOUND.mp3]` 变成 **1 颗** `.qt-audio-btn` 且 `#qa` 里不再有 `[sound:`；播放落在**宿主**（种子媒体目录没有该文件，底栏必须写「音频文件缺失」并点名 `E2ESOUND.mp3`）；浅/深两套调色板下 `night-mode`/`nightMode`/`qt-force-dark` 三个类名与按钮数逐一断言，浅面即深面的 control |
 | `reviewerRefusesADeckWithNothingDue`（**control**） | 空牌组 `start()` | 必须**恰好**弹 1 个模态框、文本含「该牌组当前没有到期卡片」，且 `start()` 返回 false |
 | `reviewerMoreMenuFlagsAndSuspendsTheCurrentCard` | `QPushButton::menu()` 里 `QAction::trigger()` | 触发「红」后 `cards.get_card` 回读 `flags==1`；触发「暂停/恢复」后卡面变「本次复习完成」、`queue==-1`，再触发一次回到正面、`flags` 仍是 1 |
 | `browserRowClickPreviewsAndFlipShowsBack` | `QTest::mouseClick(table->viewport(), …, visualItemRect.center())` | 4 列表格 1 行（排序字段含 FRONT、牌组列含牌组名、状态 `共 1 条`）→ 点行后预览出正面 → 点「显示答案」出背面、按钮文案翻成「显示问题」 |
@@ -69,7 +77,9 @@
 2. **`更多` 菜单的弹层绘制**：门直接 `trigger()` 了 `QAction`，菜单能不能正常弹出/命中没验。
 3. **像素**：所有断言读的是 DOM 文本、按钮 `text()/isVisible()`、表格项的 `QBrush`，不是屏幕上的颜色。
    「行色看得见」这句话只到「item 背景刷已设置」为止。
-4. **媒体文件**：`<base href="http://anki-media.local/">` 有设，但没有真图片/音频被加载的用例。
+4. **媒体文件**：音频这条腿 2026-11-08 补上了——`audio` 门真加载两个生成的 WAV（FFmpeg 出 demux 日志），
+   `window_e2e` 断底栏点名缺失文件；真库副本上也实测过设备峰值（见 `TASKS.md` 2026-11-08 条）。
+   **图片仍未覆盖**：`<base href="http://anki-media.local/">` 有设，但没有真图片被加载并渲染的用例。
 
 ## 两条本机操作事实
 
@@ -113,14 +123,21 @@
 mutant **34 槽 2 失败**，红的正是两条「恰好落在 `expires_at` 上」的边界用例；源文件 SHA-256 事先事后相等。
 `out/build` 与权威源文件都没被这套操作碰过。
 
-第四刀（配对会话）同样是首跑即绿（`tests=11 failures=0`），红腿用同一套离树重编：
-把 `lansync_pairing.cpp` 复制到 `%TEMP%`，control 逐字节相同 → **11 槽 0 失败**；mutant 把
+第四刀（配对会话）同样是首跑即绿（`tests=11 failures=0`），红腿用同一套离树重编：把 `lansync_pairing.cpp` 复制到 `%TEMP%`，control 逐字节相同 → **11 槽 0 失败**；mutant 把
 `take()` 整块挪到 `openEnvelope()` 成功之后 → **11 槽 3 失败**，红的正是
 `controlCommitBurnsTheCodeBeforeUnwrap`、`peerInfoWithoutDeviceIdBurnsTheCode`、
 `malformedEnvelopeIsBadEnvelopeAndBurnsTheCode`。另外两条与顺序无关的用例保持绿——
 这正好排除「整条通道坏了」这种假红。源文件 SHA-256 事先事后相等（`a726c4f5…33b6`）。
 脚本里的库名与对象名要一起换（`pair_control.obj` 进 `anki_lansync_control.lib`），
 第一版把 arm 名直接当对象名，`lib.exe` 报 LNK1181 才发现。
+
+`audio` 门（2026-11-08）也是首跑即绿，红腿同样是**离树**：整棵 `anki-qt` 的源码副本（排除
+`out/`、`.git/`、各处 `target/`）配到独立构建目录，先跑逐字节相同的 control → `tests="10"
+failures="0"`（FFmpeg 真的打开了两个生成的 WAV），再把 `decodeExtractAvTags` 里
+`entry.filename` 改成 `entry.text` → `tests="10" failures="1"`，红的正是
+`extractAvTagsDecodesSoundAndTts`（`Actual ""` vs `Expected "pronunciation_ja_それ.mp3"`），
+其余 9 槽保持绿。仓里的 `src/sched_codec.cpp` SHA-256 前后相等（`67aecfc0…71c4`），`out/build` 未动；
+两轮 JUnit 落在 `out/audio-probe/audio-gate-{control,mutant}.xml`。
 
 顺带两条取证事实（对本类 `/subsystem:console` 的测试 exe）：
 `-o` 不带 `,junitxml` 时 QTest 落的是**文本**日志（`.xml` 扩展名会骗人，`[xml]` 强转直接抛）；

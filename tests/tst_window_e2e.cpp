@@ -404,9 +404,12 @@ void TestWindowE2E::reviewerEaseButtonAnswersAndCtrlZUndoes()
 }
 
 // A card field keeps [sound:file] as literal text until the client turns it
-// into a player. This asserts that conversion for both faces, and that the
-// night classes follow the palette: the light face is the control for the dark
-// one, so a document that always claims night mode cannot pass.
+// into a player. This asserts that conversion for both faces, that the shell
+// (not the page) took over playback — the seeded media folder has no
+// E2ESOUND.mp3, so the dock must name the missing file instead of failing
+// silently — and that the night classes follow the palette: the light face is
+// the control for the dark one, so a document that always claims night mode
+// cannot pass.
 void TestWindowE2E::reviewerRendersSoundTagsAndNightModeClasses()
 {
     AnkiBackend backend;
@@ -440,6 +443,12 @@ void TestWindowE2E::reviewerRendersSoundTagsAndNightModeClasses()
     QVERIFY2(card->evalJs(probe, &observed, &error), qPrintable(error));
     QVERIFY2(observed.contains(QStringLiteral("false,false,1,false,false")),
              qPrintable(QStringLiteral("light face: %1").arg(observed)));
+
+    // Proof the markers reached the native player: the file does not exist, so
+    // the dock line has to say which one is missing.
+    QTRY_VERIFY_WITH_TIMEOUT(labelWithText(&reviewer, QStringLiteral("音频文件缺失")) != nullptr, 15000);
+    QVERIFY2(labelWithText(&reviewer, QStringLiteral("E2ESOUND.mp3")) != nullptr,
+             "the audio hint does not name the missing file");
 
     QPalette dark;
     dark.setColor(QPalette::Window, QColor(40, 40, 40));

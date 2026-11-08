@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QHideEvent>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRect>
 #include <QResizeEvent>
 #include <QShowEvent>
@@ -37,6 +39,7 @@ struct CardHost::Private
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> webview;
     EventRegistrationToken acceleratorToken{};
+    EventRegistrationToken webMessageToken{};
 
     // WebView2 can deliver the ExecuteScript callback long after evalJs gave up
     // waiting, so the callback owns a heap slot instead of a stack frame.
@@ -106,6 +109,7 @@ void CardHost::initialize()
                             d->controller->get_CoreWebView2(&d->webview);
                             mapMediaFolder();
                             registerAcceleratorBridge();
+                            registerWebMessageBridge();
                             m_ready = true;
                             applyBounds();
                             flushPendingHtml();
@@ -156,11 +160,13 @@ void CardHost::registerAcceleratorBridge()
                     return S_OK;
                 }
                 // Shell study shortcuts, claimed before the web content acts on
-                // them: 1–4 (main row + numpad), space, return, escape, and
-                // Ctrl+Z (plain z keeps reaching the web page for typing).
+                // them: 1–4 (main row + numpad), space, return, escape, r / F5
+                // (replay audio), and Ctrl+Z (plain z keeps reaching the web
+                // page for typing).
                 const bool ctrlZ = key == 'Z' && (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                 const bool consumed = (key >= '1' && key <= '4') || (key >= 0x61 && key <= 0x64)
-                    || key == 0x20 || key == 0x0D || key == 0x1B || ctrlZ;
+                    || key == 0x20 || key == 0x0D || key == 0x1B || key == 'R' || key == VK_F5
+                    || ctrlZ;
                 if (consumed) {
                     args->put_Handled(TRUE);
                     emit acceleratorKeyPressed(static_cast<int>(key));
@@ -169,6 +175,28 @@ void CardHost::registerAcceleratorBridge()
             })
             .Get(),
         &d->acceleratorToken);
+}
+
+void CardHost::registerWebMessageBridge()
+{
+    if (!d->webview) {
+        return;
+    }
+    d->webview->add_WebMessageReceived(
+        Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+            [this](ICoreWebView2 *sender, ICoreWebView2WebMessageReceivedEventArgs *args) -> HRESULT {
+                Q_UNUSED(sender)
+                LPWSTR json = nullptr;
+                if (FAILED(args->get_WebMessageAsJson(&json)) || json == nullptr) {
+                    return S_OK;
+                }
+                const QString message = QString::fromWCharArray(json);
+                CoTaskMemFree(json);
+                emit webMessageReceived(message);
+                return S_OK;
+            })
+            .Get(),
+        &d->webMessageToken);
 }
 
 void CardHost::setHtml(const QString &html)
@@ -343,4 +371,86 @@ void CardHost::hideEvent(QHideEvent *event)
 {
     QWidget::hideEvent(event);
     applyBounds();
+}
+
+QString cardAudioMarkersScript()
+{
+    return QStringLiteral(R"JS(
+(function () {
+  // Defaults only: the zero-specificity :where() lets a page (the reviewer's
+  // cardPageStyle) override every one of these.
+  var style = document.createElement('style');
+  style.textContent =
+    ':where(.qt-audio) { display: inline-flex; align-items: center; vertical-align: middle; margin: 0 4px; }' +
+    ':where(.qt-audio-btn) { width: 30px; height: 30px; padding: 0; border-radius: 15px;' +
+    ' border: 1px solid rgba(127,127,127,.45); background: rgba(127,127,127,.14); color: inherit;' +
+    ' font: 600 13px/1 "Segoe UI", "Microsoft YaHei", sans-serif; cursor: pointer; }' +
+    ':where(.qt-audio-btn:hover) { background: rgba(127,127,127,.28); }';
+  document.head.appendChild(style);
+
+  var re = /\[anki:play:([qa]):(\d+)\]/g;
+  var root = document.getElementById('qa') || document.body;
+  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+  var targets = [];
+  while (walker.nextNode()) {
+    var node = walker.currentNode;
+    if (re.test(node.nodeValue)) targets.push(node);
+    re.lastIndex = 0;
+  }
+  targets.forEach(function (node) {
+    var text = node.nodeValue;
+    var frag = document.createDocumentFragment();
+    var last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text))) {
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qt-audio-btn';
+      btn.textContent = '\u25B6';
+      btn.title = '\u91CD\u64AD\u53D1\u97F3 (R)';
+      (function (side, index) {
+        btn.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (window.chrome && window.chrome.webview) {
+            window.chrome.webview.postMessage({type: 'anki-audio', side: side, index: index});
+          }
+        });
+      })(m[1], parseInt(m[2], 10));
+      var wrap = document.createElement('span');
+      wrap.className = 'qt-audio';
+      wrap.appendChild(btn);
+      frag.appendChild(wrap);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    node.parentNode.replaceChild(frag, node);
+  });
+})();
+)JS");
+}
+
+bool decodeCardAudioMessage(const QString &json, bool *answerSide, int *index)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    if (!doc.isObject()) {
+        return false;
+    }
+    const QJsonObject object = doc.object();
+    if (object.value(QStringLiteral("type")).toString() != QStringLiteral("anki-audio")) {
+        return false;
+    }
+    const QString side = object.value(QStringLiteral("side")).toString();
+    const int slot = object.value(QStringLiteral("index")).toInt(-1);
+    if ((side != QStringLiteral("q") && side != QStringLiteral("a")) || slot < 0) {
+        return false;
+    }
+    if (answerSide) {
+        *answerSide = side == QStringLiteral("a");
+    }
+    if (index) {
+        *index = slot;
+    }
+    return true;
 }

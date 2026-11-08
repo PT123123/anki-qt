@@ -1,6 +1,7 @@
 #include "browser.h"
 
 #include "anki_backend.h"
+#include "audio_player.h"
 #include "card_host.h"
 
 #include <QColor>
@@ -82,7 +83,21 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
         showPreview(!m_showingAnswer);
     });
 
+    m_audio = new AudioPlayer(this);
+    m_audio->setBackend(backend);
+
     m_card = new CardHost(this);
+    connect(m_card, &CardHost::webMessageReceived, this, [this](const QString &json) {
+        bool answerSide = false;
+        int index = -1;
+        if (!decodeCardAudioMessage(json, &answerSide, &index)) {
+            return;
+        }
+        const ExtractedAvTags &face = answerSide ? m_answerAv : m_questionAv;
+        if (index >= 0 && index < face.tags.size()) {
+            m_audio->playTag(face.tags.at(index));
+        }
+    });
     m_flip = new QPushButton(QStringLiteral("显示答案"), this);
     m_flip->setVisible(false);
     connect(m_flip, &QPushButton::clicked, this, [this]() { showPreview(!m_showingAnswer); });
@@ -108,6 +123,7 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
 void BrowserView::setMediaDirectory(const QString &dir)
 {
     m_card->setMediaDirectory(dir);
+    m_audio->setMediaDirectory(dir);
 }
 
 void BrowserView::browse(const QString &query)
@@ -171,6 +187,9 @@ void BrowserView::onRowSelected()
     }
     m_currentCardId = m_ids.at(row);
     m_showingAnswer = false;
+    m_audio->stop();
+    m_questionAv = {};
+    m_answerAv = {};
 
     QString error;
     m_rendered = m_backend->renderExistingCard(m_currentCardId, true, &error);
@@ -178,6 +197,14 @@ void BrowserView::onRowSelected()
         QMessageBox::warning(this, QStringLiteral("预览"), error);
         return;
     }
+    // Same split as the reviewer: the shell plays, the page only draws buttons.
+    auto extract = [this](const QString &html, bool questionSide, ExtractedAvTags *out) {
+        QString avError;
+        *out = m_backend->extractAvTags(html, questionSide, &avError);
+        return avError.isEmpty() ? out->text : html;
+    };
+    m_questionText = extract(m_rendered.questionHtml, true, &m_questionAv);
+    m_answerText = extract(m_rendered.answerHtml, false, &m_answerAv);
     showPreview(false);
 }
 
@@ -189,7 +216,8 @@ void BrowserView::showPreview(bool showAnswer)
     m_showingAnswer = showAnswer;
     m_flip->setVisible(true);
     m_flip->setText(showAnswer ? QStringLiteral("显示问题") : QStringLiteral("显示答案"));
-    const QString body = showAnswer ? m_rendered.answerHtml : m_rendered.questionHtml;
+    m_audio->stop();
+    const QString body = showAnswer ? m_answerText : m_questionText;
     QString html = QStringLiteral("<!doctype html><html><head><meta charset=\"utf-8\">"
                                   "<base href=\"http://%1/\">")
                        .arg(mediaVirtualHost());
@@ -197,7 +225,8 @@ void BrowserView::showPreview(bool showAnswer)
         html += QStringLiteral("<style>") + m_rendered.css + QStringLiteral("</style>");
     }
     html += QStringLiteral("</head><body class=\"card\"><div id=\"qa\">") + body
-        + QStringLiteral("</div></body></html>");
+        + QStringLiteral("</div><script>") + cardAudioMarkersScript()
+        + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }
 
