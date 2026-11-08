@@ -176,13 +176,13 @@ C5 出的是**目录**，这一步把它变成能搬走的**归档**，并证明
 
 | 步 | 断言 | 实测（2026-11-08 14:01，发音切片出包后） |
 |---|---|---|
-| 命名 | `anki-qt-<git short>-<dirty 可选>-<yyyyMMdd-HHmm>.zip` | `anki-qt-8adc3f9-dirty-20261108-1401.zip`（commit `8adc3f9`，工作树 dirty） |
+| 命名 | `anki-qt-<git short>-<dirty 可选>-<yyyyMMdd-HHmm>.zip` | `anki-qt-6282f8b-dirty-20261108-1404.zip`（commit `6282f8b`；dirty 来自另一位 agent 在共享树里未提交的 `docs/native-card-render/TASKS.md`） |
 | 打包 | 整个目录进压缩包根 `anki-qt/`（解开不散落一地 DLL） | **37.6 MB**（92.7 MB → 37.6 MB；上次无多媒体时 29.0 MB） |
 | 校验和 | 同目录写 `<zip>.sha256` | `4B52D3E209B7915C…353693` |
 | 完整性 | 解到 `%TEMP%` 后**逐文件 SHA-256 对账**，文件数也要相等 | **40 个文件**全部一致，解出 92.7 MB |
 | 够用性 | 从**解压出来的那份**跑 `anki-qt-smoke.exe`（PATH 摘掉 Qt bin） | `PASS`（含 `multimedia ok (status 2)`） |
-| 装机 | 旧副本 `Move-Item` 到同级 `.quarantine-anki-qt-<ts>`（**不删**），再拷进 `-Target` | 2026-11-08 目标位为空、直接装 |
-| 装机后 | 从**安装位置**再跑一遍冒烟 + GUI 6 秒存活 | `smoke PASS` / `anki-qt.exe alive after 6s (pid 145272)` |
+| 装机 | 旧副本 `Move-Item` 到同级 `.quarantine-anki-qt-<ts>`（**不删**），再拷进 `-Target` | 14:01 目标位为空、直接装；14:05 提交后复装，旧副本移到 `.quarantine-anki-qt-20261108140515` |
+| 装机后 | 从**安装位置**再跑一遍冒烟 + GUI 6 秒存活 | `smoke PASS` / `anki-qt.exe alive after 6s (pid 152032)` |
 
 `-Target` 默认 `%LOCALAPPDATA%\Programs\anki-qt`；`just install -SkipInstall` 只归档 + 校验，不写任何目录。
 2026-11-08 用户点头 deploy，本轮**装进了默认位置**（`%LOCALAPPDATA%\Programs\anki-qt`）；
