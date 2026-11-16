@@ -103,6 +103,21 @@ check-lansync-store:
 check-lansync-pairing:
     {{devshell}} ctest --test-dir {{BUILD}} -R "lansync_pairing" --output-on-failure
 
+# Gate for the stats window slice (B12): real backend round-trip into graphs() /
+# card_stats(), plus hand-encoded wire fixtures for the retention decode.
+check-stats:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^stats$" --output-on-failure
+
+# Gate for the AnkiConnect local API (B15): real backend + real socket round-trips
+# over the JSON protocol (action subset, malformed input, legacy-version refusal).
+check-ankiconnect:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^ankiconnect$" --output-on-failure
+
+# Gate for the [[cardId]] wikilinks (B16): decoder/query pure functions, real-dll
+# backlink round-trip, and the link script inside a real WebView2 window.
+check-cardlink:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^cardlink$" --output-on-failure
+
 # Everything, including the windowed card gate
 check-all:
     {{devshell}} ctest --test-dir {{BUILD}} --output-on-failure

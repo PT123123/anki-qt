@@ -29,5 +29,6 @@ private:
     QComboBox *m_notetype = nullptr;
     QFormLayout *m_fieldsForm = nullptr;
     QList<QPlainTextEdit *> m_fieldEditors;
+    QPlainTextEdit *m_lastFocusedField = nullptr;
     QVector<qint64> m_notetypeIds;
 };

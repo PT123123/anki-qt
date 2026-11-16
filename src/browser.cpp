@@ -3,7 +3,11 @@
 #include "anki_backend.h"
 #include "audio_player.h"
 #include "card_host.h"
+#include "cardinfo.h"
+#include "cardlink.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QColor>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -90,17 +94,37 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     connect(m_card, &CardHost::webMessageReceived, this, [this](const QString &json) {
         bool answerSide = false;
         int index = -1;
-        if (!decodeCardAudioMessage(json, &answerSide, &index)) {
+        if (decodeCardAudioMessage(json, &answerSide, &index)) {
+            const ExtractedAvTags &face = answerSide ? m_answerAv : m_questionAv;
+            if (index >= 0 && index < face.tags.size()) {
+                m_audio->playTag(face.tags.at(index));
+            }
             return;
         }
-        const ExtractedAvTags &face = answerSide ? m_answerAv : m_questionAv;
-        if (index >= 0 && index < face.tags.size()) {
-            m_audio->playTag(face.tags.at(index));
+        qint64 cardId = 0;
+        if (decodeCardLinkMessage(json, &cardId)) {
+            CardInfoDialog dialog(m_backend, cardId, this);
+            dialog.exec();
         }
     });
     m_flip = new QPushButton(QStringLiteral("显示答案"), this);
     m_flip->setVisible(false);
     connect(m_flip, &QPushButton::clicked, this, [this]() { showPreview(!m_showingAnswer); });
+    m_info = new QPushButton(QStringLiteral("卡片信息…"), this);
+    m_info->setVisible(false);
+    connect(m_info, &QPushButton::clicked, this, [this]() {
+        if (m_currentCardId > 0) {
+            CardInfoDialog dialog(m_backend, m_currentCardId, this);
+            dialog.exec();
+        }
+    });
+    m_copyLink = new QPushButton(QStringLiteral("复制卡片链接"), this);
+    m_copyLink->setVisible(false);
+    connect(m_copyLink, &QPushButton::clicked, this, [this]() {
+        if (m_currentCardId > 0) {
+            QApplication::clipboard()->setText(cardLinkText(m_currentCardId));
+        }
+    });
 
     auto *split = new QSplitter(Qt::Vertical, this);
     split->addWidget(m_table);
@@ -108,7 +132,13 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     auto *previewLayout = new QVBoxLayout(previewPane);
     previewLayout->setContentsMargins(0, 0, 0, 0);
     previewLayout->setSpacing(0);
-    previewLayout->addWidget(m_flip);
+    auto *previewButtons = new QHBoxLayout;
+    previewButtons->setContentsMargins(0, 0, 0, 0);
+    previewButtons->addStretch(1);
+    previewButtons->addWidget(m_copyLink);
+    previewButtons->addWidget(m_info);
+    previewButtons->addWidget(m_flip);
+    previewLayout->addLayout(previewButtons);
     previewLayout->addWidget(m_card, 1);
     split->addWidget(previewPane);
     split->setStretchFactor(0, 3);
@@ -157,6 +187,8 @@ void BrowserView::runSearch()
     m_currentCardId = 0;
     m_showingAnswer = false;
     m_flip->setVisible(false);
+    m_info->setVisible(false);
+    m_copyLink->setVisible(false);
     m_card->setHtml(QStringLiteral(
         "<!doctype html><meta charset=\"utf-8\"><body style=\"color:#888;font-family:"
         "'Microsoft YaHei',sans-serif;margin:12px\">从上方选择一张卡片预览。</body>"));
@@ -215,6 +247,8 @@ void BrowserView::showPreview(bool showAnswer)
     }
     m_showingAnswer = showAnswer;
     m_flip->setVisible(true);
+    m_info->setVisible(true);
+    m_copyLink->setVisible(true);
     m_flip->setText(showAnswer ? QStringLiteral("显示问题") : QStringLiteral("显示答案"));
     m_audio->stop();
     const QString body = showAnswer ? m_answerText : m_questionText;
@@ -225,7 +259,7 @@ void BrowserView::showPreview(bool showAnswer)
         html += QStringLiteral("<style>") + m_rendered.css + QStringLiteral("</style>");
     }
     html += QStringLiteral("</head><body class=\"card\"><div id=\"qa\">") + body
-        + QStringLiteral("</div><script>") + cardAudioMarkersScript()
+        + QStringLiteral("</div><script>") + cardAudioMarkersScript() + cardLinkMarkersScript()
         + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }

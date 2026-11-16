@@ -826,6 +826,106 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 未做：句尾/整句 TTS 的 `other_args` 透传（目前只发空）、视频 AVTag（`sound_or_video` 只处理 sound 一侧，
   卡片里没有视频素材）、真机上「无语音」时的语音选择界面（现在只报不可用）。
 
+#### B12 · 统计窗口（Review Heatmap + True Retention 插件移植；知名 Anki 插件移植系列，2026-11-16）
+- 状态：🟢 代码完成·待验证（2026-11-16，ZCode agent。`stats` 门 5 槽全绿、`just verify` 12/12 门 +
+  布局核 10+3+1；剩真窗口手点：统计按钮 → 热力图/保持率表渲染、按年切换、hover）
+- 认领者：ZCode agent
+- 认领时间：2026-11-16（UTC+8）
+- 独占文件：`src/stats_codec.{h,cpp}` + `src/stats.{h,cpp}` + `tests/tst_stats.cpp`（新文件）
+- 共享文件：`src/api.h` + `backend/src/api.rs`（stats(43) 常量，tst_api_index 已补对账行）、
+  `src/anki_backend.{h,cpp}`（statsGraphs/cardStats 门面）、`src/main.cpp`（「统计」按钮）、
+  `CMakeLists.txt`（anki_core 加 stats_codec.cpp；exe 加 stats.cpp；末尾追加 `stats` 门）、
+  `justfile`（追加 `check-stats`）
+- 协议（已核实 `proto/anki/stats.proto` + `rslib/src/stats/graphs/*`）：`graphs`=43/2
+  （GraphsRequest{search=1, days=2}，days=0 即全量 revlog；GraphsResponse.reviews.count 的键是
+  **相对当前调度日**的天数（0=今天，负=过去；reviews.rs），true_retention=15、today=4、
+  rollover_hour=10、fsrs=13）；`card_stats`=43/0（CardStatsResponse：added/first_review/due_date/
+  interval/ease(‰)/reviews/lapses/average_secs/total_secs/memory_state/retrievability/revlog）；
+  `get_review_logs`=43/1（本刀只加常量，未消费）。
+- **口径事实**（写测试用）：today.answer_count 含 learning 档（today.rs）；True Retention 只数
+  kind=Review 或上一间隔≥1 天的回答（retention.rs），所以**新卡首答不进保持率表**。
+- 完成标准：统计窗口（热力图按年切换 + sqrt 蓝阶 + hover 日期；保持率表 今天/昨天/本周/本月/今年/全部
+  × 年轻/成熟/合计）+ `stats` 门绿 + `just verify` 全绿；真窗口手点另记。
+
+#### B13 · 复习底栏增强（Advanced Review Bottom Bar 移植；2026-11-16）
+- 状态：🟢 代码完成·待验证（2026-11-16，ZCode agent。tst_backend `buryRoundTrip` 钉埋卡往返
+  （实测 bury_or_suspend_cards(BURY) 记 **SchedBuried(-2)**，非复习器的 UserBuried(-3)）；verify 13/13）
+- 认领者：ZCode agent
+- 认领时间：2026-11-16（UTC+8）
+- 落在：`src/reviewer.{h,cpp}`（meta 行新增 `reviewCardInfo` 标签——当前卡 间隔/难易度/复习次数，
+  cardStats(43/0) 每卡一次；更多菜单加 埋卡 + 卡片信息…）、`src/sched_codec.{h,cpp}`
+  （encodeBuryCard/encodeCardIdList/encodeBuryCardList）、`src/anki_backend.{h,cpp}`（buryCard/suspendCards/
+  unsuspendCards/buryCards）、`tests/tst_backend.cpp`（buryRoundTrip 槽）
+- **注意**：答案按钮的下档间隔预览 B4 早就有了（`schedulingIntervalLabel`），本刀不重复。
+
+#### B14 · 复习中卡片信息（Card Info during Review 移植；2026-11-16）
+- 状态：🟢 代码完成·待验证（2026-11-16，ZCode agent。数据层由 `stats` 门 cardStats 往返覆盖
+  （对话框只是该 payload 的渲染器，不另立假门）；真窗口手点：浏览器「卡片信息…」按钮 → 摘要+复习历史表）
+- 认领者：ZCode agent
+- 认领时间：2026-11-16（UTC+8）
+- 独占文件：`src/cardinfo.{h,cpp}`（CardInfoDialog：QFormLayout 摘要 + 复习历史表，间隔格式走
+  `ankodec::intervalLabel` 共享助手）
+- 共享文件：`src/browser.{h,cpp}`（预览区「卡片信息…」按钮，随 m_flip 显隐）、
+  `src/reviewer.{h,cpp}`（更多菜单入口，随 B13）、`CMakeLists.txt`（exe + tst_window_e2e 源列表加 cardinfo.cpp）
+- 单位口径（已核实 rslib card.rs）：StatsRevlogEntry.time 是**秒**（millis revlog id 换算）、
+  interval/last_interval 是秒（learning=秒长、review=天×86400）、button_chosen 是 DB 惯例 1–4。
+
+#### B15 · AnkiConnect 本地 HTTP API（移植；2026-11-16）
+- 状态：🟢 代码完成·待验证（2026-11-16，ZCode agent。`ankiconnect` 门 7 槽全绿——真 dll+真 socket
+  往返（动作子集/畸形输入 200+error/旧版本拒绝/媒体落盘），verify **13/13** 门全绿；
+  剩真窗口手点：设置开关、Yomichan 连通）
+- 认领者：ZCode agent
+- 认领时间：2026-11-16（UTC+8）
+- 独占文件：`src/ankiconnect.{h,cpp}`（AnkiConnectServer：QTcpServer 127.0.0.1:8765，QJsonDocument
+  出入，CORS 头 + OPTIONS 预检，GET / 欢迎页）+ `tests/tst_ankiconnect.cpp`
+- 共享文件：`src/api.h`+`backend/src/api.rs`（search_notes=29/2、get_note=25/6、tags 45/1,7,8、
+  media 41/2 六个新常量，tst_api_index 对账行已补）、`src/sched_codec.{h,cpp}`（CardFullData/
+  NoteData/encodeNoteIdsAndTags/encodeAddMediaFile/encodeNoteId/decodeStringList）、
+  `src/anki_backend.{h,cpp}`（addNote 返回值改 qint64=noteId（AddNoteResponse{note_id=2} 与
+  OpChangesWithId 同 wire 形状）+ searchNotes/note/cardFull/allTags/addNoteTags/removeNoteTags/
+  storeMediaFile/批量 suspend/unsuspend/bury）、`src/settings.{h,cpp}`（api/ankiConnectEnabled 默认开、
+  api/ankiConnectPort 默认 8765）、`src/main.cpp`（startAnkiConnectServer：启动即起、设置接受后重启、
+  失败只进状态栏）、`CMakeLists.txt`/`justfile`（`ankiconnect` 门）
+- 动作子集（24 个）：version/requestPermission/deckNames(AndIds)/modelNames(AndIds)/modelFieldNames/
+  modelFields/findCards/findNotes/cardsInfo/notesInfo/addNote/addNotes/addTags/removeTags/getTags/
+  suspend/unsuspend/bury/getEaseOfCards/cardsToNotes/storeMediaFile + sync（明确报不支持）；
+  version>6 或 <6 都拒绝；仅监听 127.0.0.1。
+- **测试踩坑记录**（写下来给后来者）：① prost 编 map entry 时 key=0 整个省略——真实
+  GraphsResponse 的 day-0 桶没有 key 字段，解码器必须把缺 key 当 0；② QTest 的 socket 等待循环
+  不能在 connectToHost 完成前用 `state != ConnectedState` 判退出（第一轮就 break，全程 0 字节）；
+  ③ `Connection: close` 的正常收尾会带 RemoteHostClosedError，当成 abort 会跳过最后一次
+  bodyComplete；④ **测试的 collectionDir() 辅助函数别调两次**——它带着 removeRecursively()，
+  第二次调用会把刚写进去的 media 文件夹连同后端正开着的收集一起清（open 文件因 sharing violation
+  幸存，所以现场看起来是「媒体写丢了」）。
+- **2026-11-16 真程序只读冒烟**（Qoder agent）：`out/build/anki-qt.exe`（Qt bin 进 PATH）起真库，
+  `curl 127.0.0.1:8765` 实测 `version`→`{"error":null,"result":6}`、`deckNames` 回真实牌组列表、
+  `findCards deck:Bank` 回真实卡 id 列表、未知动作回 `unsupported action: noSuchAction` 错误信封；
+  跑完按 PID 收尾。写动作与设置开关仍只由 `ankiconnect` 门覆盖，Yomichan 实际连通未验。
+
+#### B16 · 双链（[[卡片id]] wikilink；2026-11-16）
+- 状态：✅ 已完成并验证（2026-11-16，Qoder agent）
+- 认领者：Qoder agent
+- 认领时间：2026-11-16（UTC+8）
+- 设计：字段原文存 `[[卡片id]]`（纯数字；`[[id|别名]]` 可选），**渲染期**由卡面脚本换成
+  `<a class="qt-cardlink">`，点击 postMessage `{type:'anki-cardlink',cardId}` → 宿主开
+  CardInfoDialog。不碰 rslib/DB/字段原文。快捷操作：复习更多菜单与浏览器「复制卡片链接」
+  （剪贴板 `[[id]]`）；CardInfoDialog 加「回链」区（`searchNotes("re:\"\\[\\[id(\\|[^\\]]*)?\\]\\]\"")`
+  → `searchCards("nid:…")`，点击跳该卡信息）；AddNoteDialog 加「插入卡片链接…」搜索对话框。
+  安卓端对应改造在 anki-droid（现有 [[标题]] wikilink 保留，数字 id 优先判为卡片链接）。
+- 独占文件：`src/cardlink.{h,cpp}`（新：消息解码+回链查询纯逻辑）、`tests/tst_cardlink.cpp`（新门）
+- 共享文件（改前已在此登记）：`src/card_host.{h,cpp}`（链接脚本+decode）、`src/reviewer.cpp`
+  （注入+菜单+点击）、`src/browser.cpp`（预览注入+复制链接+点击）、`src/cardinfo.{h,cpp}`（回链区）、
+  `src/editor.{h,cpp}`（插入链接）、`CMakeLists.txt`/`justfile`（新门）
+- 完成标准：`cardlink` 门绿 + `just verify` 全绿 + docs 同步。
+- 实测（2026-11-16）：`cardlink` 门 **9/9**（junitxml：tests=9 failures=0 errors=0 skipped=0），
+  含真 WebView2 里 64 位 id（1793887430884）DOM→点击→postMessage→解码全链路、真后端回链往返
+  （plain/别名命中、更长 id 与自笔记排除、无人引用的卡回链为空）。`just verify`：探针 PASS、
+  **14/14** CTest 门全绿（106s）、native-layout 全绿。
+  红灯记录（门两次抓住真缺陷，非夹具问题）：①`re:` 值未加引号时 `( ) |` 被搜索解析器当运算符，
+  rslib 正则解析报错 → 值必须整体加引号（`re:"…"`，unescape_quotes 只转 `\"`，反斜杠保留）；
+  ②测试里 `"[[%19]]".arg(id)` 的 `%19` 被 QString::arg 当成 19 号占位符整体替换，
+  「更长 id」控制臂变成了第三条 plain 链接（3≠2）→ 显式拼接 id+9。
+
 ### C · 工程 / 质量
 #### C1 · anki-qt git 化 + .gitignore
 - 状态：✅ 已完成并验证（2026-11-05，Buddy）

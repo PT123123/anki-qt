@@ -8,6 +8,7 @@
 #include "deck_codec.h"
 #include "deckoptions.h"
 #include "sched_codec.h"
+#include "stats_codec.h"
 
 /// Loads anki_cxx.dll and talks to the Rust core over the protobuf service
 /// surface. Buffers handed back by the DLL stay in the DLL's own CRT heap (it
@@ -55,7 +56,8 @@ public:
 
     qint64 defaultNotetypeId(QString *error);
     /// Creates the note through new_note (backend-canonical guid) + add_note.
-    bool addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error);
+    /// Returns the new note id, or -1 on failure (duplicate/missing deck).
+    qint64 addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error);
 
     /// Reviewer operations (A4 batch 2). undoStatus returns the localized name
     /// of the undoable operation, empty when there is none. cardState exposes
@@ -66,7 +68,22 @@ public:
     bool setFlag(qint64 cardId, uint32_t flag, QString *error);
     bool suspendCard(qint64 cardId, QString *error);
     bool unsuspendCard(qint64 cardId, QString *error);
+    bool buryCard(qint64 cardId, QString *error);
     CardState cardState(qint64 cardId, QString *error);
+
+    /// AnkiConnect bridge (B15). Batch forms of the suspend/bury operations
+    /// plus the read-side payloads the JSON actions map onto.
+    bool suspendCards(const QVector<qint64> &cardIds, QString *error);
+    bool unsuspendCards(const QVector<qint64> &cardIds, QString *error);
+    bool buryCards(const QVector<qint64> &cardIds, QString *error);
+    CardFullData cardFull(qint64 cardId, QString *error);
+    NoteData note(qint64 noteId, QString *error);
+    QVector<qint64> searchNotes(const QString &query, QString *error);
+    QStringList allTags(QString *error);
+    bool addNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error);
+    bool removeNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error);
+    /// Stores bytes under the desired media name; returns the stored basename.
+    QString storeMediaFile(const QString &name, const QByteArray &data, QString *error);
 
     /// Import/export (B10). importApkg runs a potentially long import on the
     /// calling thread; poll latestProgress from another thread for the
@@ -94,6 +111,12 @@ public:
     /// Adding cards (B5): notetype list + per-notetype field names.
     QVector<NotetypeName> notetypeNames(QString *error);
     QStringList notetypeFieldNames(qint64 notetypeId, QString *error);
+
+    /// Statistics (B12, Review-Heatmap / True-Retention ports). days=0 gathers
+    /// the whole revlog; GraphsData.reviews keys are relative to the current
+    /// scheduling day (0 = today, negative = past).
+    GraphsData statsGraphs(const QString &search, uint32_t days, QString *error);
+    CardStatsData cardStats(qint64 cardId, QString *error);
 
     /// Raw service call. False leaves a message in *error when the backend
     /// supplied one; an empty *output with true means "no reply body".

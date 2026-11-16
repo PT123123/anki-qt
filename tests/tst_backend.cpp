@@ -66,6 +66,7 @@ private slots:
     void browserSearchAndRows();
     void deckConfigRoundTrip();
     void notetypeNamesAndFields();
+    void buryRoundTrip();
     void ttsSynthesizesWavThroughTheRealBackend();
 };
 
@@ -161,6 +162,59 @@ void TestBackend::removeDeckRoundTrips()
     backend.shutdown();
 }
 
+// B13 · bury_or_suspend_cards with mode BURY: the card must leave today's
+// queue entirely and come back as a new card after restore_buried_and_suspended_cards.
+void TestBackend::buryRoundTrip()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), qPrintable(QStringLiteral("backend dll not built: %1").arg(dll)));
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+
+    const QString dir = collectionDir();
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"),
+                           &error), qPrintable(error));
+
+    const QString probeName = QString::fromUtf8(kProbeDeck);
+    const qint64 deckId = backend.addDeck(probeName, &error);
+    QVERIFY2(deckId > 0, qPrintable(error.isEmpty() ? QStringLiteral("addDeck returned %1").arg(deckId) : error));
+    const qint64 notetypeId = backend.defaultNotetypeId(&error);
+    QVERIFY2(notetypeId > 0, qPrintable(error));
+    QVERIFY2(backend.addNote(notetypeId, deckId,
+                             {QStringLiteral("埋卡探针正面"), QStringLiteral("埋卡探针背面")},
+                             &error) > 0,
+             qPrintable(error));
+    QVERIFY2(backend.setCurrentDeck(deckId, &error), qPrintable(error));
+
+    const QueuedCards queued = backend.getQueuedCards(1, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(queued.cards.size(), 1);
+    const qint64 cardId = queued.cards.first().cardId;
+
+    QVERIFY2(backend.buryCard(cardId, &error), qPrintable(error));
+    const CardState buried = backend.cardState(cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    // Measured against this build: the bury_or_suspend_cards service records
+    // SchedBuried(-2), not the reviewer's UserBuried(-3); either way the card
+    // is out of today's queue and restore brings it back.
+    QCOMPARE(buried.queue, -2);
+
+    const QueuedCards afterBury = backend.getQueuedCards(1, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(afterBury.cards.size(), 0);
+
+    QVERIFY2(backend.unsuspendCard(cardId, &error), qPrintable(error)); // restore_buried…
+    const CardState restored = backend.cardState(cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(restored.queue, 0); // new again
+
+    backend.shutdown();
+}
+
 // Full study loop against the real DLL: new_note -> add_note -> set_current_deck
 // -> get_queued_cards -> render_existing_card -> answer_card -> queue drains.
 void TestBackend::schedulerAndRenderRoundTrip()
@@ -187,7 +241,7 @@ void TestBackend::schedulerAndRenderRoundTrip()
 
     QVERIFY2(backend.addNote(notetypeId, deckId,
                              {QStringLiteral("cppqt6 正面内容"), QStringLiteral("cppqt6 背面内容")},
-                             &error),
+                             &error) > 0,
              qPrintable(error));
 
     QVERIFY2(backend.setCurrentDeck(deckId, &error), qPrintable(error));
@@ -286,7 +340,7 @@ void TestBackend::apkgExportImportRoundTrip()
     QVERIFY2(notetypeId > 0, qPrintable(error));
     QVERIFY2(backend.addNote(notetypeId, deckId,
                              {QStringLiteral("cppqt6 导出正面"), QStringLiteral("cppqt6 导出背面")},
-                             &error),
+                             &error) > 0,
              qPrintable(error));
 
     const QString apkgPath = QDir::tempPath() + QStringLiteral("/anki-qt-test-export.apkg");
@@ -364,7 +418,7 @@ void TestBackend::browserSearchAndRows()
     QVERIFY2(notetypeId > 0, qPrintable(error));
     QVERIFY2(backend.addNote(notetypeId, deckId,
                              {QStringLiteral("cppqt6 浏览正面"), QStringLiteral("cppqt6 浏览背面")},
-                             &error),
+                             &error) > 0,
              qPrintable(error));
 
     // browser_row_for_id rejects requests until the column set is installed.

@@ -21,11 +21,13 @@
 #include <QWidget>
 
 #include "anki_backend.h"
+#include "ankiconnect.h"
 #include "browser.h"
 #include "deckoptions.h"
 #include "editor.h"
 #include "reviewer.h"
 #include "settings.h"
+#include "stats.h"
 
 #include <memory>
 #include <thread>
@@ -275,6 +277,10 @@ public:
         m_deckOptions = new QPushButton(QStringLiteral("牌组选项…"), detailPanel);
         m_deckOptions->setObjectName(QStringLiteral("secondary"));
         m_deckOptions->setCursor(Qt::PointingHandCursor);
+        m_stats = new QPushButton(QStringLiteral("统计"), detailPanel);
+        m_stats->setObjectName(QStringLiteral("secondary"));
+        m_stats->setCursor(Qt::PointingHandCursor);
+        m_stats->setToolTip(QStringLiteral("复习热力图与真实保持率（整库统计）"));
         m_delete = new QPushButton(QStringLiteral("删除牌组"), detailPanel);
         m_delete->setObjectName(QStringLiteral("danger"));
         m_delete->setCursor(Qt::PointingHandCursor);
@@ -282,6 +288,7 @@ public:
         actions->addWidget(m_addNote);
         actions->addWidget(m_browse);
         actions->addWidget(m_deckOptions);
+        actions->addWidget(m_stats);
         actions->addStretch(1);
         actions->addWidget(m_delete);
         detailLayout->addLayout(actions);
@@ -314,6 +321,10 @@ public:
         });
         connect(m_startReview, &QPushButton::clicked, this, &MainWindow::startSelectedDeck);
         connect(m_deckOptions, &QPushButton::clicked, this, &MainWindow::showDeckOptions);
+        connect(m_stats, &QPushButton::clicked, this, [this]() {
+            StatsDialog dialog(m_backend, QString(), this);
+            dialog.exec();
+        });
         connect(m_delete, &QPushButton::clicked, this, &MainWindow::deleteCurrentDeck);
         connect(m_browse, &QPushButton::clicked, this, [this]() {
             m_stack->setCurrentWidget(m_browser);
@@ -323,6 +334,7 @@ public:
             SettingsDialog dialog(this);
             dialog.exec();
             browserPage->setStyleSheet(deckPageStyleSheet());
+            startAnkiConnectServer(); // picks up enable/port changes at once
         });
         connect(m_browser, &BrowserView::finished, this, [this]() {
             m_stack->setCurrentIndex(0);
@@ -353,9 +365,38 @@ public:
         });
 
         refresh();
+        startAnkiConnectServer();
     }
 
 private:
+    /// B15 · AnkiConnect local API. Restarts itself from the current settings
+    /// (app startup and after every settings-accept); a listen failure only
+    /// surfaces as a status-bar notice, it never blocks the app.
+    void startAnkiConnectServer()
+    {
+        if (m_ankiConnect) {
+            m_ankiConnect->stop();
+            m_ankiConnect->deleteLater();
+            m_ankiConnect = nullptr;
+        }
+        if (!SettingsDialog::ankiConnectEnabled()) {
+            statusBar()->showMessage(QStringLiteral("AnkiConnect 已关闭"), 4000);
+            return;
+        }
+        m_ankiConnect = new AnkiConnectServer(m_backend,
+                                              static_cast<quint16>(SettingsDialog::ankiConnectPort()),
+                                              this);
+        QString error;
+        if (!m_ankiConnect->start(&error)) {
+            statusBar()->showMessage(error, 8000);
+            m_ankiConnect->deleteLater();
+            m_ankiConnect = nullptr;
+            return;
+        }
+        statusBar()->showMessage(
+            QStringLiteral("AnkiConnect：127.0.0.1:%1").arg(m_ankiConnect->port()), 4000);
+    }
+
     qint64 selectedDeckId() const
     {
         QListWidgetItem *item = m_decks->currentItem();
@@ -694,9 +735,11 @@ private:
     QPushButton *m_settings = nullptr;
     QPushButton *m_startReview = nullptr;
     QPushButton *m_deckOptions = nullptr;
+    QPushButton *m_stats = nullptr;
     QPushButton *m_delete = nullptr;
     QTimer *m_progressTimer = nullptr;
     QProgressDialog *m_progressDialog = nullptr;
+    AnkiConnectServer *m_ankiConnect = nullptr;
     std::thread m_jobThread;
 };
 

@@ -221,23 +221,28 @@ qint64 AnkiBackend::defaultNotetypeId(QString *error)
     return ankodec::decodeDefaultNotetypeId(reply, error);
 }
 
-bool AnkiBackend::addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error)
+qint64 AnkiBackend::addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error)
 {
     // new_note returns a Note with backend-canonical guid/mtime; add_note
-    // assigns id and usn.
+    // assigns id and usn and answers AddNoteResponse{changes=1, note_id=2} —
+    // the same wire shape as OpChangesWithId (changes=1, id=2).
     const QByteArray newNoteRequest = ankodec::encodeNewNote(notetypeId);
     QByteArray reply;
     if (!run(ankiapi::kServiceNotes, ankiapi::kNotesNewNote, newNoteRequest, &reply, error)) {
-        return false;
+        return -1;
     }
     NoteTemplate note = ankodec::decodeNoteTemplate(reply, error);
     if (!error->isEmpty()) {
-        return false;
+        return -1;
     }
     note.notetypeId = notetypeId;
     const QByteArray request = ankodec::encodeAddNote(note, deckId, fields);
-    QByteArray ignored;
-    return run(ankiapi::kServiceNotes, ankiapi::kNotesAdd, request, &ignored, error);
+    QByteArray addReply;
+    if (!run(ankiapi::kServiceNotes, ankiapi::kNotesAdd, request, &addReply, error)) {
+        return -1;
+    }
+    const qint64 noteId = ankodec::decodeOpChangesWithId(addReply, error);
+    return noteId > 0 ? noteId : -1;
 }
 
 QString AnkiBackend::undoStatus(QString *error)
@@ -311,6 +316,15 @@ bool AnkiBackend::unsuspendCard(qint64 cardId, QString *error)
     return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerRestoreBuried, request, &ignored, error);
 }
 
+bool AnkiBackend::buryCard(qint64 cardId, QString *error)
+{
+    // bury_or_suspend_cards with mode BURY; the card leaves today's queue and
+    // comes back tomorrow (or via restore_buried_and_suspended_cards).
+    const QByteArray request = ankodec::encodeBuryCard(cardId);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerBuryOrSuspend, request, &ignored, error);
+}
+
 CardState AnkiBackend::cardState(qint64 cardId, QString *error)
 {
     const QByteArray request = ankodec::encodeCardIds(cardId);
@@ -319,6 +333,107 @@ CardState AnkiBackend::cardState(qint64 cardId, QString *error)
         return {};
     }
     return ankodec::decodeCardState(reply, error);
+}
+
+bool AnkiBackend::suspendCards(const QVector<qint64> &cardIds, QString *error)
+{
+    const QByteArray request = ankodec::encodeCardIdList(cardIds);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerBuryOrSuspend, request, &ignored, error);
+}
+
+bool AnkiBackend::unsuspendCards(const QVector<qint64> &cardIds, QString *error)
+{
+    const QByteArray request = ankodec::encodeCardIdList(cardIds);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerRestoreBuried, request, &ignored, error);
+}
+
+bool AnkiBackend::buryCards(const QVector<qint64> &cardIds, QString *error)
+{
+    const QByteArray request = ankodec::encodeBuryCardList(cardIds);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerBuryOrSuspend, request, &ignored, error);
+}
+
+CardFullData AnkiBackend::cardFull(qint64 cardId, QString *error)
+{
+    const QByteArray request = ankodec::encodeCardIds(cardId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCards, ankiapi::kCardsGet, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeCardFull(reply, error);
+}
+
+NoteData AnkiBackend::note(qint64 noteId, QString *error)
+{
+    const QByteArray request = ankodec::encodeNoteId(noteId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotes, ankiapi::kNotesGet, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeNoteData(reply, error);
+}
+
+QVector<qint64> AnkiBackend::searchNotes(const QString &query, QString *error)
+{
+    const QByteArray request = ankodec::encodeSearchRequest(query);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceSearch, ankiapi::kSearchNotes, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeSearchIds(reply, error);
+}
+
+QStringList AnkiBackend::allTags(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceTags, ankiapi::kTagsAll, {}, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeStringList(reply, error);
+}
+
+bool AnkiBackend::addNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error)
+{
+    const QByteArray request = ankodec::encodeNoteIdsAndTags(noteIds, tags);
+    QByteArray ignored;
+    return run(ankiapi::kServiceTags, ankiapi::kTagsAddNote, request, &ignored, error);
+}
+
+bool AnkiBackend::removeNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error)
+{
+    const QByteArray request = ankodec::encodeNoteIdsAndTags(noteIds, tags);
+    QByteArray ignored;
+    return run(ankiapi::kServiceTags, ankiapi::kTagsRemoveNote, request, &ignored, error);
+}
+
+QString AnkiBackend::storeMediaFile(const QString &name, const QByteArray &data, QString *error)
+{
+    const QByteArray request = ankodec::encodeAddMediaFile(name, data);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceMedia, ankiapi::kMediaAddFile, request, &reply, error)) {
+        return {};
+    }
+    // generic.String { string val = 1; }
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            break;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            if (const auto text = reader.readLengthDelimited()) {
+                return QString::fromUtf8(*text);
+            }
+            break;
+        }
+        if (!reader.skip(tag->second)) {
+            break;
+        }
+    }
+    return {};
 }
 
 QByteArray AnkiBackend::importApkgPresets(QString *error)
@@ -432,4 +547,25 @@ QStringList AnkiBackend::notetypeFieldNames(qint64 notetypeId, QString *error)
         return {};
     }
     return ankodec::decodeNotetypeFieldNames(reply, error);
+}
+
+GraphsData AnkiBackend::statsGraphs(const QString &search, uint32_t days, QString *error)
+{
+    const QByteArray request = ankodec::encodeGraphsRequest(search, days);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceStats, ankiapi::kStatsGraphs, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeGraphsData(reply, error);
+}
+
+CardStatsData AnkiBackend::cardStats(qint64 cardId, QString *error)
+{
+    // cards.CardId { int64 cid = 1; } — same wire shape as the CardIds helper.
+    const QByteArray request = ankodec::encodeCardIds(cardId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceStats, ankiapi::kStatsCardStats, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeCardStats(reply, error);
 }

@@ -502,6 +502,93 @@ QByteArray encodeSetFlag(qint64 cardId, uint32_t flag)
     return out;
 }
 
+QByteArray encodeBuryCard(qint64 cardId)
+{
+    // BuryOrSuspendCardsRequest: card_ids(1) + mode BURY(3) = 1; SUSPEND(0)
+    // stays elided, which is what encodeCardIds alone produces.
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, cardId);
+    ankiwire::appendTag(out, 3, 0);
+    ankiwire::appendVarint(out, 1);
+    return out;
+}
+
+QByteArray encodeCardIdList(const QVector<qint64> &cardIds)
+{
+    // BuryOrSuspendCardsRequest with mode SUSPEND elided; also CardIds (same
+    // wire shape) for restore_buried_and_suspended_cards.
+    QByteArray out;
+    for (const qint64 id : cardIds) {
+        ankiwire::appendInt64(out, 1, id);
+    }
+    return out;
+}
+
+QByteArray encodeBuryCardList(const QVector<qint64> &cardIds)
+{
+    QByteArray out;
+    for (const qint64 id : cardIds) {
+        ankiwire::appendInt64(out, 1, id);
+    }
+    ankiwire::appendTag(out, 3, 0);
+    ankiwire::appendVarint(out, 1); // Mode BURY
+    return out;
+}
+
+QByteArray encodeNoteIdsAndTags(const QVector<qint64> &noteIds, const QString &tags)
+{
+    QByteArray out;
+    for (const qint64 id : noteIds) {
+        ankiwire::appendInt64(out, 1, id);
+    }
+    ankiwire::appendString(out, 2, tags);
+    return out;
+}
+
+QByteArray encodeAddMediaFile(const QString &name, const QByteArray &data)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, name);
+    if (!data.isEmpty()) {
+        ankiwire::appendTag(out, 2, 2);
+        ankiwire::appendVarint(out, static_cast<quint64>(data.size()));
+        out.append(data);
+    }
+    return out;
+}
+
+QByteArray encodeNoteId(qint64 noteId)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, noteId);
+    return out;
+}
+
+QStringList decodeStringList(const QByteArray &reply, QString *error)
+{
+    QStringList out;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, QStringLiteral("StringList 截断"));
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, QStringLiteral("StringList 字符串截断"));
+                return {};
+            }
+            out << QString::fromUtf8(*value);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    return out;
+}
+
 CardState decodeCardState(const QByteArray &reply, QString *error)
 {
     CardState state;
@@ -532,6 +619,99 @@ CardState decodeCardState(const QByteArray &reply, QString *error)
     }
     fail(error, QString());
     return state;
+}
+
+CardFullData decodeCardFull(const QByteArray &reply, QString *error)
+{
+    CardFullData card;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            switch (tag->first) {
+            case 1: card.cardId = static_cast<qint64>(*value); break;
+            case 2: card.noteId = static_cast<qint64>(*value); break;
+            case 3: card.deckId = static_cast<qint64>(*value); break;
+            case 4: card.templateOrd = static_cast<uint32_t>(*value); break;
+            case 7: card.ctype = static_cast<uint32_t>(*value); break;
+            case 8: {
+                // sint32 zigzag
+                const quint32 zigzag = static_cast<quint32>(*value);
+                card.queue = static_cast<qint32>((zigzag >> 1) ^ (~(zigzag & 1) + 1));
+                break;
+            }
+            case 9: {
+                const quint32 zigzag = static_cast<quint32>(*value);
+                card.due = static_cast<qint32>((zigzag >> 1) ^ (~(zigzag & 1) + 1));
+                break;
+            }
+            case 10: card.intervalDays = static_cast<uint32_t>(*value); break;
+            case 11: card.easePermill = static_cast<uint32_t>(*value); break;
+            case 12: card.reps = static_cast<uint32_t>(*value); break;
+            case 13: card.lapses = static_cast<uint32_t>(*value); break;
+            case 17: card.flags = static_cast<uint32_t>(*value); break;
+            default: break;
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return card;
+}
+
+NoteData decodeNoteData(const QByteArray &reply, QString *error)
+{
+    NoteData note;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            if (tag->first == 2) {
+                note.guid = QString::fromUtf8(*value);
+            } else if (tag->first == 6) {
+                note.tags << QString::fromUtf8(*value);
+            } else if (tag->first == 7) {
+                note.fields << QString::fromUtf8(*value);
+            }
+        } else if (tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            switch (tag->first) {
+            case 1: note.id = static_cast<qint64>(*value); break;
+            case 3: note.notetypeId = static_cast<qint64>(*value); break;
+            case 4: note.mtimeSecs = static_cast<uint32_t>(*value); break;
+            default: break;
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return note;
 }
 
 QString decodeUndoName(const QByteArray &reply, QString *error)

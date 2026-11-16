@@ -55,13 +55,19 @@ private:
     void undoLastAnswer();
     void refreshUndoAction();
     void toggleSuspend();
+    void buryCurrent();
+    void showCardInfo();
+    void copyCardLink();
+    void openCardLink(qint64 cardId);
     void setFlagOnCurrent(uint32_t flag);
     void updateTodayString();
+    void updateCardInfoLine();
 
     AnkiBackend *m_backend;
     AudioPlayer *m_audio = nullptr;
     CardHost *m_card = nullptr;
     QLabel *m_status = nullptr;
+    QLabel *m_cardInfo = nullptr;
     QLabel *m_audioHint = nullptr;
     QLabel *m_timerLabel = nullptr;
     QLabel *m_timerIcon = nullptr;

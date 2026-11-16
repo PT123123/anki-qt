@@ -1,7 +1,9 @@
 #include "editor.h"
 
 #include "anki_backend.h"
+#include "cardlink.h"
 
+#include <QApplication>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QMessageBox>
@@ -61,8 +63,8 @@ void AddNoteDialog::save()
     }
 
     QString error;
-    if (!m_backend->addNote(m_notetypeIds.at(notetypeIndex),
-                            m_deck->itemData(deckIndex).toLongLong(), fields, &error)) {
+    if (m_backend->addNote(m_notetypeIds.at(notetypeIndex),
+                           m_deck->itemData(deckIndex).toLongLong(), fields, &error) <= 0) {
         QMessageBox::warning(this, QStringLiteral("添加卡片"),
                              error.isEmpty() ? QStringLiteral("保存失败") : error);
         return;
@@ -103,6 +105,24 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
     form->addRow(QStringLiteral("牌组"), m_deck);
     form->addRow(QStringLiteral("笔记类型"), m_notetype);
     layout->addLayout(form);
+
+    auto *insertLink = new QPushButton(QStringLiteral("插入卡片链接…"), this);
+    insertLink->setToolTip(QStringLiteral("搜索一张已有卡片，把 [[卡片id]] 插进当前字段"));
+    connect(insertLink, &QPushButton::clicked, this, [this]() {
+        CardLinkPickerDialog picker(m_backend, this);
+        if (picker.exec() != QDialog::Accepted || picker.selectedCardId() <= 0) {
+            return;
+        }
+        // the field the user last edited (the picker dialog steals focus)
+        QPlainTextEdit *target = m_lastFocusedField;
+        if (!m_fieldEditors.contains(target)) {
+            target = m_fieldEditors.isEmpty() ? nullptr : m_fieldEditors.first();
+        }
+        if (target) {
+            target->insertPlainText(cardLinkText(picker.selectedCardId()));
+        }
+    });
+    layout->addWidget(insertLink);
     layout->addLayout(m_fieldsForm);
 
     auto *saveButton = new QPushButton(QStringLiteral("保存"), this);
@@ -110,5 +130,11 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
 
     connect(m_notetype, &QComboBox::currentIndexChanged, this, [this](int) { rebuildFields(); });
     connect(saveButton, &QPushButton::clicked, this, &AddNoteDialog::save);
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
+        auto *field = qobject_cast<QPlainTextEdit *>(now);
+        if (m_fieldEditors.contains(field)) {
+            m_lastFocusedField = field;
+        }
+    });
     rebuildFields();
 }

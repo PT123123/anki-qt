@@ -22,6 +22,7 @@ pub const IMPORT_EXPORT_EXPORT_APKG: u32 = 4;
 /// anki.search.BackendSearchService
 pub const SVC_SEARCH: u32 = 29;
 pub const SEARCH_CARDS: u32 = 1;
+pub const SEARCH_NOTES: u32 = 2;
 pub const BROWSER_ROW_FOR_ID: u32 = 7;
 pub const SET_ACTIVE_BROWSER_COLUMNS: u32 = 8;
 
@@ -67,3 +68,20 @@ pub const SVC_NOTES: u32 = 25;
 pub const NOTES_NEW_NOTE: u32 = 0;
 pub const NOTES_ADD: u32 = 1;
 pub const NOTES_DEFAULTS_FOR_ADDING: u32 = 3;
+pub const NOTES_GET: u32 = 6;
+
+/// anki.media.BackendMediaService
+pub const SVC_MEDIA: u32 = 41;
+pub const MEDIA_ADD_FILE: u32 = 2;
+
+/// anki.tags.BackendTagsService
+pub const SVC_TAGS: u32 = 45;
+pub const TAGS_ALL: u32 = 1;
+pub const TAGS_ADD_NOTE: u32 = 7;
+pub const TAGS_REMOVE_NOTE: u32 = 8;
+
+/// anki.stats.BackendStatsService
+pub const SVC_STATS: u32 = 43;
+pub const STATS_CARD_STATS: u32 = 0;
+pub const STATS_GET_REVIEW_LOGS: u32 = 1;
+pub const STATS_GRAPHS: u32 = 2;

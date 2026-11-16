@@ -3,8 +3,11 @@
 #include "anki_backend.h"
 #include "audio_player.h"
 #include "card_host.h"
+#include "cardinfo.h"
+#include "cardlink.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QDateTime>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
@@ -144,7 +147,7 @@ QString reviewerStyleSheet()
 QWidget#reviewTop { background: transparent; }
 QFrame#reviewDock { background: %2; border: 1px solid %3; border-radius: 14px; }
 QLabel#reviewTitle { color: %4; font-size: 14px; font-weight: 600; }
-QLabel#reviewStatus, QLabel#reviewTimer, QLabel#reviewAudio { color: %5; font-size: 13px; }
+QLabel#reviewStatus, QLabel#reviewTimer, QLabel#reviewAudio, QLabel#reviewCardInfo { color: %5; font-size: 13px; }
 QPushButton#reviewIcon { background: transparent; border: none; border-radius: 17px; padding: 0; }
 QPushButton#reviewIcon:hover { background: %6; }
 QPushButton#reviewIcon:pressed { background: %3; }
@@ -351,6 +354,11 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
         int index = -1;
         if (decodeCardAudioMessage(json, &answerSide, &index)) {
             playMarkedTag(answerSide, index);
+            return;
+        }
+        qint64 cardId = 0;
+        if (decodeCardLinkMessage(json, &cardId)) {
+            openCardLink(cardId);
         }
     });
     connect(m_card, &CardHost::failedToInitialize, this, [this](const QString &message) {
@@ -376,6 +384,13 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     m_status = new QLabel(meta);
     m_status->setObjectName(QStringLiteral("reviewStatus"));
     metaLayout->addWidget(m_status, 0, Qt::AlignLeft | Qt::AlignVCenter);
+
+    // Advanced-Review-Bottom-Bar port: the current card's interval/ease/review
+    // count, visible without opening the card info dialog (B13).
+    m_cardInfo = new QLabel(meta);
+    m_cardInfo->setObjectName(QStringLiteral("reviewCardInfo"));
+    m_cardInfo->setVisible(false);
+    metaLayout->addWidget(m_cardInfo, 0, Qt::AlignLeft | Qt::AlignVCenter);
 
     // Audio state lives on the same bottom line as the counts, so a missing
     // file or a missing speech voice is visible instead of silent.
@@ -416,6 +431,10 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     m_more->setToolTip(QStringLiteral("更多操作"));
     auto *moreMenu = new QMenu(m_more);
     moreMenu->addAction(QStringLiteral("暂停/恢复当前卡"), this, &ReviewerView::toggleSuspend);
+    moreMenu->addAction(QStringLiteral("埋卡（明天再见）"), this, &ReviewerView::buryCurrent);
+    moreMenu->addSeparator();
+    moreMenu->addAction(QStringLiteral("卡片信息…"), this, &ReviewerView::showCardInfo);
+    moreMenu->addAction(QStringLiteral("复制卡片链接"), this, &ReviewerView::copyCardLink);
     auto *flagMenu = moreMenu->addMenu(QStringLiteral("标记旗帜"));
     flagMenu->addAction(QStringLiteral("无旗帜"), this, [this]() { setFlagOnCurrent(0); });
     flagMenu->addAction(QStringLiteral("红"), this, [this]() { setFlagOnCurrent(1); });
@@ -593,6 +612,7 @@ void ReviewerView::showQuestion()
     for (auto *button : m_ease) {
         button->setVisible(false);
     }
+    updateCardInfoLine();
     m_questionTime.restart();
     m_timer.start();
     updateTimerLabel();
@@ -663,6 +683,7 @@ void ReviewerView::showCongrats()
     for (auto *button : m_ease) {
         button->setVisible(false);
     }
+    m_cardInfo->setVisible(false);
     m_timer.stop();
     m_timerLabel->clear();
     m_timerIcon->setVisible(false);
@@ -706,7 +727,8 @@ void ReviewerView::setCardDocument(const QString &bodyHtml, const QString &css, 
         html += QStringLiteral("<script>") + QString::fromLatin1(kForceDarkElementsScript)
                 + QStringLiteral("</script>");
     }
-    html += QStringLiteral("<script>") + cardAudioMarkersScript() + QStringLiteral("</script></body></html>");
+    html += QStringLiteral("<script>") + cardAudioMarkersScript() + cardLinkMarkersScript()
+        + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }
 
@@ -718,6 +740,30 @@ void ReviewerView::updateCounts(const QueuedCards &queued)
                           .arg(queued.reviewCount)
                           .arg(m_answeredCount));
     m_status->setToolTip(m_todayString);
+}
+
+void ReviewerView::updateCardInfoLine()
+{
+    // Advanced-Review-Bottom-Bar port: the current card's scheduling snapshot
+    // in the meta row. A failure just hides the line — never blocks reviewing.
+    QString error;
+    const CardStatsData stats = m_backend->cardStats(m_current.cardId, &error);
+    if (!error.isEmpty()) {
+        m_cardInfo->setVisible(false);
+        return;
+    }
+    if (stats.reviews == 0) {
+        m_cardInfo->setText(QStringLiteral("新卡"));
+    } else {
+        m_cardInfo->setText(QStringLiteral("间隔 %1 · 难易度 %2 · 复习 %3 次")
+                                .arg(ankodec::intervalLabel(stats.intervalDays * 86400),
+                                     stats.easePermill > 0
+                                         ? QStringLiteral("%1%").arg(QString::number(
+                                               stats.easePermill / 10.0, 'f', 1))
+                                         : QStringLiteral("—"),
+                                     QString::number(stats.reviews)));
+    }
+    m_cardInfo->setVisible(true);
 }
 
 void ReviewerView::updateTimerLabel()
@@ -842,6 +888,46 @@ void ReviewerView::toggleSuspend()
     if (!fetchQueue()) {
         showCongrats();
     }
+}
+
+void ReviewerView::buryCurrent()
+{
+    if (m_current.cardId <= 0) {
+        return;
+    }
+    QString error;
+    if (!m_backend->buryCard(m_current.cardId, &error)) {
+        QMessageBox::warning(this, QStringLiteral("埋卡"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+    // the buried card leaves today's queue
+    if (!fetchQueue()) {
+        showCongrats();
+    }
+}
+
+void ReviewerView::showCardInfo()
+{
+    if (m_current.cardId <= 0) {
+        return;
+    }
+    CardInfoDialog dialog(m_backend, m_current.cardId, this);
+    dialog.exec();
+}
+
+void ReviewerView::copyCardLink()
+{
+    if (m_current.cardId <= 0) {
+        return;
+    }
+    QApplication::clipboard()->setText(cardLinkText(m_current.cardId));
+}
+
+void ReviewerView::openCardLink(qint64 cardId)
+{
+    CardInfoDialog dialog(m_backend, cardId, this);
+    dialog.exec();
 }
 
 void ReviewerView::setFlagOnCurrent(uint32_t flag)

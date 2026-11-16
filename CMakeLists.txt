@@ -46,16 +46,18 @@ add_library(anki_core STATIC
     src/proto_wire.cpp
     src/deck_codec.cpp
     src/sched_codec.cpp
+    src/stats_codec.cpp
     src/deckoptions.cpp
     src/anki_backend.cpp
     src/audio_player.cpp
     src/card_host.cpp
+    src/cardlink.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
     "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp)
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp)
 target_link_libraries(anki-qt PRIVATE anki_core Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 
@@ -171,7 +173,7 @@ set_tests_properties(audio PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # cannot run offscreen either. reviewer.cpp / browser.cpp are compiled straight
 # into the test binary (they live outside anki_core), which keeps the shipped
 # target's source list untouched.
-add_executable(tst_window_e2e tests/tst_window_e2e.cpp src/reviewer.cpp src/browser.cpp)
+add_executable(tst_window_e2e tests/tst_window_e2e.cpp src/reviewer.cpp src/browser.cpp src/cardinfo.cpp)
 target_link_libraries(tst_window_e2e PRIVATE anki_core Qt6::Test)
 target_compile_definitions(tst_window_e2e PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 add_test(NAME window_e2e COMMAND tst_window_e2e)
@@ -219,3 +221,38 @@ add_executable(tst_lansync_pairing tests/tst_lansync_pairing.cpp)
 target_link_libraries(tst_lansync_pairing PRIVATE anki_lansync Qt6::Test)
 anki_test(lansync_pairing tst_lansync_pairing)
 set_tests_properties(lansync_pairing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# B12 · 统计窗口（Review Heatmap + True Retention 插件移植）：真实后端往返 ——
+# 建库 → 写卡 → 答卡 → graphs()/card_stats() 解码断言；True Retention 不计新卡
+# 首答，非零保持率走手编 wire fixture 断解码。offscreen，收集目录一次性。
+add_executable(tst_stats tests/tst_stats.cpp)
+target_link_libraries(tst_stats PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_stats PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(stats tst_stats)
+set_tests_properties(stats PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/stats-collection"
+)
+
+# B15 · AnkiConnect 本地 HTTP API：真 dll + 真 socket——起后端与服务器（端口 0），
+# QTcpSocket 发原始 HTTP 断 JSON 响应（动作子集 / 畸形输入 / 旧版本拒绝 / 媒体写入）。
+# offscreen：QTcpServer 不需要窗口；事件循环在每条请求期间由 QEventLoop 驱动。
+add_executable(tst_ankiconnect tests/tst_ankiconnect.cpp src/ankiconnect.cpp)
+target_link_libraries(tst_ankiconnect PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_ankiconnect PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(ankiconnect tst_ankiconnect)
+set_tests_properties(ankiconnect PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/ankiconnect-collection"
+)
+
+# B16 · 双链 [[卡片id]]：消息解码/搜索式纯函数 + 真 dll 回链往返 + 真 WebView2 里
+# 的链接脚本（DOM 读回、点击 postMessage 带回精确 64 位 id）。WebView2 要真窗口，
+# 所以这道门不能 offscreen。
+add_executable(tst_cardlink tests/tst_cardlink.cpp)
+target_link_libraries(tst_cardlink PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_cardlink PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+add_test(NAME cardlink COMMAND tst_cardlink)
+set_tests_properties(cardlink PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR};PATH=path_list_prepend:${CMAKE_BINARY_DIR}"
+    ENVIRONMENT "ANKI_QT_DATA_DIR=${CMAKE_BINARY_DIR}/cardlink-profile;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/cardlink-collection"
+    TIMEOUT 180
+)

@@ -84,6 +84,35 @@ struct CardState
     uint32_t flags = 0;
 };
 
+/// cards.Card from cards get_card, full field set (AnkiConnect bridge).
+/// queue/due are zigzag-decoded sint32; interval is days, ease permill.
+struct CardFullData
+{
+    qint64 cardId = 0;
+    qint64 noteId = 0;
+    qint64 deckId = 0;
+    uint32_t templateOrd = 0;
+    int32_t queue = 0;
+    int32_t due = 0;
+    uint32_t ctype = 0;
+    uint32_t intervalDays = 0;
+    uint32_t easePermill = 0;
+    uint32_t reps = 0;
+    uint32_t lapses = 0;
+    uint32_t flags = 0;
+};
+
+/// anki.notes.Note from notes get_note.
+struct NoteData
+{
+    qint64 id = 0;
+    QString guid;
+    qint64 notetypeId = 0;
+    uint32_t mtimeSecs = 0;
+    QStringList tags;
+    QStringList fields;
+};
+
 /// Note groups of ImportResponse.Log, tallied for the import summary.
 struct ImportLogCounts
 {
@@ -188,8 +217,33 @@ qint64 decodeDefaultNotetypeId(const QByteArray &reply, QString *error);
 // card_ids (field 1, mode SUSPEND=0 is the elided default).
 QByteArray encodeCardIds(qint64 cardId);
 QByteArray encodeSetFlag(qint64 cardId, uint32_t flag);
+// anki.scheduler.BuryOrSuspendCardsRequest { repeated int64 card_ids = 1;
+//   bool include_siblings = 2; Mode mode = 3; } with mode BURY=1. Suspend keeps
+//   using encodeCardIds (mode 0 is the elided default); undo with
+//   restore_buried_and_suspended_cards (13/12).
+QByteArray encodeBuryCard(qint64 cardId);
+// Batch versions of the same two requests (AnkiConnect suspend/bury take lists).
+QByteArray encodeCardIdList(const QVector<qint64> &cardIds);
+QByteArray encodeBuryCardList(const QVector<qint64> &cardIds);
+
+// anki.tags.NoteIdsAndTagsRequest { repeated int64 note_ids = 1; string tags = 2; }
+// tags is the upstream space-separated string ("a b c").
+QByteArray encodeNoteIdsAndTags(const QVector<qint64> &noteIds, const QString &tags);
+
+// anki.media.AddMediaFileRequest { string desired_name = 1; bytes data = 2; }
+QByteArray encodeAddMediaFile(const QString &name, const QByteArray &data);
+
+// anki.generic.StringList { repeated string vals = 1; } — reply of tags all_tags.
+QStringList decodeStringList(const QByteArray &reply, QString *error);
+
+// anki.notes.NoteId { int64 nid = 1; } — request for notes get_note.
+QByteArray encodeNoteId(qint64 noteId);
 // anki.cards.Card { sint32 queue = 8; uint32 flags = 17; }
 CardState decodeCardState(const QByteArray &reply, QString *error);
+// Full cards.Card decode for the AnkiConnect bridge (same reply as above).
+CardFullData decodeCardFull(const QByteArray &reply, QString *error);
+// anki.notes.Note { int64 id = 1; string guid = 2; … tags = 6; fields = 7; }
+NoteData decodeNoteData(const QByteArray &reply, QString *error);
 
 // anki.collection.UndoStatus { string undo = 1; string redo = 2; uint32 last_step = 3; }
 /// Returns the localized name of the undoable operation, empty when nothing

@@ -23,6 +23,7 @@ inline constexpr uint32_t kImportExportExportApkg = 4;
 
 inline constexpr uint32_t kServiceSearch = 29;
 inline constexpr uint32_t kSearchCards = 1;
+inline constexpr uint32_t kSearchNotes = 2;
 inline constexpr uint32_t kBrowserRowForId = 7;
 inline constexpr uint32_t kSetActiveBrowserColumns = 8;
 
@@ -61,5 +62,19 @@ inline constexpr uint32_t kServiceNotes = 25;
 inline constexpr uint32_t kNotesNewNote = 0;
 inline constexpr uint32_t kNotesAdd = 1;
 inline constexpr uint32_t kNotesDefaultsForAdding = 3;
+inline constexpr uint32_t kNotesGet = 6;
+
+inline constexpr uint32_t kServiceMedia = 41;
+inline constexpr uint32_t kMediaAddFile = 2;
+
+inline constexpr uint32_t kServiceTags = 45;
+inline constexpr uint32_t kTagsAll = 1;
+inline constexpr uint32_t kTagsAddNote = 7;
+inline constexpr uint32_t kTagsRemoveNote = 8;
+
+inline constexpr uint32_t kServiceStats = 43;
+inline constexpr uint32_t kStatsCardStats = 0;
+inline constexpr uint32_t kStatsGetReviewLogs = 1;
+inline constexpr uint32_t kStatsGraphs = 2;
 
 } // namespace ankiapi

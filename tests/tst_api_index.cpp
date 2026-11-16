@@ -131,6 +131,15 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"update_deck_configs", "SVC_DECK_CONFIG", "DECK_CONFIG_UPDATE", ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate},
         {"get_notetype", "SVC_NOTETYPES", "NOTETYPES_GET", ankiapi::kServiceNotetypes, ankiapi::kNotetypesGet},
         {"get_notetype_names", "SVC_NOTETYPES", "NOTETYPES_GET_NAMES", ankiapi::kServiceNotetypes, ankiapi::kNotetypesGetNames},
+        {"card_stats", "SVC_STATS", "STATS_CARD_STATS", ankiapi::kServiceStats, ankiapi::kStatsCardStats},
+        {"get_review_logs", "SVC_STATS", "STATS_GET_REVIEW_LOGS", ankiapi::kServiceStats, ankiapi::kStatsGetReviewLogs},
+        {"graphs", "SVC_STATS", "STATS_GRAPHS", ankiapi::kServiceStats, ankiapi::kStatsGraphs},
+        {"search_notes", "SVC_SEARCH", "SEARCH_NOTES", ankiapi::kServiceSearch, ankiapi::kSearchNotes},
+        {"get_note", "SVC_NOTES", "NOTES_GET", ankiapi::kServiceNotes, ankiapi::kNotesGet},
+        {"all_tags", "SVC_TAGS", "TAGS_ALL", ankiapi::kServiceTags, ankiapi::kTagsAll},
+        {"add_note_tags", "SVC_TAGS", "TAGS_ADD_NOTE", ankiapi::kServiceTags, ankiapi::kTagsAddNote},
+        {"remove_note_tags", "SVC_TAGS", "TAGS_REMOVE_NOTE", ankiapi::kServiceTags, ankiapi::kTagsRemoveNote},
+        {"add_media_file", "SVC_MEDIA", "MEDIA_ADD_FILE", ankiapi::kServiceMedia, ankiapi::kMediaAddFile},
     };
 
     for (const auto &want : expectations) {

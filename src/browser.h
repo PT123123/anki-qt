@@ -47,6 +47,8 @@ private:
     QPushButton *m_back = nullptr;
     QPushButton *m_searchButton = nullptr;
     QPushButton *m_flip = nullptr;
+    QPushButton *m_info = nullptr;
+    QPushButton *m_copyLink = nullptr;
     QLabel *m_status = nullptr;
     QTableWidget *m_table = nullptr;
     CardHost *m_card = nullptr;
