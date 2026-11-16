@@ -5,6 +5,7 @@
 #include "card_host.h"
 #include "cardinfo.h"
 #include "cardlink.h"
+#include "settings.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -538,6 +539,7 @@ bool ReviewerView::start(qint64 deckId)
         return false;
     }
     loadAudioPolicy();
+    m_speedFocus = SettingsDialog::speedFocusPolicy();
     if (!fetchQueue()) {
         QMessageBox::information(this, QStringLiteral("复习"),
                                  QStringLiteral("该牌组当前没有到期卡片。"));
@@ -614,6 +616,7 @@ void ReviewerView::showQuestion()
     }
     updateCardInfoLine();
     m_questionTime.restart();
+    m_answerTime.invalidate();
     m_timer.start();
     updateTimerLabel();
 }
@@ -624,6 +627,7 @@ void ReviewerView::showAnswer()
         return;
     }
     m_showingAnswer = true;
+    m_answerTime.restart();
     m_showAnswerRow->setVisible(false);
     m_ratingRow->setVisible(true);
     setCardDocument(m_answerText, m_rendered.css, m_current.templateOrd);
@@ -752,17 +756,25 @@ void ReviewerView::updateCardInfoLine()
         m_cardInfo->setVisible(false);
         return;
     }
+    QString text;
     if (stats.reviews == 0) {
-        m_cardInfo->setText(QStringLiteral("新卡"));
+        text = QStringLiteral("新卡");
     } else {
-        m_cardInfo->setText(QStringLiteral("间隔 %1 · 难易度 %2 · 复习 %3 次")
-                                .arg(ankodec::intervalLabel(stats.intervalDays * 86400),
-                                     stats.easePermill > 0
-                                         ? QStringLiteral("%1%").arg(QString::number(
-                                               stats.easePermill / 10.0, 'f', 1))
-                                         : QStringLiteral("—"),
-                                     QString::number(stats.reviews)));
+        text = QStringLiteral("间隔 %1 · 难易度 %2 · 复习 %3 次")
+                   .arg(ankodec::intervalLabel(stats.intervalDays * 86400),
+                        stats.easePermill > 0
+                            ? QStringLiteral("%1%").arg(QString::number(
+                                  stats.easePermill / 10.0, 'f', 1))
+                            : QStringLiteral("—"),
+                        QString::number(stats.reviews));
     }
+    // B19 · See Previous Card Ratings: the revlog already rides along with
+    // cardStats, so this costs no extra backend round trip.
+    const QString ratings = addons::recentRatingsLabel(stats.revlog);
+    if (!ratings.isEmpty()) {
+        text += QStringLiteral(" · 最近 %1").arg(ratings);
+    }
+    m_cardInfo->setText(text);
     m_cardInfo->setVisible(true);
 }
 
@@ -774,7 +786,39 @@ void ReviewerView::updateTimerLabel()
         return;
     }
     m_timerIcon->setVisible(true);
-    m_timerLabel->setText(QStringLiteral("耗时 %1 秒").arg(m_questionTime.elapsed() / 1000));
+    if (!m_speedFocus.enabled) {
+        m_timerLabel->setStyleSheet(QString());
+        m_timerLabel->setText(QStringLiteral("耗时 %1 秒").arg(m_questionTime.elapsed() / 1000));
+        return;
+    }
+
+    // B17 · Speed Focus: dispatch first (a reveal/answer changes which face
+    // is running), then label the face that is actually up.
+    const auto action = addons::speedFocusAction(m_speedFocus, m_showingAnswer,
+                                                 m_questionTime.elapsed(),
+                                                 m_answerTime.isValid() ? m_answerTime.elapsed() : 0);
+    switch (action) {
+    case addons::SpeedFocusAction::RevealAnswer:
+        showAnswer();
+        break;
+    case addons::SpeedFocusAction::AutoAnswer:
+        answer(m_speedFocus.autoRating - 1);
+        return; // answer() fetched the next card or shows congrats
+    default:
+        break;
+    }
+    const bool timeout = action == addons::SpeedFocusAction::AnswerTimeout
+        || action == addons::SpeedFocusAction::RevealAnswer;
+    m_timerLabel->setStyleSheet(timeout ? QStringLiteral("color:#d64545;") : QString());
+    m_timerLabel->setText(addons::speedFocusCountdownLabel(
+        m_speedFocus, m_showingAnswer, m_questionTime.elapsed(),
+        m_answerTime.isValid() ? m_answerTime.elapsed() : 0));
+}
+
+void ReviewerView::applySpeedFocusPolicy(const addons::SpeedFocusPolicy &policy)
+{
+    m_speedFocus = policy;
+    updateTimerLabel();
 }
 
 void ReviewerView::loadAudioPolicy()

@@ -4,21 +4,27 @@
 #include <QAction>
 #include <QApplication>
 #include <QColor>
+#include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPalette>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTimer>
 
+#include "addons.h"
 #include "anki_backend.h"
 #include "browser.h"
 #include "card_host.h"
+#include "editor.h"
 #include "reviewer.h"
 
 // B4 / B6 shell drive, inside a real window.
@@ -140,6 +146,8 @@ private slots:
     void reviewerMoreMenuFlagsAndSuspendsTheCurrentCard();
     void browserRowClickPreviewsAndFlipShowsBack();
     void browserSearchFiltersRowsAndTintsFlaggedRow();
+    void speedFocusAutoRevealsThenAutoAnswers();
+    void frozenFieldsKeepPinnedValueAcrossAdds();
 
 private:
     struct Seeded
@@ -687,6 +695,176 @@ void TestWindowE2E::browserSearchFiltersRowsAndTintsFlaggedRow()
     search->setText(QStringLiteral("deck:*"));
     QTest::keyClick(search, Qt::Key_Return);
     QCOMPARE(table->rowCount(), 2);
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// B17 · Speed Focus Mode, real window: a 1-second question limit must reveal
+// the answer with no input at all, and a 1-second answer limit with auto-answer
+// must rate the card and fetch the next one. The control arm turns the policy
+// off and proves the next card then waits for the user.
+void TestWindowE2E::speedFocusAutoRevealsThenAutoAnswers()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("speedfocus"), QStringLiteral("E2EDeckSpeed"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2ESPEEDFRONT1"),
+                     QStringLiteral("E2ESPEEDBACK1")), qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2ESPEEDFRONT2"),
+                     QStringLiteral("E2ESPEEDBACK2")), qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2ESPEEDFRONT1"), QStringLiteral("E2ESPEEDBACK1"), 30000),
+             qPrintable(m_failure));
+    QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("(3)")),
+             "an ease button is visible before any reveal");
+
+    addons::SpeedFocusPolicy policy;
+    policy.enabled = true;
+    policy.questionSecs = 1;
+    policy.answerSecs = 1;
+    policy.autoAnswer = true;
+    policy.autoRating = 3;
+    reviewer.applySpeedFocusPolicy(policy);
+
+    // No key, no click: the countdown alone must flip the card.
+    QVERIFY2(waitQa(card, QStringLiteral("E2ESPEEDBACK1"), QString(), 15000),
+             qPrintable(QStringLiteral("speed focus did not auto-reveal: %1").arg(m_failure)));
+
+    // Observe the auto-answer on the native counter, not the next card's DOM:
+    // WebView render latency can exceed the 1-second answer limit, and waiting
+    // for the DOM would let the still-enabled policy flip the second card too.
+    QLabel *status = labelWithText(&reviewer, QStringLiteral("已答"));
+    QVERIFY2(status != nullptr, "no status label");
+    QElapsedTimer answerWait;
+    answerWait.start();
+    while (!status->text().contains(QStringLiteral("已答 1")) && answerWait.elapsed() < 15000) {
+        QTest::qWait(100);
+    }
+    QVERIFY2(status->text().contains(QStringLiteral("已答 1")),
+             qPrintable(QStringLiteral("speed focus did not auto-answer: %1").arg(status->text())));
+    reviewer.applySpeedFocusPolicy(addons::SpeedFocusPolicy{}); // stop the cascade
+
+    QVERIFY2(waitQa(card, QStringLiteral("E2ESPEEDFRONT2"), QStringLiteral("E2ESPEEDBACK2"), 30000),
+             qPrintable(QStringLiteral("second card did not arrive question-first: %1").arg(m_failure)));
+
+    // Control: with the policy off the second card stays on the question face
+    // well past both limits, so the reveal above really came from the policy.
+    QTest::qWait(2500);
+    QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("(3)")),
+             "policy is off but an ease button appeared anyway");
+    QVERIFY2(visibleButtonWithText(&reviewer, QStringLiteral("显示答案")) != nullptr,
+             "policy is off but the show-answer button vanished");
+    QVERIFY2(waitQa(card, QStringLiteral("E2ESPEEDFRONT2"), QStringLiteral("E2ESPEEDBACK2"), 3000),
+             qPrintable(QStringLiteral("control card flipped without the policy: %1").arg(m_failure)));
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// B18 · Frozen Fields, real dialog: pinning a field keeps its value after
+// saving and the dialog stays open for the next note; unpinning restores the
+// old clear-and-close behaviour. Registry keys written here are removed again
+// so the gate leaves the user's settings untouched.
+void TestWindowE2E::frozenFieldsKeepPinnedValueAcrossAdds()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("frozen"), QStringLiteral("E2EDeckFrozen"), &seeded),
+             qPrintable(m_failure));
+    QString error;
+    const QStringList names = backend.notetypeFieldNames(seeded.notetypeId, &error);
+    QVERIFY2(names.size() >= 2, qPrintable(QStringLiteral("need >=2 fields: %1").arg(error)));
+
+    QSettings prefs(QStringLiteral("PT123123"), QStringLiteral("Anki Qt"));
+    const QString pinKey = addons::frozenFieldKey(seeded.notetypeId, names.at(0));
+    const QString valKey = addons::frozenValueKey(seeded.notetypeId, names.at(0));
+    prefs.remove(pinKey);
+    prefs.remove(valKey);
+    struct RegistryGuard
+    {
+        QSettings &prefs;
+        QString pinKey;
+        QString valKey;
+        ~RegistryGuard()
+        {
+            prefs.remove(pinKey);
+            prefs.remove(valKey);
+        }
+    } guard{prefs, pinKey, valKey};
+
+    AddNoteDialog dialog(&backend);
+    dialog.resize(520, 420);
+    dialog.show(); // non-modal on purpose: the watchdog closes modal dialogs
+    QTest::qWait(200);
+
+    // The reused e2e collection may carry extra notetypes, so select the
+    // seeded one explicitly instead of assuming combo index 0 is Basic.
+    QComboBox *notetypeCombo = nullptr;
+    for (QComboBox *combo : dialog.findChildren<QComboBox *>()) {
+        if (combo->findData(seeded.notetypeId) >= 0) {
+            notetypeCombo = combo;
+        }
+    }
+    QVERIFY2(notetypeCombo != nullptr, "no notetype combo holding the seeded notetype");
+    notetypeCombo->setCurrentIndex(notetypeCombo->findData(seeded.notetypeId));
+    QTest::qWait(100);
+
+    const auto editors = dialog.findChildren<QPlainTextEdit *>();
+    QCOMPARE(editors.size(), names.size());
+    QVector<QPushButton *> pins;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("固定")) {
+            pins.push_back(button);
+        }
+    }
+    QCOMPARE(pins.size(), names.size());
+    QVERIFY2(!pins.at(0)->isChecked(), "pin survived the registry cleanup");
+
+    editors.at(0)->setPlainText(QStringLiteral("E2EFROZENFRONT"));
+    editors.at(1)->setPlainText(QStringLiteral("E2EFROZENBACK1"));
+    QTest::mouseClick(pins.at(0), Qt::LeftButton);
+    QVERIFY2(pins.at(0)->isChecked(), "clicking the pin did not check it");
+
+    QPushButton *save = visibleButtonWithText(&dialog, QStringLiteral("保存"));
+    QVERIFY2(save != nullptr, "no save button");
+    QTest::mouseClick(save, Qt::LeftButton);
+    QTest::qWait(200);
+
+    QVERIFY2(dialog.isVisible(), "frozen mode closed the dialog after saving");
+    QCOMPARE(dialog.addedCount(), 1);
+    QCOMPARE(editors.at(0)->toPlainText(), QStringLiteral("E2EFROZENFRONT"));
+    QVERIFY2(editors.at(1)->toPlainText().isEmpty(), "the unpinned field was not cleared");
+    QVERIFY2(labelWithText(&dialog, QStringLiteral("已添加 1 条")) != nullptr,
+             "no saved-count hint after the first add");
+
+    editors.at(1)->setPlainText(QStringLiteral("E2EFROZENBACK2"));
+    QTest::mouseClick(save, Qt::LeftButton);
+    QTest::qWait(200);
+    QCOMPARE(dialog.addedCount(), 2);
+    QCOMPARE(editors.at(0)->toPlainText(), QStringLiteral("E2EFROZENFRONT"));
+    QCOMPARE(backend.searchNotes(QStringLiteral("E2EFROZENFRONT"), &error).size(), 2);
+
+    // Control: unpinned, saving clears every field and closes the dialog,
+    // exactly the pre-B18 behaviour.
+    QTest::mouseClick(pins.at(0), Qt::LeftButton);
+    QVERIFY2(!pins.at(0)->isChecked(), "second click did not unpin");
+    editors.at(0)->setPlainText(QStringLiteral("E2EFROZENLATE"));
+    editors.at(1)->setPlainText(QStringLiteral("E2EFROZENLATEBACK"));
+    QTest::mouseClick(save, Qt::LeftButton);
+    QTest::qWait(200);
+    QVERIFY2(!dialog.isVisible(), "unpinned save did not close the dialog");
+    QCOMPARE(dialog.addedCount(), 3);
+    // the third note's front differs, so count the whole E2EFROZEN* family
+    QCOMPARE(backend.searchNotes(QStringLiteral("E2EFROZEN*"), &error).size(), 3);
 
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();

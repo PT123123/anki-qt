@@ -315,7 +315,10 @@ public:
         connect(m_export, &QPushButton::clicked, this, &MainWindow::exportApkg);
         connect(m_addNote, &QPushButton::clicked, this, [this]() {
             AddNoteDialog dialog(m_backend, this);
-            if (dialog.exec() == QDialog::Accepted) {
+            const int result = dialog.exec();
+            // frozen-field mode keeps the dialog open after saving, so notes
+            // can exist even when it was closed without accept()
+            if (result == QDialog::Accepted || dialog.addedCount() > 0) {
                 refresh();
             }
         });

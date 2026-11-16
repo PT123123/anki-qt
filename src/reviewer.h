@@ -5,6 +5,7 @@
 #include <QTimer>
 #include <QWidget>
 
+#include "addons.h"
 #include "sched_codec.h"
 
 class AnkiBackend;
@@ -30,6 +31,10 @@ public:
 
     /// Media folder exposed to card HTML under mediaVirtualHost().
     void setMediaDirectory(const QString &dir);
+
+    /// B17: overrides the policy loaded from settings at start(); the e2e
+    /// gate uses it to drive a 1-second countdown without touching settings.
+    void applySpeedFocusPolicy(const addons::SpeedFocusPolicy &policy);
 
 signals:
     /// User pressed 返回 / escape. The deck browser re-selects afterwards.
@@ -85,6 +90,8 @@ private:
 
     QTimer m_timer;
     QElapsedTimer m_questionTime;
+    QElapsedTimer m_answerTime;
+    addons::SpeedFocusPolicy m_speedFocus;
     QueuedCardEntry m_current;
     RenderedCard m_rendered;
     ExtractedAvTags m_questionAv;

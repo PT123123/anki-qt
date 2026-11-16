@@ -52,6 +52,7 @@ add_library(anki_core STATIC
     src/audio_player.cpp
     src/card_host.cpp
     src/cardlink.cpp
+    src/addons.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
@@ -173,7 +174,7 @@ set_tests_properties(audio PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # cannot run offscreen either. reviewer.cpp / browser.cpp are compiled straight
 # into the test binary (they live outside anki_core), which keeps the shipped
 # target's source list untouched.
-add_executable(tst_window_e2e tests/tst_window_e2e.cpp src/reviewer.cpp src/browser.cpp src/cardinfo.cpp)
+add_executable(tst_window_e2e tests/tst_window_e2e.cpp src/reviewer.cpp src/browser.cpp src/cardinfo.cpp src/editor.cpp src/settings.cpp)
 target_link_libraries(tst_window_e2e PRIVATE anki_core Qt6::Test)
 target_compile_definitions(tst_window_e2e PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 add_test(NAME window_e2e COMMAND tst_window_e2e)
@@ -256,3 +257,10 @@ set_tests_properties(cardlink PROPERTIES
     ENVIRONMENT "ANKI_QT_DATA_DIR=${CMAKE_BINARY_DIR}/cardlink-profile;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/cardlink-collection"
     TIMEOUT 180
 )
+
+# B17-B19 · Speed Focus / Frozen Fields / 最近评分的判定逻辑是纯函数，
+# offscreen 快 gate；真窗口腿（自动翻面、固定字段连续添加）在 window_e2e。
+add_executable(tst_addons tests/tst_addons.cpp)
+target_link_libraries(tst_addons PRIVATE anki_core Qt6::Test)
+anki_test(addons tst_addons)
+set_tests_properties(addons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
