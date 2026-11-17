@@ -591,12 +591,9 @@ void LanSyncNode::autoPairScan(qint64 nowMs)
         if (!m_autoPairEnabled) {
             return;
         }
-        const qint64 nowSecs = nowMs / 1000;
+        qDebug() << "lansync-scan devices" << m_devices.size() << "self" << m_deviceId;
         for (const Device &device : m_devices) {
             if (device.paired || device.peerId == m_deviceId) {
-                continue;
-            }
-            if (nowSecs - device.lastSeen > kOnlineWindowSecs) {
                 continue;
             }
             const qint64 retryAt = m_autoPairRetry.value(device.peerId, 0);
@@ -604,19 +601,34 @@ void LanSyncNode::autoPairScan(qint64 nowMs)
                 continue;
             }
             // deterministic single initiator: only the lexicographically
-            // smaller device id drives the handshake, otherwise both ends
-            // could mint two different shared secrets and never converge
-            if (!(m_deviceId < device.peerId)) {
+            // smaller device id drives the handshake when both ends can see
+            // each other, otherwise a double handshake could mint two
+            // different shared secrets and never converge. Manual rows (the
+            // user declared this peer; the other end may not know us yet)
+            // always initiate.
+            const bool manual = device.addedVia == QStringLiteral("manual");
+            if (!manual && !(m_deviceId < device.peerId)) {
                 continue;
             }
             QString ip;
             int port = 0;
             for (const QString &endpoint : device.endpoints) {
-                const int colon = endpoint.lastIndexOf(':');
+                QString host = endpoint;
+                // ::ffff:192.168.x.x mapped-v4 form — inet_pton(AF_INET) rejects it
+                if (host.startsWith(QStringLiteral("::ffff:"))) {
+                    host = host.mid(7);
+                }
+                const int colon = host.lastIndexOf(':');
                 if (colon > 0) {
-                    ip = endpoint.left(colon);
-                    port = endpoint.mid(colon + 1).toInt();
-                    break;
+                    const int candidatePort = host.mid(colon + 1).toInt();
+                    if (candidatePort <= 0) {
+                        continue;
+                    }
+                    ip = host.left(colon);
+                    port = candidatePort;
+                    if (!ip.startsWith(QStringLiteral("::ffff:"))) {
+                        break; // prefer a clean v4 endpoint
+                    }
                 }
             }
             if (ip.isEmpty() || port <= 0) {

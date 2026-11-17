@@ -93,42 +93,24 @@ bool LanHttpClient::connectSocket(qintptr *outFd, const QString &host, int port,
         }
         return false;
     }
-    // connect with a deadline: non-blocking + SO_ERROR polling. select() was
-    // observed to fail (-1, WSAGetLastError()==0) on foreign threads here too.
-    u_long nonBlocking = 1;
-    ::ioctlsocket(fd, FIONBIO, &nonBlocking);
+    // Plain BLOCKING connect. The non-blocking + SO_ERROR-poll variant was
+    // observed to report a spurious success before the handshake completed,
+    // after which the request head was silently dropped (status 0, empty
+    // body — seen against the phone over Wi-Fi, 2026-11-18). A LAN peer
+    // connects in milliseconds; an unreachable one fails in ~21s, which the
+    // 60s auto-pair cooldown absorbs. Per-transfer timeouts are bounded by
+    // SO_RCVTIMEO / SO_SNDTIMEO below.
+    DWORD ioTimeout = 15000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&ioTimeout), sizeof(ioTimeout));
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char *>(&ioTimeout), sizeof(ioTimeout));
     if (::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == SOCKET_ERROR) {
-        const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + kConnectTimeoutMs;
-        int connectError = WSAEWOULDBLOCK;
-        while (QDateTime::currentMSecsSinceEpoch() < deadline) {
-            int soLen = sizeof(connectError);
-            ::getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&connectError), &soLen);
-            if (connectError == 0) {
-                break;
-            }
-            if (connectError != WSAEWOULDBLOCK && connectError != WSAEINPROGRESS) {
-                ::closesocket(fd);
-                lanWsaRelease();
-                if (error) {
-                    *error = QStringLiteral("connect %1:%2 failed (WSA %3)")
-                                 .arg(host)
-                                 .arg(port)
-                                 .arg(connectError);
-                }
-                return false;
-            }
-            ::Sleep(50);
+        const int connectError = ::WSAGetLastError();
+        ::closesocket(fd);
+        lanWsaRelease();
+        if (error) {
+            *error = QStringLiteral("connect %1:%2 failed (WSA %3)").arg(host).arg(port).arg(connectError);
         }
-        int soLen = sizeof(connectError);
-        ::getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&connectError), &soLen);
-        if (connectError != 0) {
-            ::closesocket(fd);
-            lanWsaRelease();
-            if (error) {
-                *error = QStringLiteral("connect %1:%2 timed out").arg(host).arg(port);
-            }
-            return false;
-        }
+        return false;
     }
     // back to blocking for the transfer
     u_long blocking = 0;
