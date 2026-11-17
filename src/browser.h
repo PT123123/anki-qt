@@ -40,12 +40,14 @@ private:
     void showPreview(bool showAnswer);
     void onRowSelected();
     void applyRowTint(int row, int color);
+    void openFindReplace();
 
     AnkiBackend *m_backend;
     AudioPlayer *m_audio = nullptr;
     QLineEdit *m_search = nullptr;
     QPushButton *m_back = nullptr;
     QPushButton *m_searchButton = nullptr;
+    QPushButton *m_replace = nullptr;
     QPushButton *m_flip = nullptr;
     QPushButton *m_info = nullptr;
     QPushButton *m_copyLink = nullptr;

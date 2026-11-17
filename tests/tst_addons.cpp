@@ -1,5 +1,6 @@
-// B17-B19 · add-on decision logic. Pure functions, no window, no collection:
-// the real-window legs (auto reveal, frozen-field连续添加) live in window_e2e.
+// B17-B22 · add-on decision logic. Pure functions, no window, no collection:
+// the real-window legs (auto reveal, frozen-field连续添加, find&replace,
+// formatting) live in window_e2e.
 #include <QtTest>
 
 #include "addons.h"
@@ -16,6 +17,11 @@ private slots:
     void recentRatingsFiltersAndCaps();
     void recentRatingsEmptyCases();
     void frozenKeysArePerNotetypeAndField();
+    void replacePlainCountsAndCase();
+    void replaceRegexAndInvalid();
+    void averageTakenFiltersAndCaps();
+    void etaBoundaries();
+    void wrapAndClozeSelections();
 };
 
 void tst_Addons::speedFocusDisabledIsInert()
@@ -127,6 +133,158 @@ void tst_Addons::frozenKeysArePerNotetypeAndField()
             != addons::frozenFieldKey(456, QStringLiteral("Front")));
     QVERIFY(addons::frozenFieldKey(123, QStringLiteral("Front"))
             != addons::frozenValueKey(123, QStringLiteral("Front")));
+}
+
+void tst_Addons::replacePlainCountsAndCase()
+{
+    addons::ReplaceQuery query;
+    query.find = QStringLiteral("cat");
+    query.replace = QStringLiteral("bird");
+    auto result = addons::replaceInText(QStringLiteral("cat cat dog"), query);
+    QCOMPARE(result.text, QStringLiteral("bird bird dog"));
+    QCOMPARE(result.count, 2);
+
+    query.caseSensitive = true;
+    result = addons::replaceInText(QStringLiteral("Cat cat"), query);
+    QCOMPARE(result.text, QStringLiteral("Cat bird"));
+    QCOMPARE(result.count, 1);
+    query.caseSensitive = false;
+    result = addons::replaceInText(QStringLiteral("Cat cat"), query);
+    QCOMPARE(result.text, QStringLiteral("bird bird"));
+    QCOMPARE(result.count, 2);
+
+    // inert cases: empty find, no match
+    query.find.clear();
+    result = addons::replaceInText(QStringLiteral("cat"), query);
+    QCOMPARE(result.text, QStringLiteral("cat"));
+    QCOMPARE(result.count, 0);
+    query.find = QStringLiteral("fish");
+    result = addons::replaceInText(QStringLiteral("cat cat"), query);
+    QCOMPARE(result.text, QStringLiteral("cat cat"));
+    QCOMPARE(result.count, 0);
+
+    // empty replacement deletes; replacement containing the find is single-pass
+    query.find = QStringLiteral("a");
+    query.replace.clear();
+    QCOMPARE(addons::replaceInText(QStringLiteral("banana"), query).text, QStringLiteral("bnn"));
+    query.replace = QStringLiteral("aa");
+    result = addons::replaceInText(QStringLiteral("aa"), query);
+    QCOMPARE(result.text, QStringLiteral("aaaa"));
+    QCOMPARE(result.count, 2);
+}
+
+void tst_Addons::replaceRegexAndInvalid()
+{
+    addons::ReplaceQuery query;
+    query.regex = true;
+    query.find = QStringLiteral("\\d+");
+    query.replace = QStringLiteral("N");
+    auto result = addons::replaceInText(QStringLiteral("a1 b22 c333"), query);
+    QCOMPARE(result.text, QStringLiteral("aN bN cN"));
+    QCOMPARE(result.count, 3);
+
+    query.find = QStringLiteral("cat");
+    query.replace = QStringLiteral("bird");
+    result = addons::replaceInText(QStringLiteral("Cat cat"), query);
+    QCOMPARE(result.text, QStringLiteral("bird bird"));
+    QCOMPARE(result.count, 2);
+    query.caseSensitive = true;
+    result = addons::replaceInText(QStringLiteral("Cat cat"), query);
+    QCOMPARE(result.text, QStringLiteral("Cat bird"));
+    QCOMPARE(result.count, 1);
+
+    query.find = QStringLiteral("[");
+    result = addons::replaceInText(QStringLiteral("[abc]"), query);
+    QCOMPARE(result.text, QStringLiteral("[abc]"));
+    QCOMPARE(result.count, 0);
+
+    query.caseSensitive = false;
+    query.find = QStringLiteral("(\\w+)@(\\w+)");
+    query.replace = QStringLiteral("\\2 at \\1");
+    result = addons::replaceInText(QStringLiteral("foo@bar"), query);
+    QCOMPARE(result.text, QStringLiteral("bar at foo"));
+    QCOMPARE(result.count, 1);
+}
+
+void tst_Addons::averageTakenFiltersAndCaps()
+{
+    QCOMPARE(addons::averageTakenSecs({}), 0.0);
+
+    QVector<CardRevlogEntry> revlog;
+    for (int i = 1; i <= 25; ++i) {
+        CardRevlogEntry entry;
+        entry.time = i;
+        entry.reviewKind = 1;
+        entry.takenSecs = float(i);
+        revlog.push_back(entry);
+    }
+    // newest 20 of 1..25 → 6..25, mean 15.5
+    QCOMPARE(addons::averageTakenSecs(revlog), 15.5);
+    QCOMPARE(addons::averageTakenSecs(revlog, 3), 24.0);
+
+    // manual/reschedule and zero-time samples never count
+    QVector<CardRevlogEntry> dirty;
+    auto add = [&dirty](qint64 time, int kind, float taken) {
+        CardRevlogEntry entry;
+        entry.time = time;
+        entry.reviewKind = kind;
+        entry.takenSecs = taken;
+        dirty.push_back(entry);
+    };
+    add(1, 4, 100.0f); // manual
+    add(2, 5, 100.0f); // reschedule
+    add(3, 1, 0.0f);   // no timing
+    add(4, 1, 10.0f);
+    add(5, 0, 20.0f);  // learning counts
+    QCOMPARE(addons::averageTakenSecs(dirty), 15.0);
+    dirty.removeLast();
+    dirty.removeLast();
+    QCOMPARE(addons::averageTakenSecs(dirty), 0.0);
+}
+
+void tst_Addons::etaBoundaries()
+{
+    QVERIFY(addons::etaLabel(0, 10.0).isEmpty());
+    QVERIFY(addons::etaLabel(5, 0.0).isEmpty());
+    QCOMPARE(addons::etaLabel(3, 10.0), QStringLiteral("预计还需 30 秒"));
+    QCOMPARE(addons::etaLabel(2, 0.4), QStringLiteral("预计还需 1 秒"));
+    QCOMPARE(addons::etaLabel(1, 59.4), QStringLiteral("预计还需 59 秒"));
+    QCOMPARE(addons::etaLabel(1, 59.6), QStringLiteral("预计还需 1 分"));
+    QCOMPARE(addons::etaLabel(10, 30.0), QStringLiteral("预计还需 5 分"));
+    QCOMPARE(addons::etaLabel(100, 60.0), QStringLiteral("预计还需 1 小时 40 分"));
+}
+
+void tst_Addons::wrapAndClozeSelections()
+{
+    auto wrapped = addons::wrapSelection(QStringLiteral("hello world"), 6, 5,
+                                         QStringLiteral("<b>"), QStringLiteral("</b>"));
+    QCOMPARE(wrapped.text, QStringLiteral("hello <b>world</b>"));
+    QCOMPARE(wrapped.selectionStart, 9);
+    QCOMPARE(wrapped.selectionLength, 5);
+
+    // empty selection lands the caret between the tags, ready for typing
+    wrapped = addons::wrapSelection(QStringLiteral("abc"), 1, 0,
+                                    QStringLiteral("<i>"), QStringLiteral("</i>"));
+    QCOMPARE(wrapped.text, QStringLiteral("a<i></i>bc"));
+    QCOMPARE(wrapped.selectionStart, 4);
+    QCOMPARE(wrapped.selectionLength, 0);
+
+    // out-of-range selection clamps to the text
+    wrapped = addons::wrapSelection(QStringLiteral("abc"), -2, 99,
+                                    QStringLiteral("["), QStringLiteral("]"));
+    QCOMPARE(wrapped.text, QStringLiteral("[abc]"));
+    QCOMPARE(wrapped.selectionStart, 1);
+    QCOMPARE(wrapped.selectionLength, 3);
+
+    wrapped = addons::clozeSelection(QStringLiteral("abc"), 0, 3, 2);
+    QCOMPARE(wrapped.text, QStringLiteral("{{c2::abc}}"));
+    QCOMPARE(wrapped.selectionStart, 6);
+    QCOMPARE(wrapped.selectionLength, 3);
+
+    QCOMPARE(addons::nextClozeNumber(QString()), 1);
+    QCOMPARE(addons::nextClozeNumber(QStringLiteral("plain text")), 1);
+    QCOMPARE(addons::nextClozeNumber(QStringLiteral("{{c1::x}} {{c3::y}}")), 4);
+    QCOMPARE(addons::nextClozeNumber(QStringLiteral("{{c12::z}}")), 13);
 }
 
 QTEST_GUILESS_MAIN(tst_Addons)

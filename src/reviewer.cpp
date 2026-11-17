@@ -738,6 +738,7 @@ void ReviewerView::setCardDocument(const QString &bodyHtml, const QString &css, 
 
 void ReviewerView::updateCounts(const QueuedCards &queued)
 {
+    m_remainingCards = int(queued.newCount + queued.learningCount + queued.reviewCount);
     m_status->setText(QStringLiteral("新 %1 · 学习中 %2 · 待复习 %3 · 已答 %4")
                           .arg(queued.newCount)
                           .arg(queued.learningCount)
@@ -773,6 +774,12 @@ void ReviewerView::updateCardInfoLine()
     const QString ratings = addons::recentRatingsLabel(stats.revlog);
     if (!ratings.isEmpty()) {
         text += QStringLiteral(" · 最近 %1").arg(ratings);
+    }
+    // B21 · Review ETA: average answered time from this card's own revlog
+    // times the cards still queued. No extra backend call.
+    const QString eta = addons::etaLabel(m_remainingCards, addons::averageTakenSecs(stats.revlog));
+    if (!eta.isEmpty()) {
+        text += QStringLiteral(" · %1").arg(eta);
     }
     m_cardInfo->setText(text);
     m_cardInfo->setVisible(true);

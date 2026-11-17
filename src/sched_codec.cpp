@@ -315,6 +315,27 @@ QByteArray encodeAddNote(const NoteTemplate &note, qint64 deckId, const QStringL
     return out;
 }
 
+QByteArray encodeUpdateNotes(const QVector<NoteData> &notes)
+{
+    QByteArray out;
+    for (const NoteData &note : notes) {
+        QByteArray body;
+        ankiwire::appendInt64(body, 1, note.id);
+        ankiwire::appendString(body, 2, note.guid);
+        ankiwire::appendInt64(body, 3, note.notetypeId);
+        ankiwire::appendInt64(body, 4, note.mtimeSecs);
+        for (const QString &tag : note.tags) {
+            ankiwire::appendString(body, 6, tag);
+        }
+        for (const QString &field : note.fields) {
+            ankiwire::appendString(body, 7, field);
+        }
+        ankiwire::appendMessage(out, 1, body);
+    }
+    ankiwire::appendBool(out, 2, false);
+    return out;
+}
+
 QueuedCards decodeQueuedCards(const QByteArray &reply, QString *error)
 {
     QueuedCards out;

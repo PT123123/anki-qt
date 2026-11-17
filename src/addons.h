@@ -46,4 +46,45 @@ QString recentRatingsLabel(const QVector<CardRevlogEntry> &revlog, int maxEntrie
 QString frozenFieldKey(qint64 notetypeId, const QString &fieldName);
 QString frozenValueKey(qint64 notetypeId, const QString &fieldName);
 
+// B20 · Find & Replace. Plain or regex, case sensitivity optional. An empty
+// find or an invalid regex leaves the text untouched (count 0).
+struct ReplaceQuery
+{
+    QString find;
+    QString replace;
+    bool caseSensitive = false;
+    bool regex = false;
+};
+
+struct ReplaceResult
+{
+    QString text;
+    int count = 0;
+};
+
+ReplaceResult replaceInText(const QString &input, const ReplaceQuery &query);
+
+// B21 · Review ETA. Average of the newest takenSecs samples (manual
+// reschedules excluded); 0 when nothing usable remains.
+double averageTakenSecs(const QVector<CardRevlogEntry> &revlog, int maxEntries = 20);
+
+/// "预计还需 …" for remainingCards at avgSecs each; empty when either is 0.
+QString etaLabel(int remainingCards, double avgSecs);
+
+// B22 · Editor quick formatting: wrap the selection in an HTML tag pair, or
+// build a cloze. Returns the new field text and the selection to restore.
+struct WrapResult
+{
+    QString text;
+    int selectionStart = 0;
+    int selectionLength = 0;
+};
+
+WrapResult wrapSelection(const QString &text, int selStart, int selLength,
+                         const QString &openTag, const QString &closeTag);
+WrapResult clozeSelection(const QString &text, int selStart, int selLength, int clozeNumber);
+
+/// One past the highest {{cN:: already in the text; 1 when there is none.
+int nextClozeNumber(const QString &text);
+
 } // namespace addons

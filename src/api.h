@@ -62,6 +62,7 @@ inline constexpr uint32_t kServiceNotes = 25;
 inline constexpr uint32_t kNotesNewNote = 0;
 inline constexpr uint32_t kNotesAdd = 1;
 inline constexpr uint32_t kNotesDefaultsForAdding = 3;
+inline constexpr uint32_t kNotesUpdateNotes = 5;
 inline constexpr uint32_t kNotesGet = 6;
 
 inline constexpr uint32_t kServiceMedia = 41;

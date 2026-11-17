@@ -136,6 +136,7 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"graphs", "SVC_STATS", "STATS_GRAPHS", ankiapi::kServiceStats, ankiapi::kStatsGraphs},
         {"search_notes", "SVC_SEARCH", "SEARCH_NOTES", ankiapi::kServiceSearch, ankiapi::kSearchNotes},
         {"get_note", "SVC_NOTES", "NOTES_GET", ankiapi::kServiceNotes, ankiapi::kNotesGet},
+        {"update_notes", "SVC_NOTES", "NOTES_UPDATE_NOTES", ankiapi::kServiceNotes, ankiapi::kNotesUpdateNotes},
         {"all_tags", "SVC_TAGS", "TAGS_ALL", ankiapi::kServiceTags, ankiapi::kTagsAll},
         {"add_note_tags", "SVC_TAGS", "TAGS_ADD_NOTE", ankiapi::kServiceTags, ankiapi::kTagsAddNote},
         {"remove_note_tags", "SVC_TAGS", "TAGS_REMOVE_NOTE", ankiapi::kServiceTags, ankiapi::kTagsRemoveNote},

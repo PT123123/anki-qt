@@ -1,5 +1,6 @@
 #include "browser.h"
 
+#include "addons.h"
 #include "anki_backend.h"
 #include "audio_player.h"
 #include "card_host.h"
@@ -7,17 +8,23 @@
 #include "cardlink.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QColor>
+#include <QDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSet>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QVBoxLayout>
+
+#include <utility>
 
 namespace {
 
@@ -45,6 +52,137 @@ QColor rowTintColor(int color)
     }
 }
 
+// B20 · Find & Replace across the notes behind a set of cards. Preview first,
+// then one undoable update_notes call for the changed notes only.
+class FindReplaceDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    FindReplaceDialog(AnkiBackend *backend, const QVector<qint64> &cardIds, QWidget *parent)
+        : QDialog(parent), m_backend(backend)
+    {
+        setWindowTitle(QStringLiteral("查找替换"));
+        QString error;
+        QSet<qint64> seen;
+        for (qint64 cardId : cardIds) {
+            const CardFullData full = m_backend->cardFull(cardId, &error);
+            if (!error.isEmpty() || full.noteId <= 0 || seen.contains(full.noteId)) {
+                continue;
+            }
+            seen.insert(full.noteId);
+            const NoteData note = m_backend->note(full.noteId, &error);
+            if (!error.isEmpty()) {
+                break;
+            }
+            m_notes.push_back(note);
+        }
+
+        auto *layout = new QVBoxLayout(this);
+        auto *scope = new QLabel(QStringLiteral("作用范围：%1 张卡片对应的 %2 条笔记（全部字段）")
+                                     .arg(cardIds.size()).arg(m_notes.size()), this);
+        layout->addWidget(scope);
+        m_find = new QLineEdit(this);
+        m_find->setObjectName(QStringLiteral("frFind"));
+        m_find->setPlaceholderText(QStringLiteral("查找内容"));
+        layout->addWidget(m_find);
+        m_replace = new QLineEdit(this);
+        m_replace->setObjectName(QStringLiteral("frReplace"));
+        m_replace->setPlaceholderText(QStringLiteral("替换为（可为空）"));
+        layout->addWidget(m_replace);
+        auto *options = new QHBoxLayout;
+        m_case = new QCheckBox(QStringLiteral("区分大小写"), this);
+        m_case->setObjectName(QStringLiteral("frCase"));
+        m_regex = new QCheckBox(QStringLiteral("正则表达式"), this);
+        m_regex->setObjectName(QStringLiteral("frRegex"));
+        options->addWidget(m_case);
+        options->addWidget(m_regex);
+        options->addStretch(1);
+        layout->addLayout(options);
+        m_status = new QLabel(QStringLiteral("输入后先预览，再替换。替换可撤销。"), this);
+        m_status->setObjectName(QStringLiteral("frStatus"));
+        m_status->setWordWrap(true);
+        layout->addWidget(m_status);
+        auto *buttons = new QHBoxLayout;
+        auto *preview = new QPushButton(QStringLiteral("预览"), this);
+        preview->setObjectName(QStringLiteral("frPreviewBtn"));
+        m_apply = new QPushButton(QStringLiteral("替换"), this);
+        m_apply->setObjectName(QStringLiteral("frApply"));
+        m_apply->setEnabled(false);
+        auto *close = new QPushButton(QStringLiteral("关闭"), this);
+        buttons->addStretch(1);
+        buttons->addWidget(preview);
+        buttons->addWidget(m_apply);
+        buttons->addWidget(close);
+        layout->addLayout(buttons);
+
+        connect(preview, &QPushButton::clicked, this, &FindReplaceDialog::preview);
+        connect(m_apply, &QPushButton::clicked, this, &FindReplaceDialog::apply);
+        connect(close, &QPushButton::clicked, this, &QDialog::reject);
+        connect(m_find, &QLineEdit::returnPressed, this, &FindReplaceDialog::preview);
+    }
+
+signals:
+    void applied();
+
+private:
+    void preview()
+    {
+        addons::ReplaceQuery query;
+        query.find = m_find->text();
+        query.replace = m_replace->text();
+        query.caseSensitive = m_case->isChecked();
+        query.regex = m_regex->isChecked();
+        m_pending.clear();
+        m_apply->setEnabled(false);
+        if (query.find.isEmpty()) {
+            m_status->setText(QStringLiteral("查找内容为空。"));
+            return;
+        }
+        if (query.regex && !QRegularExpression(query.find).isValid()) {
+            m_status->setText(QStringLiteral("正则表达式无效，未做任何改动。"));
+            return;
+        }
+        int total = 0;
+        for (NoteData note : std::as_const(m_notes)) {
+            int noteCount = 0;
+            for (int i = 0; i < note.fields.size(); ++i) {
+                const addons::ReplaceResult result = addons::replaceInText(note.fields.at(i), query);
+                note.fields[i] = result.text;
+                noteCount += result.count;
+            }
+            if (noteCount > 0) {
+                m_pending.push_back(note);
+                total += noteCount;
+            }
+        }
+        m_status->setText(total > 0
+            ? QStringLiteral("将修改 %1 条笔记，共 %2 处。").arg(m_pending.size()).arg(total)
+            : QStringLiteral("没有匹配，未做任何改动。"));
+        m_apply->setEnabled(total > 0);
+    }
+
+    void apply()
+    {
+        QString error;
+        if (!m_backend->updateNotes(m_pending, &error)) {
+            m_status->setText(error.isEmpty() ? QStringLiteral("替换失败") : error);
+            return;
+        }
+        emit applied();
+        accept();
+    }
+
+    AnkiBackend *m_backend;
+    QVector<NoteData> m_notes;
+    QVector<NoteData> m_pending;
+    QLineEdit *m_find = nullptr;
+    QLineEdit *m_replace = nullptr;
+    QCheckBox *m_case = nullptr;
+    QCheckBox *m_regex = nullptr;
+    QLabel *m_status = nullptr;
+    QPushButton *m_apply = nullptr;
+};
+
 } // namespace
 
 BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
@@ -61,10 +199,13 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     m_search = new QLineEdit(top);
     m_search->setPlaceholderText(QStringLiteral("搜索词，如 deck:* 或字段文本"));
     m_searchButton = new QPushButton(QStringLiteral("搜索"), top);
+    m_replace = new QPushButton(QStringLiteral("查找替换…"), top);
+    m_replace->setObjectName(QStringLiteral("browserReplace"));
     m_status = new QLabel(top);
     topLayout->addWidget(m_back);
     topLayout->addWidget(m_search, 1);
     topLayout->addWidget(m_searchButton);
+    topLayout->addWidget(m_replace);
     topLayout->addWidget(m_status);
     layout->addWidget(top);
 
@@ -148,6 +289,27 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     connect(m_back, &QPushButton::clicked, this, &BrowserView::finished);
     connect(m_searchButton, &QPushButton::clicked, this, [this]() { browse(m_search->text()); });
     connect(m_search, &QLineEdit::returnPressed, this, [this]() { browse(m_search->text()); });
+    connect(m_replace, &QPushButton::clicked, this, &BrowserView::openFindReplace);
+}
+
+void BrowserView::openFindReplace()
+{
+    if (m_ids.isEmpty()) {
+        return;
+    }
+    // Selected card when there is one, otherwise the visible list (capped the
+    // same way the table is).
+    QVector<qint64> scope;
+    const int row = m_table->currentRow();
+    if (row >= 0 && row < m_ids.size()) {
+        scope.push_back(m_ids.at(row));
+    } else {
+        scope = m_ids.mid(0, qMin(int(m_ids.size()), kMaxRows));
+    }
+    FindReplaceDialog dialog(m_backend, scope, this);
+    dialog.setObjectName(QStringLiteral("findReplace"));
+    connect(&dialog, &FindReplaceDialog::applied, this, [this]() { runSearch(); });
+    dialog.exec();
 }
 
 void BrowserView::setMediaDirectory(const QString &dir)
@@ -276,3 +438,5 @@ void BrowserView::applyRowTint(int row, int color)
         }
     }
 }
+
+#include "browser.moc"

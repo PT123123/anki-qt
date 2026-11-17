@@ -78,6 +78,8 @@ public:
     bool buryCards(const QVector<qint64> &cardIds, QString *error);
     CardFullData cardFull(qint64 cardId, QString *error);
     NoteData note(qint64 noteId, QString *error);
+    /// B20: full-note round trip through update_notes; undoable (skip_undo_entry=false).
+    bool updateNotes(const QVector<NoteData> &notes, QString *error);
     QVector<qint64> searchNotes(const QString &query, QString *error);
     QStringList allTags(QString *error);
     bool addNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error);

@@ -13,6 +13,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QTextCursor>
 #include <QVBoxLayout>
 
 namespace {
@@ -185,7 +186,74 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
             target->insertPlainText(cardLinkText(picker.selectedCardId()));
         }
     });
-    layout->addWidget(insertLink);
+
+    // B22 · Quick formatting: wrap the selection of the last focused field.
+    auto formatTarget = [this]() -> QPlainTextEdit * {
+        QPlainTextEdit *target = m_lastFocusedField;
+        if (!m_fieldEditors.contains(target)) {
+            target = m_fieldEditors.isEmpty() ? nullptr : m_fieldEditors.first();
+        }
+        return target;
+    };
+    auto applyWrap = [this, formatTarget](const QString &open, const QString &close) {
+        QPlainTextEdit *target = formatTarget();
+        if (!target) {
+            return;
+        }
+        QTextCursor cursor = target->textCursor();
+        const addons::WrapResult result =
+            addons::wrapSelection(target->toPlainText(), cursor.selectionStart(),
+                                  cursor.selectionEnd() - cursor.selectionStart(), open, close);
+        target->setPlainText(result.text);
+        cursor.setPosition(result.selectionStart);
+        cursor.setPosition(result.selectionStart + result.selectionLength, QTextCursor::KeepAnchor);
+        target->setTextCursor(cursor);
+        target->setFocus();
+    };
+    auto *bold = new QPushButton(QStringLiteral("粗体"), this);
+    bold->setObjectName(QStringLiteral("fmtBold"));
+    connect(bold, &QPushButton::clicked, this, [applyWrap]() {
+        applyWrap(QStringLiteral("<b>"), QStringLiteral("</b>"));
+    });
+    auto *italic = new QPushButton(QStringLiteral("斜体"), this);
+    italic->setObjectName(QStringLiteral("fmtItalic"));
+    connect(italic, &QPushButton::clicked, this, [applyWrap]() {
+        applyWrap(QStringLiteral("<i>"), QStringLiteral("</i>"));
+    });
+    auto *highlight = new QPushButton(QStringLiteral("高亮"), this);
+    highlight->setObjectName(QStringLiteral("fmtHighlight"));
+    connect(highlight, &QPushButton::clicked, this, [applyWrap]() {
+        applyWrap(QStringLiteral("<mark>"), QStringLiteral("</mark>"));
+    });
+    auto *cloze = new QPushButton(QStringLiteral("挖空"), this);
+    cloze->setObjectName(QStringLiteral("fmtCloze"));
+    cloze->setToolTip(QStringLiteral("把选区变成 {{cN::…}}，N 自动取当前字段最大编号 +1"));
+    connect(cloze, &QPushButton::clicked, this, [this, formatTarget]() {
+        QPlainTextEdit *target = formatTarget();
+        if (!target) {
+            return;
+        }
+        QTextCursor cursor = target->textCursor();
+        const int number = addons::nextClozeNumber(target->toPlainText());
+        const addons::WrapResult result =
+            addons::clozeSelection(target->toPlainText(), cursor.selectionStart(),
+                                   cursor.selectionEnd() - cursor.selectionStart(), number);
+        target->setPlainText(result.text);
+        cursor.setPosition(result.selectionStart);
+        cursor.setPosition(result.selectionStart + result.selectionLength, QTextCursor::KeepAnchor);
+        target->setTextCursor(cursor);
+        target->setFocus();
+    });
+    auto *toolsRow = new QWidget(this);
+    auto *toolsLayout = new QHBoxLayout(toolsRow);
+    toolsLayout->setContentsMargins(0, 0, 0, 0);
+    toolsLayout->addWidget(insertLink);
+    toolsLayout->addWidget(bold);
+    toolsLayout->addWidget(italic);
+    toolsLayout->addWidget(highlight);
+    toolsLayout->addWidget(cloze);
+    toolsLayout->addStretch(1);
+    layout->addWidget(toolsRow);
     layout->addLayout(m_fieldsForm);
 
     m_hint = new QLabel(this);

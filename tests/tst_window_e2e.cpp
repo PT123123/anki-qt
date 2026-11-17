@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -18,6 +19,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTableWidget>
+#include <QTextCursor>
 #include <QTimer>
 
 #include "addons.h"
@@ -148,6 +150,9 @@ private slots:
     void browserSearchFiltersRowsAndTintsFlaggedRow();
     void speedFocusAutoRevealsThenAutoAnswers();
     void frozenFieldsKeepPinnedValueAcrossAdds();
+    void findReplacePreviewsAppliesAndUndoes();
+    void editorToolbarWrapsSelectionAndSaves();
+    void reviewerEtaAppearsAfterFirstAnswer();
 
 private:
     struct Seeded
@@ -183,6 +188,10 @@ void TestWindowE2E::initTestCase()
     connect(m_watchdog, &QTimer::timeout, this, [this]() {
         QWidget *modal = QApplication::activeModalWidget();
         if (!modal) {
+            return;
+        }
+        // The find&replace dialog is driven by the gate itself, not an error.
+        if (modal->objectName() == QStringLiteral("findReplace")) {
             return;
         }
         if (auto *box = qobject_cast<QMessageBox *>(modal)) {
@@ -865,6 +874,238 @@ void TestWindowE2E::frozenFieldsKeepPinnedValueAcrossAdds()
     QCOMPARE(dialog.addedCount(), 3);
     // the third note's front differs, so count the whole E2EFROZEN* family
     QCOMPARE(backend.searchNotes(QStringLiteral("E2EFROZEN*"), &error).size(), 3);
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// B20 · Find & Replace, real dialog + real update_notes: a no-match preview
+// must leave apply disabled, a matching preview must state the exact counts,
+// apply must rewrite only the matched notes and refresh the table, and the
+// whole change must be undoable (skip_undo_entry = false on the wire).
+void TestWindowE2E::findReplacePreviewsAppliesAndUndoes()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("replace"), QStringLiteral("E2EDeckReplace"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EREPLACEME"),
+                     QStringLiteral("E2EREPLBACK1")), qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EREPLACEME"),
+                     QStringLiteral("E2EREPLBACK2")), qPrintable(m_failure));
+
+    BrowserView browser(&backend);
+    browser.resize(900, 600);
+    browser.show();
+    browser.browse(QStringLiteral("deck:*"));
+    auto *table = browser.findChild<QTableWidget *>();
+    QVERIFY2(table != nullptr, "no QTableWidget in the browser view");
+    QCOMPARE(table->rowCount(), 2);
+    table->clearSelection();
+    table->setCurrentCell(-1, -1); // no row selected → scope is the whole list
+
+    QPushButton *open = buttonByObjectName(&browser, QStringLiteral("browserReplace"));
+    QVERIFY2(open != nullptr, "no find&replace button");
+
+    QString controlStatus;
+    QString previewStatus;
+    bool controlApplyDisabled = false;
+    bool applied = false;
+    // exec() blocks inside the click below; drive the dialog from a timer that
+    // fires in its modal loop. The watchdog exempts objectName "findReplace".
+    QTimer::singleShot(500, this, [&]() {
+        auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dlg) {
+            return;
+        }
+        auto *find = dlg->findChild<QLineEdit *>(QStringLiteral("frFind"));
+        auto *repl = dlg->findChild<QLineEdit *>(QStringLiteral("frReplace"));
+        auto *status = dlg->findChild<QLabel *>(QStringLiteral("frStatus"));
+        auto *previewBtn = dlg->findChild<QPushButton *>(QStringLiteral("frPreviewBtn"));
+        auto *applyBtn = dlg->findChild<QPushButton *>(QStringLiteral("frApply"));
+        if (!find || !repl || !status || !previewBtn || !applyBtn) {
+            dlg->reject();
+            return;
+        }
+        find->setText(QStringLiteral("E2EZZZNOMATCH"));
+        repl->setText(QStringLiteral("X"));
+        QTest::mouseClick(previewBtn, Qt::LeftButton);
+        controlStatus = status->text();
+        controlApplyDisabled = !applyBtn->isEnabled();
+
+        find->setText(QStringLiteral("E2EREPLACEME"));
+        repl->setText(QStringLiteral("E2EREPLACED"));
+        QTest::mouseClick(previewBtn, Qt::LeftButton);
+        previewStatus = status->text();
+        applied = applyBtn->isEnabled();
+        if (applied) {
+            QTest::mouseClick(applyBtn, Qt::LeftButton);
+        } else {
+            dlg->reject();
+        }
+    });
+    QTest::mouseClick(open, Qt::LeftButton);
+
+    QCOMPARE(controlStatus, QStringLiteral("没有匹配，未做任何改动。"));
+    QVERIFY2(controlApplyDisabled, "apply was enabled for a no-match preview");
+    QCOMPARE(previewStatus, QStringLiteral("将修改 2 条笔记，共 2 处。"));
+    QVERIFY2(applied, "apply stayed disabled for a matching preview");
+
+    QString error;
+    QCOMPARE(backend.searchNotes(QStringLiteral("E2EREPLACEME"), &error).size(), 0);
+    const QVector<qint64> noteIds = backend.searchNotes(QStringLiteral("E2EREPLACED"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(noteIds.size(), 2);
+    for (qint64 noteId : noteIds) {
+        const NoteData note = backend.note(noteId, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(note.fields.at(0), QStringLiteral("E2EREPLACED"));
+    }
+    QVERIFY2(table->item(0, 0)->text().contains(QStringLiteral("E2EREPLACED")),
+             qPrintable(QStringLiteral("applied() did not refresh the table: %1")
+                            .arg(table->item(0, 0)->text())));
+
+    // Undo through the same backend entry the reviewer's Ctrl+Z uses.
+    QVERIFY2(backend.undo(&error), qPrintable(error));
+    QCOMPARE(backend.searchNotes(QStringLiteral("E2EREPLACEME"), &error).size(), 2);
+    QCOMPARE(backend.searchNotes(QStringLiteral("E2EREPLACED"), &error).size(), 0);
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// B22 · Quick formatting, real dialog: the toolbar wraps the live selection,
+// keeps it selected for the next wrap, cloze numbers climb per field, and the
+// formatted text survives the save path into the collection.
+void TestWindowE2E::editorToolbarWrapsSelectionAndSaves()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("format"), QStringLiteral("E2EDeckFormat"), &seeded),
+             qPrintable(m_failure));
+
+    AddNoteDialog dialog(&backend);
+    dialog.resize(520, 420);
+    dialog.show(); // non-modal on purpose: the watchdog closes modal dialogs
+    QTest::qWait(200);
+    QComboBox *notetypeCombo = nullptr;
+    for (QComboBox *combo : dialog.findChildren<QComboBox *>()) {
+        if (combo->findData(seeded.notetypeId) >= 0) {
+            notetypeCombo = combo;
+        }
+    }
+    QVERIFY2(notetypeCombo != nullptr, "no notetype combo holding the seeded notetype");
+    notetypeCombo->setCurrentIndex(notetypeCombo->findData(seeded.notetypeId));
+    QTest::qWait(100);
+
+    const auto editors = dialog.findChildren<QPlainTextEdit *>();
+    QVERIFY2(editors.size() >= 2, "need >=2 field editors");
+    QPlainTextEdit *front = editors.at(0);
+    front->setPlainText(QStringLiteral("hello world"));
+    front->setFocus();
+    QTest::qWait(100);
+    QTextCursor cursor = front->textCursor();
+    cursor.setPosition(6);
+    cursor.setPosition(11, QTextCursor::KeepAnchor);
+    front->setTextCursor(cursor);
+
+    QPushButton *bold = buttonByObjectName(&dialog, QStringLiteral("fmtBold"));
+    QPushButton *italic = buttonByObjectName(&dialog, QStringLiteral("fmtItalic"));
+    QPushButton *highlight = buttonByObjectName(&dialog, QStringLiteral("fmtHighlight"));
+    QPushButton *cloze = buttonByObjectName(&dialog, QStringLiteral("fmtCloze"));
+    QVERIFY2(bold && italic && highlight && cloze, "formatting toolbar button missing");
+
+    QTest::mouseClick(bold, Qt::LeftButton);
+    QCOMPARE(front->toPlainText(), QStringLiteral("hello <b>world</b>"));
+    QCOMPARE(front->textCursor().selectedText(), QStringLiteral("world"));
+    QCOMPARE(front->textCursor().selectionStart(), 9);
+
+    QTest::mouseClick(italic, Qt::LeftButton);
+    QCOMPARE(front->toPlainText(), QStringLiteral("hello <b><i>world</i></b>"));
+    QTest::mouseClick(highlight, Qt::LeftButton);
+    QCOMPARE(front->toPlainText(), QStringLiteral("hello <b><i><mark>world</mark></i></b>"));
+    QCOMPARE(front->textCursor().selectedText(), QStringLiteral("world"));
+
+    QTest::mouseClick(cloze, Qt::LeftButton);
+    QCOMPARE(front->toPlainText(),
+             QStringLiteral("hello <b><i><mark>{{c1::world}}</mark></i></b>"));
+    // selection survived the first cloze, so the second wraps it again at c2
+    QTest::mouseClick(cloze, Qt::LeftButton);
+    QCOMPARE(front->toPlainText(),
+             QStringLiteral("hello <b><i><mark>{{c1::{{c2::world}}}}</mark></i></b>"));
+
+    editors.at(1)->setPlainText(QStringLiteral("E2EFMTBACK"));
+    QPushButton *save = visibleButtonWithText(&dialog, QStringLiteral("保存"));
+    QVERIFY2(save != nullptr, "no save button");
+    QTest::mouseClick(save, Qt::LeftButton);
+    QTest::qWait(200);
+    QVERIFY2(!dialog.isVisible(), "save did not close the dialog");
+
+    QString error;
+    const QVector<qint64> noteIds = backend.searchNotes(QStringLiteral("E2EFMTBACK"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(noteIds.size(), 1);
+    const NoteData note = backend.note(noteIds.first(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(note.fields.at(0),
+             QStringLiteral("hello <b><i><mark>{{c1::{{c2::world}}}}</mark></i></b>"));
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// B21 · Review ETA, real reviewer: a brand-new card has no timing history and
+// must show no estimate; after the first answer the card returns through
+// learn-ahead with a revlog sample, and the info line must carry 预计还需.
+void TestWindowE2E::reviewerEtaAppearsAfterFirstAnswer()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("eta"), QStringLiteral("E2EDeckEta"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EETAFRONT"),
+                     QStringLiteral("E2EETABACK")), qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2EETAFRONT"), QString(), 30000), qPrintable(m_failure));
+
+    // Control: no revlog yet → no estimate on the new card's info line.
+    QVERIFY2(labelWithText(&reviewer, QStringLiteral("新卡")) != nullptr,
+             "no new-card info line before answering");
+    QVERIFY2(labelWithText(&reviewer, QStringLiteral("预计还需")) == nullptr,
+             "a new card with no history already shows an ETA");
+
+    QPushButton *showAnswer = visibleButtonWithText(&reviewer, QStringLiteral("显示答案"));
+    QVERIFY2(showAnswer != nullptr, "no show-answer button");
+    QTest::mouseClick(showAnswer, Qt::LeftButton);
+    QVERIFY2(waitQa(card, QStringLiteral("E2EETABACK"), QString(), 30000), qPrintable(m_failure));
+    QPushButton *good = visibleButtonWithText(&reviewer, QStringLiteral("(3)"));
+    QVERIFY2(good != nullptr, "no (3) ease button after the answer");
+    QTest::mouseClick(good, Qt::LeftButton);
+
+    // The 1-minute learning step comes back via learn-ahead; its info line
+    // must now carry the estimate built from the answer just recorded.
+    QElapsedTimer etaWait;
+    etaWait.start();
+    QLabel *eta = nullptr;
+    while (!eta && etaWait.elapsed() < 30000) {
+        eta = labelWithText(&reviewer, QStringLiteral("预计还需"));
+        if (!eta) {
+            QTest::qWait(100);
+        }
+    }
+    QVERIFY2(eta != nullptr,
+             qPrintable(QStringLiteral("no ETA after the first answer; dialogs: %1")
+                            .arg(m_dialogs.join(QStringLiteral(" ; ")))));
+    qDebug() << "eta info line:" << eta->text();
+    QVERIFY2(eta->text().contains(QStringLiteral("最近")),
+             qPrintable(QStringLiteral("ratings block missing: %1").arg(eta->text())));
 
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();

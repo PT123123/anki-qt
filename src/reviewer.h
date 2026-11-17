@@ -101,6 +101,7 @@ private:
     QString m_audioError;
     qint64 m_deckId = 0;
     int m_answeredCount = 0;
+    int m_remainingCards = 0;
     bool m_showingAnswer = false;
     bool m_autoplay = true;
     bool m_replayQuestionOnAnswer = true;

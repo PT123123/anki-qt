@@ -68,6 +68,7 @@ pub const SVC_NOTES: u32 = 25;
 pub const NOTES_NEW_NOTE: u32 = 0;
 pub const NOTES_ADD: u32 = 1;
 pub const NOTES_DEFAULTS_FOR_ADDING: u32 = 3;
+pub const NOTES_UPDATE_NOTES: u32 = 5;
 pub const NOTES_GET: u32 = 6;
 
 /// anki.media.BackendMediaService

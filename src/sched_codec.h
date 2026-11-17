@@ -191,6 +191,11 @@ QByteArray encodeRenderExistingCard(qint64 cardId, bool browser);
 // anki.notes.AddNoteRequest { Note note = 1; int64 deck_id = 2; }
 QByteArray encodeAddNote(const NoteTemplate &note, qint64 deckId, const QStringList &fields);
 
+// anki.notes.UpdateNotesRequest { repeated Note notes = 1; bool skip_undo_entry = 2; }
+// Full NoteData round-trips (guid/mtime/tags included); usn stays unset like
+// encodeAddNote — the backend assigns it.
+QByteArray encodeUpdateNotes(const QVector<NoteData> &notes);
+
 QueuedCards decodeQueuedCards(const QByteArray &reply, QString *error);
 RenderedCard decodeRenderCardResponse(const QByteArray &reply, QString *error);
 

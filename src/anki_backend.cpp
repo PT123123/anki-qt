@@ -376,6 +376,13 @@ NoteData AnkiBackend::note(qint64 noteId, QString *error)
     return ankodec::decodeNoteData(reply, error);
 }
 
+bool AnkiBackend::updateNotes(const QVector<NoteData> &notes, QString *error)
+{
+    const QByteArray request = ankodec::encodeUpdateNotes(notes);
+    QByteArray ignored;
+    return run(ankiapi::kServiceNotes, ankiapi::kNotesUpdateNotes, request, &ignored, error);
+}
+
 QVector<qint64> AnkiBackend::searchNotes(const QString &query, QString *error)
 {
     const QByteArray request = ankodec::encodeSearchRequest(query);
