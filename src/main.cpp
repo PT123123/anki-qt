@@ -12,6 +12,7 @@
 #include <QMainWindow>
 #include <QPalette>
 #include <QProgressDialog>
+#include <QSettings>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -22,6 +23,8 @@
 
 #include "anki_backend.h"
 #include "ankiconnect.h"
+#include "lansync_node.h"
+#include "lansync_ui.h"
 #include "browser.h"
 #include "deckoptions.h"
 #include "editor.h"
@@ -281,6 +284,10 @@ public:
         m_stats->setObjectName(QStringLiteral("secondary"));
         m_stats->setCursor(Qt::PointingHandCursor);
         m_stats->setToolTip(QStringLiteral("复习热力图与真实保持率（整库统计）"));
+        m_lansyncBtn = new QPushButton(QStringLiteral("局域网同步"), detailPanel);
+        m_lansyncBtn->setObjectName(QStringLiteral("secondary"));
+        m_lansyncBtn->setCursor(Qt::PointingHandCursor);
+        m_lansyncBtn->setToolTip(QStringLiteral("与同局域网的 Anki Plus 手机自动同步（免配对码）"));
         m_delete = new QPushButton(QStringLiteral("删除牌组"), detailPanel);
         m_delete->setObjectName(QStringLiteral("danger"));
         m_delete->setCursor(Qt::PointingHandCursor);
@@ -289,6 +296,7 @@ public:
         actions->addWidget(m_browse);
         actions->addWidget(m_deckOptions);
         actions->addWidget(m_stats);
+        actions->addWidget(m_lansyncBtn);
         actions->addStretch(1);
         actions->addWidget(m_delete);
         detailLayout->addLayout(actions);
@@ -326,6 +334,10 @@ public:
         connect(m_deckOptions, &QPushButton::clicked, this, &MainWindow::showDeckOptions);
         connect(m_stats, &QPushButton::clicked, this, [this]() {
             StatsDialog dialog(m_backend, QString(), this);
+            dialog.exec();
+        });
+        connect(m_lansyncBtn, &QPushButton::clicked, this, [this]() {
+            LanSyncDialog dialog(m_backend, m_lansync, this);
             dialog.exec();
         });
         connect(m_delete, &QPushButton::clicked, this, &MainWindow::deleteCurrentDeck);
@@ -367,8 +379,29 @@ public:
             }
         });
 
+        startLanSync();
         refresh();
         startAnkiConnectServer();
+    }
+
+private:
+    /// B20/B21 · 零配置局域网同步：启动即运行（lansync/enabled 默认开）。
+    /// 发现/自动配对/60s 轮次全部在 LanSyncNode 内部，UI 只读状态。
+    void startLanSync()
+    {
+        const QString enabledKey = QStringLiteral("lansync/enabled");
+        QSettings preferences(QStringLiteral("PT123123"), QStringLiteral("Anki Qt"));
+        if (!preferences.value(enabledKey, true).toBool()) {
+            return;
+        }
+        m_lansync = new lansync::LanSyncNode(this);
+        m_lansync->setBackend(m_backend);
+        QString error;
+        if (!m_lansync->start(collectionDir(), 5600, &error)) {
+            statusBar()->showMessage(error, 8000);
+            m_lansync->deleteLater();
+            m_lansync = nullptr;
+        }
     }
 
 private:
@@ -739,10 +772,12 @@ private:
     QPushButton *m_startReview = nullptr;
     QPushButton *m_deckOptions = nullptr;
     QPushButton *m_stats = nullptr;
+    QPushButton *m_lansyncBtn = nullptr;
     QPushButton *m_delete = nullptr;
     QTimer *m_progressTimer = nullptr;
     QProgressDialog *m_progressDialog = nullptr;
     AnkiConnectServer *m_ankiConnect = nullptr;
+    lansync::LanSyncNode *m_lansync = nullptr;
     std::thread m_jobThread;
 };
 

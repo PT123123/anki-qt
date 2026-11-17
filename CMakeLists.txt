@@ -9,7 +9,7 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test Svg Multimedia Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test Svg Multimedia Concurrent Network)
 
 set(ANKI_DESKTOP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../anki-desktop")
 file(TO_CMAKE_PATH "${ANKI_DESKTOP_ROOT}" ANKI_DESKTOP_ROOT)
@@ -58,8 +58,8 @@ target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
     "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp)
-target_link_libraries(anki-qt PRIVATE anki_core Qt6::Widgets)
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp)
+target_link_libraries(anki-qt PRIVATE anki_core anki_lantransport Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 
 enable_testing()
@@ -199,6 +199,18 @@ add_library(anki_lansync STATIC
 target_include_directories(anki_lansync PUBLIC src)
 target_link_libraries(anki_lansync PUBLIC Qt6::Core bcrypt)
 
+# B20 · LAN sync transport: threaded HTTP surface + UDP discovery + the node
+# coordinator (identity / standing ticket / auto-pair scan / B21 rounds).
+# Reaches rslib through anki_core's AnkiBackend for the apkg legs.
+add_library(anki_lantransport STATIC
+    src/lansync_server.cpp
+    src/lansync_client.cpp
+    src/lansync_discovery.cpp
+    src/lansync_node.cpp
+)
+target_include_directories(anki_lantransport PUBLIC src)
+target_link_libraries(anki_lantransport PUBLIC anki_lansync anki_core Qt6::Network ws2_32)
+
 # 第三方实现门：C++ 自己从固定输入重算，与 docs/lan-sync/vectors.json（由桌面 Python
 # 生成、安卓 JVM 测试也吃同一份）逐字节对账。权威文件读不到就 FAIL —— 静默跳过等于没有门。
 add_executable(tst_lansync tests/tst_lansync.cpp)
@@ -264,3 +276,34 @@ add_executable(tst_addons tests/tst_addons.cpp)
 target_link_libraries(tst_addons PRIVATE anki_core Qt6::Test)
 anki_test(addons tst_addons)
 set_tests_properties(addons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# B20 · 传输门：同进程两个真 LanSyncNode——免码自动配对收敛、错码 401、/info 票据、
+# 未知 kid 403。offscreen；不经真实广播（发现包编解码单独有门）。
+add_executable(tst_lansync_transport tests/tst_lansync_transport.cpp)
+target_link_libraries(tst_lansync_transport PRIVATE anki_lantransport Qt6::Test)
+anki_test(lansync_transport tst_lansync_transport)
+set_tests_properties(lansync_transport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# B20 · 发现门：announce 包与安卓编码兼容、双 magic 解码、垃圾拒绝、地址规则、
+# 回环 UDP 真到达。offscreen。
+add_executable(tst_lansync_discovery tests/tst_lansync_discovery.cpp)
+target_link_libraries(tst_lansync_discovery PRIVATE anki_lantransport Qt6::Test)
+anki_test(lansync_discovery tst_lansync_discovery)
+set_tests_properties(lansync_discovery PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# B21 · 数据面门：两个真节点 + 两个真收集——自动配对后 push/pull 收敛、
+# 删除不传播（apkg 语义 §6.1）。真 dll，轮次可能整库导出，超时放宽。
+add_executable(tst_lansync_round tests/tst_lansync_round.cpp)
+target_link_libraries(tst_lansync_round PRIVATE anki_lantransport Qt6::Test)
+target_compile_definitions(tst_lansync_round PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(lansync_round tst_lansync_round)
+set_tests_properties(lansync_round PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 420
+)
+
+# B20/B21 · 互通探针：Python 台架（tools/lansync_e2e.py 的 arm_cpp）拉起本进程，
+# 对 C++ 节点跑配对与 apkg 往返——无真机条件下最强的跨实现证明。
+add_executable(lansync-probe tools/lansync_probe_main.cpp)
+target_link_libraries(lansync-probe PRIVATE anki_lantransport anki_core)
+target_compile_definitions(lansync-probe PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")

@@ -493,7 +493,26 @@ QJsonValue AnkiConnectServer::dispatch(const QString &action, const QJsonObject 
                 }
                 values << fieldsJson.value(name).toString();
             }
-            return m_backend->addNote(modelId, deckId, values, error);
+            const qint64 noteId = m_backend->addNote(modelId, deckId, values, error);
+            if (noteId <= 0 || !error->isEmpty()) {
+                return noteId;
+            }
+            // the add_note wire path carries no tags — apply them via the tags
+            // service like upstream does after the note exists
+            const auto tagsJson = note.value(QStringLiteral("tags"));
+            if (tagsJson.isArray()) {
+                QStringList tagList;
+                for (const auto &tag : tagsJson.toArray()) {
+                    const QString value = tag.toString();
+                    if (!value.isEmpty()) {
+                        tagList << value;
+                    }
+                }
+                if (!tagList.isEmpty()) {
+                    m_backend->addNoteTags({noteId}, tagList.join(QLatin1Char(' ')), error);
+                }
+            }
+            return noteId;
         };
 
         if (action == QStringLiteral("addNote")) {

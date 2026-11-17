@@ -901,6 +901,25 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   `curl 127.0.0.1:8765` 实测 `version`→`{"error":null,"result":6}`、`deckNames` 回真实牌组列表、
   `findCards deck:Bank` 回真实卡 id 列表、未知动作回 `unsupported action: noSuchAction` 错误信封；
   跑完按 PID 收尾。写动作与设置开关仍只由 `ankiconnect` 门覆盖，Yomichan 实际连通未验。
+- **2026-11-18 GUI 写路径探针 + 一个真 bug 修复**（ZCode agent）：一次性收集目录起 exe，curl 全链路
+  写探针——`modelNames`/`modelFieldNames`（zh-CN 库：问答题→正面/背面）、`addNote`（含 `\uXXXX` 转义
+  中文字段，note id 返回）、`findCards deck:` 命中、`cardsInfo`/`notesInfo` 字段中文无损、`cardsInfo`
+  收到 note id 时按上游语义报「No such card」（cardsInfo 吃**卡 id**，不是 note id）。探针抓出真 bug：
+  **addNote 的 tags 参数没生效**（add_note 线格式不携带 tags）→ 桥内改为建卡成功后走 addNoteTags(45/7)，
+  `tst_ankiconnect` 补断言钉住后门复绿；GUI 复测 `findNotes tag:`/`getTags` 命中。主窗口
+  PrintWindow 截图确认「统计」按钮就位（%TEMP%\anki-gui-probe.png），探针进程已按 PID 收尾、
+  一次性收集目录已删。
+- **Android 端（Anki Plus，2026-11-18）**：`AnkiDroid/.../pages/AnkiConnectDispatcher.kt`（suspend 纯
+  逻辑，`withCol` 驱动 libanki）+ `AnkiConnectServer.kt`（NanoHTTPD 127.0.0.1:8765 +
+  AnkiConnectManager 单例，DeckPicker onCreate 起 / onDestroy 停，设置开关+端口即时重启生效）；
+  动作子集与桌面一致（addNote 同样建缺失牌组；storeMediaFile 走 protobuf ByteString）。设置项在
+  高级→插件（`values/preferences.xml` 键 + `10-preferences.xml` 标题 + `values-zh-rCN` 翻译）。
+  Robolectric 门 `AnkiConnectDispatcherTest` **8/8 绿**（`just test pages.AnkiConnectDispatcherTest`；
+  `just test` 自动加 `com.ichi2.anki.` 前缀，子包测试要传完整后缀）；`just verify` 绿。跑测试前
+  ImageOcclusionViewModelTest 的两处预置编译错误已被并行会话修掉（未提交），测试源集才得以编译；
+  并行会话还向本门补了 `emptyIdListsAreRejectedLikeDesktop` / `storeMediaFileReturnsTheStoredName`
+  两槽（8 槽中含此 2）。storeMediaFile 桌面门覆盖、Android 门未覆盖（内存收集模式的 media 目录语义
+  不同）。
 
 #### B16 · 双链（[[卡片id]] wikilink；2026-11-16）
 - 状态：✅ 已完成并验证（2026-11-16，Qoder agent）
@@ -925,6 +944,37 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   rslib 正则解析报错 → 值必须整体加引号（`re:"…"`，unescape_quotes 只转 `\"`，反斜杠保留）；
   ②测试里 `"[[%19]]".arg(id)` 的 `%19` 被 QString::arg 当成 19 号占位符整体替换，
   「更长 id」控制臂变成了第三条 plain 链接（3≠2）→ 显式拼接 id+9。
+
+#### B20 · LAN sync 传输 + 发现 + 自动配对（C++ 桌面端；2026-11-18）
+- 状态：🟢 代码完成·已验证（2026-11-18，ZCode agent。`lansync_transport` 6/6 + `lansync_discovery` 6/6 门绿；B8 协议核心四层只复用不改。目标：桌面产品端点
+  = anki-qt，对安卓免码自动配对、免档位自动同步；PyQt6 端不再是产品端点，仅保留参考实现与台架）
+- 认领者：ZCode agent
+- 认领时间：2026-11-18（UTC+8）
+- 独占新文件：`src/lansync_server.{h,cpp}`、`src/lansync_client.{h,cpp}`、`src/lansync_discovery.{h,cpp}`、
+  `src/lansync_node.{h,cpp}`、`tools/lansync_probe_main.cpp`、`tests/tst_lansync_transport.cpp`、
+  `tests/tst_lansync_discovery.cpp`
+- 共享文件：`CMakeLists.txt`/`justfile`（追加）；`src/main.cpp`（「局域网同步」入口，随 B21）
+- 设计：/info 加 `autopair`+`pair_ticket`（§4.7 票据在带传输，人工安全码比对改日志记录；
+  仅两端都宣告 autopair 时发生，device_id 字典序小的一端单向发起）；服务端每路由
+  `Connection: close`（§5.1）；autopair 默认开（用户拍板：单人自家局域网）。
+
+#### B21 · LAN sync apkg 数据面 + 固定调度 + UI（C++ 桌面端；2026-11-18）
+- 状态：🟡 进行中（2026-11-18，ZCode agent 认领，与 B17 同人顺次）
+- 认领者：ZCode agent
+- 认领时间：2026-11-18（UTC+8）
+- 独占新文件：`tests/tst_lansync_round.cpp`
+- 共享文件：`src/main.cpp`（动作行「局域网同步」按钮 + noteLocalWrite 挂钩）、
+  `src/settings.{h,cpp}`（lansync 组偏好）
+- 调试战果（四层 bug 叠出，全靠日志+裸 Winsock 对照实验定位）：① Windows 下 QTcpSocket 的
+  connect 在外来 std::thread 上必超时（主线程同代码秒通）→ 服务端与客户端全部改裸 Winsock；
+  ② Winsock select() 在外来线程偶发 -1/error-0 → 非阻塞 accept+Sleep 轮询替代；③ 每对象
+  WSAStartup/WSACleanup 对：第二个节点 start() 里的 stop() 触发 WSACleanup 把第一个节点的
+  listen socket 一起作废（先启动的必死、后启动的必活，100% 复现）→ 进程级引用计数 lansync_wsa.h；
+  ④ /apkg/import body 必须**总是**落盘（小包走内存路径 → importApkg("") 空路径）。
+- 设计：apkg push→pull（复用 B10 exportApkg/importApkg + presets；删除不传播的局限照 §6.1，
+  UI 常驻说明，hub 暂不做）；调度固定 60s + 写入 5s 去抖/最小间隔 15s + /round/notify 触发，
+  无档位 UI；QSettings `lansync/enabled`(默认 true)/`lansync/autopair`(默认 true)/`lansync/port`(5600)；
+  身份存收集目录 `lansync-identity.json`（两实例测试天然异 id）。
 
 ### C · 工程 / 质量
 #### C1 · anki-qt git 化 + .gitignore

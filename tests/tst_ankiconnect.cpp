@@ -360,9 +360,18 @@ void TestAnkiConnect::addNoteViaApi()
                        {QStringLiteral("note"),
                         QJsonObject{{QStringLiteral("deckName"), QString::fromUtf8(kProbeDeck)},
                                     {QStringLiteral("modelName"), m_modelName},
-                                    {QStringLiteral("fields"), fields}}}});
+                                    {QStringLiteral("fields"), fields},
+                                    {QStringLiteral("tags"), QJsonArray{QStringLiteral("api-note-tag")}}}}});
     QVERIFY(added.value(QStringLiteral("result")).toDouble() > 0);
     QVERIFY(added.value(QStringLiteral("error")).isNull());
+
+    // the add_note wire path carries no tags — the bridge applies them via the
+    // tags service after the note exists (fixed during GUI probe, 2026-11-18)
+    const qint64 addedId = static_cast<qint64>(added.value(QStringLiteral("result")).toDouble());
+    const QStringList tags = m_backend->allTags(nullptr);
+    QVERIFY2(tags.contains(QStringLiteral("api-note-tag")),
+             qPrintable(QStringLiteral("tags after addNote: %1").arg(tags.join(QChar(',')))));
+    Q_UNUSED(addedId);
 
     // a note with a missing model fails cleanly; addNotes degrades per-note
     const QJsonObject badModel =
