@@ -12,6 +12,7 @@ pub const COL_LATEST_PROGRESS: u32 = 4;
 pub const COL_SET_WANTS_ABORT: u32 = 5;
 pub const COL_GET_UNDO_STATUS: u32 = 7;
 pub const COL_UNDO: u32 = 8;
+pub const COL_SET_LOAD_BALANCER_ENABLED: u32 = 14;
 
 /// anki.import_export.BackendImportExportService
 pub const SVC_IMPORT_EXPORT: u32 = 39;
@@ -50,6 +51,7 @@ pub const SCHED_ANSWER_CARD: u32 = 4;
 pub const SCHED_STUDIED_TODAY: u32 = 6;
 pub const SCHED_RESTORE_BURIED: u32 = 12;
 pub const SCHED_BURY_OR_SUSPEND: u32 = 14;
+pub const SCHED_SET_DUE_DATE: u32 = 19;
 
 /// anki.cards.BackendCardsService
 pub const SVC_CARDS: u32 = 5;

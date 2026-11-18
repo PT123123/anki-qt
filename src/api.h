@@ -15,6 +15,7 @@ inline constexpr uint32_t kCollectionLatestProgress = 4;
 inline constexpr uint32_t kCollectionSetWantsAbort = 5;
 inline constexpr uint32_t kCollectionGetUndoStatus = 7;
 inline constexpr uint32_t kCollectionUndo = 8;
+inline constexpr uint32_t kCollectionSetLoadBalancerEnabled = 14;
 
 inline constexpr uint32_t kServiceImportExport = 39;
 inline constexpr uint32_t kImportExportImportApkg = 2;
@@ -47,6 +48,7 @@ inline constexpr uint32_t kSchedulerAnswerCard = 4;
 inline constexpr uint32_t kSchedulerStudiedToday = 6;
 inline constexpr uint32_t kSchedulerRestoreBuried = 12;
 inline constexpr uint32_t kSchedulerBuryOrSuspend = 14;
+inline constexpr uint32_t kSchedulerSetDueDate = 19;
 
 inline constexpr uint32_t kServiceCards = 5;
 inline constexpr uint32_t kCardsGet = 0;

@@ -299,6 +299,20 @@ bool AnkiBackend::setFlag(qint64 cardId, uint32_t flag, QString *error)
     return run(ankiapi::kServiceCards, ankiapi::kCardsSetFlag, request, &ignored, error);
 }
 
+bool AnkiBackend::setDueDate(const QVector<qint64> &cardIds, const QString &days, QString *error)
+{
+    const QByteArray request = ankodec::encodeSetDueDate(cardIds, days);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerSetDueDate, request, &ignored, error);
+}
+
+bool AnkiBackend::setLoadBalancerEnabled(bool enabled, QString *error)
+{
+    const QByteArray request = ankodec::encodeBool(enabled);
+    QByteArray ignored;
+    return run(ankiapi::kServiceCollection, ankiapi::kCollectionSetLoadBalancerEnabled, request, &ignored, error);
+}
+
 bool AnkiBackend::suspendCard(qint64 cardId, QString *error)
 {
     // BuryOrSuspendCardsRequest { repeated int64 card_ids = 1; ... Mode mode = 3; }

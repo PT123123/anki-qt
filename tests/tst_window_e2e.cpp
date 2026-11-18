@@ -26,6 +26,7 @@
 #include "anki_backend.h"
 #include "browser.h"
 #include "card_host.h"
+#include "deckoptions.h"
 #include "editor.h"
 #include "reviewer.h"
 
@@ -154,6 +155,7 @@ private slots:
     void editorToolbarWrapsSelectionAndSaves();
     void reviewerEtaAppearsAfterFirstAnswer();
     void advancedColumnsAndTagChipsWireUp();
+    void fsrsAndExamPlanBackendRoundTrip();
 
 private:
     struct Seeded
@@ -1159,6 +1161,68 @@ void TestWindowE2E::advancedColumnsAndTagChipsWireUp()
     QCOMPARE(query, QStringLiteral("tag:\"lang-en\""));
     QVERIFY2(backend.note(noteId, &error).tags.contains(QStringLiteral("lang-en")),
              qPrintable(error));
+    backend.shutdown();
+}
+
+void TestWindowE2E::fsrsAndExamPlanBackendRoundTrip()
+{
+    // B24/B26: prove the newly wired backend calls really mutate a collection,
+    // not just compile. rslib set_due_date takes an ABSOLUTE day spec; the deck
+    // config round trips must preserve each other's fields.
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("fsrs"), QStringLiteral("E2EDeckFsrs"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EFSRSFRONT"), QStringLiteral("E2EFSRSBACK")),
+             qPrintable(m_failure));
+    QString error;
+    const QVector<qint64> cardIds = backend.searchCards(QStringLiteral("E2EFSRSFRONT"), &error);
+    QVERIFY2(error.isEmpty() && cardIds.size() == 1, qPrintable(error));
+    const qint64 cardId = cardIds.first();
+
+    // 13/19: an absolute "7" means day 7 from today.
+    QVERIFY2(backend.setDueDate({cardId}, QStringLiteral("7"), &error), qPrintable(error));
+    QCOMPARE(backend.cardFull(cardId, &error).due, 7);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    const DeckConfigsForUpdateData before = backend.getDeckConfigsForUpdate(seeded.deckId, &error);
+    QVERIFY2(error.isEmpty() && before.current() != nullptr, qPrintable(error));
+    const DeckConfigEntry *config = before.current();
+
+    // Config field 4: easy-day weights. Write and read back through 11/6+11/7.
+    QVector<float> weights;
+    for (double weight : addons::easyDayPercentages(2, 0.5)) {
+        weights.append(static_cast<float>(weight));
+    }
+    QCOMPARE(weights.size(), 7);
+    const QByteArray easyConfig = ankodec::encodeEditedEasyDays(config->configRaw, weights);
+    QVERIFY2(!easyConfig.isEmpty(), "easy-day config encode failed");
+    const QByteArray easyDeck = ankodec::wrapDeckConfig(config->raw, easyConfig);
+    QVERIFY2(backend.updateDeckConfigs(seeded.deckId, easyDeck, &error), qPrintable(error));
+
+    const DeckConfigsForUpdateData afterEasy = backend.getDeckConfigsForUpdate(seeded.deckId, &error);
+    QVERIFY2(error.isEmpty() && afterEasy.current() != nullptr, qPrintable(error));
+    QCOMPARE(afterEasy.current()->easyDaysPercentages.size(), 7);
+    QCOMPARE(afterEasy.current()->easyDaysPercentages.at(0), 0.5f);
+    QCOMPARE(afterEasy.current()->easyDaysPercentages.at(6), 1.0f);
+
+    // Exam Planner writes new_per_day (field 9) on top; the easy-day weights
+    // written above must survive the second round trip.
+    const addons::ExamPlan plan = addons::examPlan(100, 14, 7);
+    QVERIFY(plan.viable);
+    const DeckConfigEntry *withEasy = afterEasy.current();
+    const QByteArray examConfig = ankodec::encodeEditedConfig(
+        withEasy->configRaw, static_cast<uint32_t>(plan.dailyNew), withEasy->reviewsPerDay,
+        withEasy->learnSteps, withEasy->relearnSteps, withEasy->initialEase);
+    const QByteArray examDeck = ankodec::wrapDeckConfig(withEasy->raw, examConfig);
+    QVERIFY2(backend.updateDeckConfigs(seeded.deckId, examDeck, &error), qPrintable(error));
+
+    const DeckConfigsForUpdateData afterExam = backend.getDeckConfigsForUpdate(seeded.deckId, &error);
+    QVERIFY2(error.isEmpty() && afterExam.current() != nullptr, qPrintable(error));
+    QCOMPARE(static_cast<int>(afterExam.current()->newPerDay), plan.dailyNew);
+    QCOMPARE(afterExam.current()->easyDaysPercentages.size(), 7);
+    QCOMPARE(afterExam.current()->easyDaysPercentages.at(0), 0.5f);
+
     backend.shutdown();
 }
 

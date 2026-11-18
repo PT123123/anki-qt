@@ -297,7 +297,8 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                         return true;
                     };
                     if (!readFloats(entry.configRaw, 1, &entry.learnSteps)
-                        || !readFloats(entry.configRaw, 2, &entry.relearnSteps)) {
+                        || !readFloats(entry.configRaw, 2, &entry.relearnSteps)
+                        || !readFloats(entry.configRaw, 4, &entry.easyDaysPercentages)) {
                         return {};
                     }
                 } else if (!extraReader.skip(inner->second)) {
@@ -366,6 +367,16 @@ QByteArray encodeEditedConfig(const QByteArray &originalConfigRaw, uint32_t newP
         ankiwire::appendTag(out, 11, 5);
         appendFixed32(out, initialEase);
     }
+    return out;
+}
+
+QByteArray encodeEditedEasyDays(const QByteArray &originalConfigRaw, const QVector<float> &percentages)
+{
+    QByteArray out;
+    if (!copyFieldsExcept(originalConfigRaw, {4}, &out)) {
+        return {};
+    }
+    appendFloatList(out, 4, percentages);
     return out;
 }
 

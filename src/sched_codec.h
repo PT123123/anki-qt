@@ -231,6 +231,16 @@ QByteArray encodeBuryCard(qint64 cardId);
 QByteArray encodeCardIdList(const QVector<qint64> &cardIds);
 QByteArray encodeBuryCardList(const QVector<qint64> &cardIds);
 
+// anki.scheduler.SetDueDateRequest { repeated int64 card_ids = 1; string days = 2;
+//   config.OptionalStringConfigKey config_key = 3; } — `days` is an ABSOLUTE day
+//   spec ("N", "N-M", "N!") per rslib parse_due_date_str; relative "+3d" is
+//   rejected. config_key is elided (SET_DUE_BROWSER = 0), which is what the
+//   browser's set-due action uses.
+QByteArray encodeSetDueDate(const QVector<qint64> &cardIds, const QString &days);
+
+// anki.generic.Bool { bool val = 1; } — request for collection set_load_balancer_enabled.
+QByteArray encodeBool(bool value);
+
 // anki.tags.NoteIdsAndTagsRequest { repeated int64 note_ids = 1; string tags = 2; }
 // tags is the upstream space-separated string ("a b c").
 QByteArray encodeNoteIdsAndTags(const QVector<qint64> &noteIds, const QString &tags);

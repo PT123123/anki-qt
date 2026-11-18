@@ -507,6 +507,23 @@ QByteArray schedulingStateSlot(const QByteArray &statesBody, int slot)
     return {};
 }
 
+QByteArray encodeSetDueDate(const QVector<qint64> &cardIds, const QString &days)
+{
+    QByteArray out;
+    for (qint64 cardId : cardIds) {
+        ankiwire::appendInt64(out, 1, cardId);
+    }
+    ankiwire::appendString(out, 2, days);
+    return out;
+}
+
+QByteArray encodeBool(bool value)
+{
+    QByteArray out;
+    ankiwire::appendBool(out, 1, value); // proto3: false is the elided default
+    return out;
+}
+
 QByteArray encodeCardIds(qint64 cardId)
 {
     QByteArray out;

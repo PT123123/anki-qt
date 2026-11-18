@@ -66,6 +66,10 @@ public:
     bool undo(QString *error);
     QString studiedToday(QString *error);
     bool setFlag(qint64 cardId, uint32_t flag, QString *error);
+    /// B24 · FSRS Helper. `days` is an absolute spec accepted by rslib
+    /// ("N" / "N-M" / "N!"), NOT a relative "+3d". Undoable as one batch.
+    bool setDueDate(const QVector<qint64> &cardIds, const QString &days, QString *error);
+    bool setLoadBalancerEnabled(bool enabled, QString *error);
     bool suspendCard(qint64 cardId, QString *error);
     bool unsuspendCard(qint64 cardId, QString *error);
     bool buryCard(qint64 cardId, QString *error);

@@ -26,6 +26,7 @@ struct DeckConfigEntry
     float initialEase = 0;
     QVector<float> learnSteps;   // minutes
     QVector<float> relearnSteps; // minutes
+    QVector<float> easyDaysPercentages; // Config field 4: 7 weekday weights
     // Reviewer audio policy. Both are stored inverted in the proto, so the
     // proto3 defaults (false) mean autoplay on and replay-question on.
     bool disableAutoplay = false;
@@ -63,6 +64,10 @@ QByteArray encodeEditedConfig(const QByteArray &originalConfigRaw, uint32_t newP
 /// Wraps a new Config body into the original DeckConfig frame (id/name/mtime/
 /// usn preserved), producing the payload for update_deck_configs.
 QByteArray wrapDeckConfig(const QByteArray &originalDeckConfigRaw, const QByteArray &newConfigBody);
+
+/// Rewrites only Config.easy_days_percentages (field 4, packed float),
+/// preserving FSRS weights and every other sub-field byte-for-byte.
+QByteArray encodeEditedEasyDays(const QByteArray &originalConfigRaw, const QVector<float> &percentages);
 
 // anki.deck_config.UpdateDeckConfigsRequest { int64 target_deck_id = 1;
 //   repeated DeckConfig configs = 2; } — mode NORMAL(0) is the elided default.

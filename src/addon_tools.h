@@ -4,6 +4,7 @@
 
 class AnkiBackend;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -25,20 +26,45 @@ signals:
     void changed();
 
 private:
+    // B23 · TTS batch
     void runTtsBatch();
-    void runExamPlan();
     void refreshVoices();
+    // B24 · FSRS Helper (all mutations are undoable as one batch)
+    void runFsrsShift(bool postpone);
+    void runLoadBalance();
+    void runEasyDays();
+    // B26 · Exam Planner: compute and really write the deck's daily limit
+    void runExamPlan();
+    void applyExamPlan();
+    void refreshDecks();
 
     AnkiBackend *m_backend;
+
+    // TTS batch
     QComboBox *m_voice = nullptr;
     QLineEdit *m_search = nullptr;
     QSpinBox *m_fieldIndex = nullptr;
+    QPushButton *m_ttsButton = nullptr;
+
+    // FSRS Helper
+    QLineEdit *m_fsrsSearch = nullptr;
+    QSpinBox *m_offsetDays = nullptr;
+    QSpinBox *m_balanceDays = nullptr;
+    QSpinBox *m_easyWeekdaysOff = nullptr;
+    QDoubleSpinBox *m_easyReduction = nullptr;
+    QPushButton *m_balanceButton = nullptr;
+    QPushButton *m_easyApply = nullptr;
+
+    // Exam Planner
+    QComboBox *m_examDeck = nullptr;
+    QSpinBox *m_pending = nullptr;
     QSpinBox *m_days = nullptr;
     QSpinBox *m_weeklyDays = nullptr;
-    QSpinBox *m_pending = nullptr;
+    QPushButton *m_planButton = nullptr;
+    QPushButton *m_applyPlanButton = nullptr;
     QLabel *m_plan = nullptr;
+
+    // shared
     QPlainTextEdit *m_log = nullptr;
     QProgressBar *m_progress = nullptr;
-    QPushButton *m_ttsButton = nullptr;
-    QPushButton *m_planButton = nullptr;
 };

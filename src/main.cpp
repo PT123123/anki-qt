@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -27,6 +28,7 @@
 #include "lansync_node.h"
 #include "lansync_ui.h"
 #include "browser.h"
+#include "corner_review.h"
 #include "deckoptions.h"
 #include "editor.h"
 #include "reviewer.h"
@@ -395,6 +397,13 @@ public:
             }
         });
 
+        // B25: Corner Review evaluates its policy on a coarse tick; the
+        // interval/max-per-day guards live in addons::cornerDue.
+        m_cornerTimer = new QTimer(this);
+        m_cornerTimer->setInterval(30 * 1000);
+        connect(m_cornerTimer, &QTimer::timeout, this, &MainWindow::onCornerTick);
+        m_cornerTimer->start();
+
         startLanSync();
         refresh();
         startAnkiConnectServer();
@@ -687,6 +696,43 @@ public:
     }
 
 private slots:
+    void onCornerTick()
+    {
+        const addons::CornerPolicy policy = SettingsDialog::cornerPolicy();
+        if (!policy.enabled) {
+            return;
+        }
+        const QDateTime now = QDateTime::currentDateTime();
+        const int today = now.date().dayOfYear();
+        if (m_cornerDay != today) {
+            m_cornerDay = today;
+            m_cornerShownToday = 0;
+            m_cornerLastMs = 0;
+        }
+        // Pause while the user is already in the full reviewer.
+        if (!addons::cornerDue(policy, now.time().hour(), m_cornerShownToday,
+                               m_stack->currentWidget() == m_reviewer)) {
+            return;
+        }
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        if (m_cornerLastMs > 0
+            && nowMs - m_cornerLastMs < static_cast<qint64>(policy.intervalMin) * 60 * 1000) {
+            return;
+        }
+        QListWidgetItem *item = m_decks->currentItem();
+        const qint64 deckId = item ? item->data(Qt::UserRole).toLongLong() : 0;
+        if (deckId <= 0 || (m_cornerWindow && m_cornerWindow->isVisible())) {
+            return;
+        }
+        if (!m_cornerWindow) {
+            m_cornerWindow = new CornerReviewWindow(m_backend, this);
+        }
+        if (m_cornerWindow->pop(deckId, collectionDir() + QStringLiteral("/media"))) {
+            m_cornerLastMs = nowMs;
+            ++m_cornerShownToday;
+        }
+    }
+
     void importApkg()
     {
         if (m_jobThread.joinable()) {
@@ -796,6 +842,11 @@ private:
     QPushButton *m_lansyncBtn = nullptr;
     QPushButton *m_delete = nullptr;
     QTimer *m_progressTimer = nullptr;
+    QTimer *m_cornerTimer = nullptr;
+    CornerReviewWindow *m_cornerWindow = nullptr;
+    qint64 m_cornerLastMs = 0;
+    int m_cornerDay = -1;
+    int m_cornerShownToday = 0;
     QProgressDialog *m_progressDialog = nullptr;
     AnkiConnectServer *m_ankiConnect = nullptr;
     lansync::LanSyncNode *m_lansync = nullptr;
