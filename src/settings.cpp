@@ -80,6 +80,48 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     m_speedFocusRating->addItem(QStringLiteral("简单 (4)"), 4);
     m_speedFocusRating->setCurrentIndex(qMax(0, m_speedFocusRating->findData(focus.autoRating)));
     form->addRow(QStringLiteral("自动评分档位"), m_speedFocusRating);
+
+    // B23-B28 · second add-on wave. All opt-in / defaults preserve the
+    // existing review flow unless the user turns them on.
+    const addons::CornerPolicy corner = cornerPolicy();
+    m_ttsBatch = new QCheckBox(QStringLiteral("允许批量生成语音（TTS 写入媒体）"), this);
+    m_ttsBatch->setChecked(ttsBatchEnabled());
+    m_ttsBatch->setToolTip(QStringLiteral("在浏览器里对选中卡批量合成字段文本并写入 [sound:] 标签。"));
+    form->addRow(QString(), m_ttsBatch);
+
+    m_advancedColumns = new QCheckBox(QStringLiteral("浏览器显示复习统计列"), this);
+    m_advancedColumns->setChecked(advancedBrowserColumns());
+    form->addRow(QString(), m_advancedColumns);
+
+    m_clickableTags = new QCheckBox(QStringLiteral("复习页显示可点标签"), this);
+    m_clickableTags->setChecked(clickableTags());
+    form->addRow(QString(), m_clickableTags);
+
+    m_corner = new QCheckBox(QStringLiteral("角落复习（定时弹出单卡）"), this);
+    m_corner->setChecked(corner.enabled);
+    m_corner->setToolTip(QStringLiteral("在屏幕角落定时弹出一张卡，答完即回到工作；正常复习时自动暂停。"));
+    form->addRow(QString(), m_corner);
+
+    m_cornerInterval = new QSpinBox(this);
+    m_cornerInterval->setRange(2, 120);
+    m_cornerInterval->setSuffix(QStringLiteral(" 分钟"));
+    m_cornerInterval->setValue(corner.intervalMin);
+    form->addRow(QStringLiteral("弹出间隔"), m_cornerInterval);
+
+    m_cornerFrom = new QSpinBox(this);
+    m_cornerFrom->setRange(0, 23);
+    m_cornerFrom->setValue(corner.activeFromHour);
+    form->addRow(QStringLiteral("起始小时"), m_cornerFrom);
+
+    m_cornerTo = new QSpinBox(this);
+    m_cornerTo->setRange(1, 24);
+    m_cornerTo->setValue(corner.activeToHour);
+    form->addRow(QStringLiteral("结束小时"), m_cornerTo);
+
+    m_cornerMax = new QSpinBox(this);
+    m_cornerMax->setRange(1, 200);
+    m_cornerMax->setValue(corner.maxPerDay);
+    form->addRow(QStringLiteral("每日最多弹出"), m_cornerMax);
     layout->addLayout(form);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -100,6 +142,14 @@ SettingsDialog::SettingsDialog(QWidget *parent)
         preferences().setValue(QStringLiteral("review/speedFocusAnswerSecs"), m_speedFocusAnswer->value());
         preferences().setValue(QStringLiteral("review/speedFocusAutoAnswer"), m_speedFocusAutoAnswer->isChecked());
         preferences().setValue(QStringLiteral("review/speedFocusAutoRating"), m_speedFocusRating->currentData());
+        preferences().setValue(QStringLiteral("addons/ttsBatchEnabled"), m_ttsBatch->isChecked());
+        preferences().setValue(QStringLiteral("addons/advancedBrowserColumns"), m_advancedColumns->isChecked());
+        preferences().setValue(QStringLiteral("addons/clickableTags"), m_clickableTags->isChecked());
+        preferences().setValue(QStringLiteral("addons/cornerEnabled"), m_corner->isChecked());
+        preferences().setValue(QStringLiteral("addons/cornerIntervalMin"), m_cornerInterval->value());
+        preferences().setValue(QStringLiteral("addons/cornerFromHour"), m_cornerFrom->value());
+        preferences().setValue(QStringLiteral("addons/cornerToHour"), m_cornerTo->value());
+        preferences().setValue(QStringLiteral("addons/cornerMaxPerDay"), m_cornerMax->value());
     });
 }
 
@@ -151,5 +201,32 @@ addons::SpeedFocusPolicy SettingsDialog::speedFocusPolicy()
     policy.answerSecs = preferences().value(QStringLiteral("review/speedFocusAnswerSecs"), 30).toInt();
     policy.autoAnswer = preferences().value(QStringLiteral("review/speedFocusAutoAnswer"), false).toBool();
     policy.autoRating = qBound(1, preferences().value(QStringLiteral("review/speedFocusAutoRating"), 1).toInt(), 4);
+    return policy;
+}
+
+bool SettingsDialog::ttsBatchEnabled()
+{
+    return preferences().value(QStringLiteral("addons/ttsBatchEnabled"), true).toBool();
+}
+
+bool SettingsDialog::advancedBrowserColumns()
+{
+    // Opt-in: existing browser e2e gates assume the canonical 4 columns.
+    return preferences().value(QStringLiteral("addons/advancedBrowserColumns"), false).toBool();
+}
+
+bool SettingsDialog::clickableTags()
+{
+    return preferences().value(QStringLiteral("addons/clickableTags"), true).toBool();
+}
+
+addons::CornerPolicy SettingsDialog::cornerPolicy()
+{
+    addons::CornerPolicy policy;
+    policy.enabled = preferences().value(QStringLiteral("addons/cornerEnabled"), false).toBool();
+    policy.intervalMin = qBound(2, preferences().value(QStringLiteral("addons/cornerIntervalMin"), 10).toInt(), 120);
+    policy.activeFromHour = qBound(0, preferences().value(QStringLiteral("addons/cornerFromHour"), 8).toInt(), 23);
+    policy.activeToHour = qBound(1, preferences().value(QStringLiteral("addons/cornerToHour"), 22).toInt(), 24);
+    policy.maxPerDay = qBound(1, preferences().value(QStringLiteral("addons/cornerMaxPerDay"), 20).toInt(), 200);
     return policy;
 }

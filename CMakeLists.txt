@@ -58,7 +58,7 @@ target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
     "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp)
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp src/addon_tools.cpp)
 target_link_libraries(anki-qt PRIVATE anki_core anki_lantransport Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 

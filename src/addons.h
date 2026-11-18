@@ -87,4 +87,69 @@ WrapResult clozeSelection(const QString &text, int selStart, int selLength, int 
 /// One past the highest {{cN:: already in the text; 1 when there is none.
 int nextClozeNumber(const QString &text);
 
+// ---------------------------------------------------------------------------
+// B23-B28 · second add-on wave. Still pure functions: every decision is
+// testable offscreen; the collection/network work stays in the shell.
+// ---------------------------------------------------------------------------
+
+// B23 · TTS batch generation. Turn a plain-text field into a safe media
+// basename and the [sound:...] tag to append. HTML is stripped before synthesis.
+QString ttsPlainText(const QString &html);
+QString ttsMediaName(const QString &plainText, qint64 noteId, int maxChars);
+QString ttsSoundTag(const QString &mediaName);
+/// Splits text into synthesis chunks no longer than maxChars, on whitespace
+/// boundaries where possible. Empty/blank input yields no chunks.
+QStringList ttsChunks(const QString &plainText, int maxChars);
+
+// B24 · FSRS Helper scheduling tools.
+/// "+3d"/"-1d" style relative offset to an absolute day delta; invalid input
+/// yields 0 and sets *ok=false. Bare integers are treated as days.
+int parseDueOffset(const QString &text, bool *ok);
+/// Postpone/advance a batch: offset days from today, clamped so due never goes
+/// before today unless allowPast. Returns the new due keys (days relative to today).
+QVector<int> dueOffsets(const QVector<int> &currentDue, int offsetDays, bool allowPast);
+/// Distribute N reviews over D days as evenly as possible: front days get the
+/// remainder. Zero/negative inputs yield an empty plan.
+QVector<int> loadBalancePlan(int totalCards, int days);
+/// Weekday percentages (0=Sun..6=Sat) for "easy days"; the array sums to
+/// days*7 via base + one less on the chosen weekdays.
+QVector<double> easyDayPercentages(int weekdaysOff, double reduction);
+
+// B25 · Corner Review timer. Which review a corner popup should surface next:
+/// it respects the configured active hours and pauses during normal review.
+struct CornerPolicy
+{
+    bool enabled = false;
+    int intervalMin = 10;
+    int activeFromHour = 8;
+    int activeToHour = 22;
+    int maxPerDay = 20;
+};
+bool cornerDue(const CornerPolicy &policy, int hour, int shownToday, bool normalReviewActive);
+QString cornerCountdownLabel(int secondsRemaining);
+
+// B26 · Exam Planner. Given pending new cards, study days/week and calendar
+/// days until the exam, how many new cards per day; and the last viable day.
+struct ExamPlan
+{
+    int dailyNew = 0;
+    bool viable = false;
+    int studyDays = 0;
+};
+ExamPlan examPlan(int pendingNew, int daysUntilExam, int studyDaysPerWeek);
+QString examPlanLabel(const ExamPlan &plan);
+
+// B27 · Advanced browser columns: the extra backend column keys to install.
+QStringList advancedBrowserColumns();
+
+// B28 · Clickable tags: turn a note's tag list into display labels and the
+/// browser search query each one opens. HTML-escaped for safe label rendering.
+struct TagLink
+{
+    QString label;
+    QString search; // full query, e.g. tag:"foo bar"
+};
+QVector<TagLink> tagLinks(const QStringList &tags);
+QString tagSearchQuery(const QString &tag);
+
 } // namespace addons

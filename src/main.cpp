@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include "addon_tools.h"
 #include "anki_backend.h"
 #include "ankiconnect.h"
 #include "lansync_node.h"
@@ -165,11 +166,16 @@ public:
         m_export->setObjectName(QStringLiteral("secondary"));
         m_export->setCursor(Qt::PointingHandCursor);
         m_export->setToolTip(QStringLiteral("全库导出为 .apkg（含调度与媒体）"));
+        m_tools = new QPushButton(QStringLiteral("工具箱"), topBar);
+        m_tools->setObjectName(QStringLiteral("secondary"));
+        m_tools->setCursor(Qt::PointingHandCursor);
+        m_tools->setToolTip(QStringLiteral("批量语音 / 考试计划 / 调度增强"));
         m_settings = new QPushButton(QStringLiteral("设置"), topBar);
         m_settings->setObjectName(QStringLiteral("secondary"));
         m_settings->setCursor(Qt::PointingHandCursor);
         topLayout->addWidget(m_import);
         topLayout->addWidget(m_export);
+        topLayout->addWidget(m_tools);
         topLayout->addWidget(m_settings);
         layout->addWidget(topBar);
 
@@ -345,6 +351,11 @@ public:
             m_stack->setCurrentWidget(m_browser);
             m_browser->browse(QStringLiteral("deck:*"));
         });
+        connect(m_tools, &QPushButton::clicked, this, [this]() {
+            AddonToolsDialog dialog(m_backend, this);
+            connect(&dialog, &AddonToolsDialog::changed, this, &MainWindow::refresh);
+            dialog.exec();
+        });
         connect(m_settings, &QPushButton::clicked, this, [this, browserPage]() {
             SettingsDialog dialog(this);
             dialog.exec();
@@ -365,6 +376,11 @@ public:
         connect(m_reviewer, &ReviewerView::finished, this, [this]() {
             m_stack->setCurrentIndex(0);
             refresh();
+        });
+        // B28 · a tag chip opens the browser filtered by that tag.
+        connect(m_reviewer, &ReviewerView::tagClicked, this, [this](const QString &query) {
+            m_stack->setCurrentWidget(m_browser);
+            m_browser->browse(query);
         });
 
         // Long backend jobs (import/export) run off the UI thread; poll the
@@ -772,6 +788,7 @@ private:
     QPushButton *m_export = nullptr;
     QPushButton *m_browse = nullptr;
     QPushButton *m_addNote = nullptr;
+    QPushButton *m_tools = nullptr;
     QPushButton *m_settings = nullptr;
     QPushButton *m_startReview = nullptr;
     QPushButton *m_deckOptions = nullptr;

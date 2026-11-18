@@ -2,6 +2,7 @@
 
 #include "addons.h"
 #include "anki_backend.h"
+#include "settings.h"
 #include "audio_player.h"
 #include "card_host.h"
 #include "cardinfo.h"
@@ -32,6 +33,42 @@ namespace {
 // the table headers mirror them in the UI language.
 const char *const kDefaultColumns[] = {"noteFld", "template", "cardDue", "deck"};
 const char *const kColumnNames[] = {"排序字段", "模板", "到期", "牌组"};
+
+// B27 · optional advanced columns. Backend keys come from
+// rslib/src/browser_table.rs, so no Rust or codec change is needed.
+struct ColumnSpec
+{
+    const char *key;
+    const char *name;
+};
+const ColumnSpec kAdvancedColumns[] = {
+    {"cardReps", "复习次数"}, {"cardLapses", "遗忘次数"},
+    {"cardIvl", "当前间隔"}, {"noteTags", "标签"},
+};
+
+QStringList activeColumnKeys()
+{
+    QStringList keys;
+    for (const char *key : kDefaultColumns) keys.push_back(QString::fromUtf8(key));
+    if (SettingsDialog::advancedBrowserColumns()) {
+        for (const ColumnSpec &spec : kAdvancedColumns) {
+            keys.push_back(QString::fromUtf8(spec.key));
+        }
+    }
+    return keys;
+}
+
+QStringList activeColumnNames()
+{
+    QStringList names;
+    for (const char *name : kColumnNames) names.push_back(QString::fromUtf8(name));
+    if (SettingsDialog::advancedBrowserColumns()) {
+        for (const ColumnSpec &spec : kAdvancedColumns) {
+            names.push_back(QString::fromUtf8(spec.name));
+        }
+    }
+    return names;
+}
 
 constexpr int kMaxRows = 300;
 
@@ -210,9 +247,9 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     layout->addWidget(top);
 
     m_table = new QTableWidget(this);
-    m_table->setColumnCount(4);
-    m_table->setHorizontalHeaderLabels({QStringLiteral("排序字段"), QStringLiteral("模板"),
-                                        QStringLiteral("到期"), QStringLiteral("牌组")});
+    const QStringList headers = activeColumnNames();
+    m_table->setColumnCount(headers.size());
+    m_table->setHorizontalHeaderLabels(headers);
     m_table->verticalHeader()->setVisible(false);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -327,10 +364,7 @@ void BrowserView::browse(const QString &query)
 void BrowserView::runSearch()
 {
     QString error;
-    if (!m_backend->setActiveBrowserColumns(
-            {QStringLiteral("noteFld"), QStringLiteral("template"),
-             QStringLiteral("cardDue"), QStringLiteral("deck")},
-            &error)) {
+    if (!m_backend->setActiveBrowserColumns(activeColumnKeys(), &error)) {
         QMessageBox::warning(this, QStringLiteral("浏览卡片"),
                              error.isEmpty() ? QStringLiteral("列初始化失败") : error);
         return;

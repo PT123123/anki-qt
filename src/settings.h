@@ -22,6 +22,12 @@ public:
     static int ankiConnectPort();
     /// Speed Focus Mode (B17). Default: off, 30s per face, no auto-answer.
     static addons::SpeedFocusPolicy speedFocusPolicy();
+    /// B23-B28 tool switches. Defaults are safe: TTS/advanced columns on,
+    /// corner review off until the user opts into timed popups.
+    static bool ttsBatchEnabled();
+    static bool advancedBrowserColumns();
+    static bool clickableTags();
+    static addons::CornerPolicy cornerPolicy();
 
 private:
     QComboBox *m_theme = nullptr;
@@ -33,4 +39,12 @@ private:
     QSpinBox *m_speedFocusAnswer = nullptr;
     QCheckBox *m_speedFocusAutoAnswer = nullptr;
     QComboBox *m_speedFocusRating = nullptr;
+    QCheckBox *m_ttsBatch = nullptr;
+    QCheckBox *m_advancedColumns = nullptr;
+    QCheckBox *m_clickableTags = nullptr;
+    QCheckBox *m_corner = nullptr;
+    QSpinBox *m_cornerInterval = nullptr;
+    QSpinBox *m_cornerFrom = nullptr;
+    QSpinBox *m_cornerTo = nullptr;
+    QSpinBox *m_cornerMax = nullptr;
 };

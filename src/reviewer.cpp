@@ -393,6 +393,15 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     m_cardInfo->setVisible(false);
     metaLayout->addWidget(m_cardInfo, 0, Qt::AlignLeft | Qt::AlignVCenter);
 
+    // B28 · clickable note tags. Flat chips in the same meta row; clicking one
+    // asks the shell to open the browser filtered by that tag.
+    m_tagRow = new QWidget(meta);
+    auto *tagLayout = new QHBoxLayout(m_tagRow);
+    tagLayout->setContentsMargins(0, 0, 0, 0);
+    tagLayout->setSpacing(4);
+    m_tagRow->setVisible(false);
+    metaLayout->addWidget(m_tagRow, 0, Qt::AlignLeft | Qt::AlignVCenter);
+
     // Audio state lives on the same bottom line as the counts, so a missing
     // file or a missing speech voice is visible instead of silent.
     m_audioHint = new QLabel(meta);
@@ -688,6 +697,7 @@ void ReviewerView::showCongrats()
         button->setVisible(false);
     }
     m_cardInfo->setVisible(false);
+    if (m_tagRow) m_tagRow->setVisible(false);
     m_timer.stop();
     m_timerLabel->clear();
     m_timerIcon->setVisible(false);
@@ -755,6 +765,7 @@ void ReviewerView::updateCardInfoLine()
     const CardStatsData stats = m_backend->cardStats(m_current.cardId, &error);
     if (!error.isEmpty()) {
         m_cardInfo->setVisible(false);
+        if (m_tagRow) m_tagRow->setVisible(false);
         return;
     }
     QString text;
@@ -783,6 +794,38 @@ void ReviewerView::updateCardInfoLine()
     }
     m_cardInfo->setText(text);
     m_cardInfo->setVisible(true);
+
+    // B28 · note tags as clickable chips. The note is already fetched by
+    // showCardInfo/copyCardLink paths; here we do one cheap note() call only
+    // when the switch is on. Failures just hide the chips.
+    if (!SettingsDialog::clickableTags()) {
+        m_tagRow->setVisible(false);
+        return;
+    }
+    while (QLayoutItem *item = m_tagRow->layout()->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    int chipCount = 0;
+    const CardFullData full = m_backend->cardFull(m_current.cardId, &error);
+    if (error.isEmpty() && full.noteId > 0) {
+        const NoteData note = m_backend->note(full.noteId, &error);
+        if (error.isEmpty()) {
+            for (const addons::TagLink &link : addons::tagLinks(note.tags)) {
+                auto *chip = new QPushButton(link.label, m_tagRow);
+                chip->setFlat(true);
+                chip->setCursor(Qt::PointingHandCursor);
+                chip->setStyleSheet(QStringLiteral(
+                    "QPushButton{color:#4A90D9;text-decoration:underline;border:0;padding:0 2px;}"
+                    "QPushButton:hover{color:#2A6DB5;}"));
+                connect(chip, &QPushButton::clicked, this,
+                        [this, query = link.search]() { emit tagClicked(query); });
+                m_tagRow->layout()->addWidget(chip);
+                ++chipCount;
+            }
+        }
+    }
+    m_tagRow->setVisible(chipCount > 0);
 }
 
 void ReviewerView::updateTimerLabel()

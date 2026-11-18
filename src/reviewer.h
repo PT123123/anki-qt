@@ -39,6 +39,9 @@ public:
 signals:
     /// User pressed 返回 / escape. The deck browser re-selects afterwards.
     void finished();
+    /// B28: a tag chip in the meta row was clicked; the shell opens the
+    /// browser with this search query.
+    void tagClicked(const QString &searchQuery);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -73,6 +76,7 @@ private:
     CardHost *m_card = nullptr;
     QLabel *m_status = nullptr;
     QLabel *m_cardInfo = nullptr;
+    QWidget *m_tagRow = nullptr;
     QLabel *m_audioHint = nullptr;
     QLabel *m_timerLabel = nullptr;
     QLabel *m_timerIcon = nullptr;

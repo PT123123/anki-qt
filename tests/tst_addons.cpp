@@ -22,6 +22,14 @@ private slots:
     void averageTakenFiltersAndCaps();
     void etaBoundaries();
     void wrapAndClozeSelections();
+    // B23-B28
+    void ttsPlainTextAndChunks();
+    void ttsMediaNamesAndTags();
+    void dueOffsetsAndParsing();
+    void loadBalanceAndEasyDays();
+    void cornerPolicyAndCountdown();
+    void examPlanViability();
+    void browserColumnsAndTagLinks();
 };
 
 void tst_Addons::speedFocusDisabledIsInert()
@@ -285,6 +293,127 @@ void tst_Addons::wrapAndClozeSelections()
     QCOMPARE(addons::nextClozeNumber(QStringLiteral("plain text")), 1);
     QCOMPARE(addons::nextClozeNumber(QStringLiteral("{{c1::x}} {{c3::y}}")), 4);
     QCOMPARE(addons::nextClozeNumber(QStringLiteral("{{c12::z}}")), 13);
+}
+
+void tst_Addons::ttsPlainTextAndChunks()
+{
+    QCOMPARE(addons::ttsPlainText(QStringLiteral("<div>Hello <b>world</b><br>again</div>")),
+             QStringLiteral("Hello world again"));
+    QCOMPARE(addons::ttsPlainText(QStringLiteral("a&nbsp;&amp;b")), QStringLiteral("a &b"));
+    QCOMPARE(addons::ttsPlainText(QStringLiteral("<p>x</p>")), QStringLiteral("x"));
+
+    // chunks never exceed the limit and preserve word boundaries
+    const QStringList chunks = addons::ttsChunks(QStringLiteral("one two three four five"), 9);
+    QVERIFY(chunks.size() >= 2);
+    for (const QString &chunk : chunks) {
+        QVERIFY(chunk.size() <= 9);
+        QVERIFY(!chunk.contains(QLatin1Char(' ')) || chunk == chunk.trimmed());
+    }
+    QCOMPARE(addons::ttsChunks(QStringLiteral("   "), 10).size(), 0);
+    QCOMPARE(addons::ttsChunks(QStringLiteral("abc"), 0).size(), 0);
+    QCOMPARE(addons::ttsChunks(QStringLiteral("abc"), 100), QStringList{QStringLiteral("abc")});
+}
+
+void tst_Addons::ttsMediaNamesAndTags()
+{
+    const QString name = addons::ttsMediaName(QStringLiteral("Hello, World!"), 42, 40);
+    QVERIFY(name.startsWith(QStringLiteral("tts_42_")));
+    QVERIFY(name.endsWith(QStringLiteral(".mp3")));
+    QVERIFY(!name.contains(QLatin1Char(' ')));
+    // same note + text = same name (idempotent re-run)
+    QCOMPARE(name, addons::ttsMediaName(QStringLiteral("Hello, World!"), 42, 40));
+    QCOMPARE(addons::ttsMediaName(QStringLiteral("!!!"), 7, 40), QStringLiteral("tts_7_tts.mp3"));
+    QCOMPARE(addons::ttsSoundTag(name), QStringLiteral("[sound:%1]").arg(name));
+    QCOMPARE(addons::ttsSoundTag(QString()), QString());
+}
+
+void tst_Addons::dueOffsetsAndParsing()
+{
+    bool ok = false;
+    QCOMPARE(addons::parseDueOffset(QStringLiteral("+3"), &ok), 3);
+    QVERIFY(ok);
+    QCOMPARE(addons::parseDueOffset(QStringLiteral("-2w"), &ok), -14);
+    QVERIFY(ok);
+    QCOMPARE(addons::parseDueOffset(QStringLiteral("1m"), &ok), 30);
+    QVERIFY(ok);
+    QCOMPARE(addons::parseDueOffset(QStringLiteral("garbage"), &ok), 0);
+    QVERIFY(!ok);
+
+    const QVector<int> shifted = addons::dueOffsets({0, 5, 10}, 3, false);
+    QCOMPARE(shifted, (QVector<int>{3, 8, 13}));
+    // no card goes negative by default; allowPast keeps the raw shift
+    QCOMPARE(addons::dueOffsets({0, 1}, -5, false), (QVector<int>{0, 0}));
+    QCOMPARE(addons::dueOffsets({0, 1}, -5, true), (QVector<int>{-5, -4}));
+}
+
+void tst_Addons::loadBalanceAndEasyDays()
+{
+    QCOMPARE(addons::loadBalancePlan(10, 3), (QVector<int>{4, 3, 3}));
+    QCOMPARE(addons::loadBalancePlan(6, 3), (QVector<int>{2, 2, 2}));
+    QVERIFY(addons::loadBalancePlan(5, 0).isEmpty());
+    QVERIFY(addons::loadBalancePlan(0, 5).isEmpty());
+
+    const QVector<double> easy = addons::easyDayPercentages(2, 0.5);
+    QCOMPARE(easy.size(), 7);
+    QCOMPARE(easy.at(0), 0.5);
+    QCOMPARE(easy.at(1), 0.5);
+    QCOMPARE(easy.at(2), 1.0);
+    // out-of-range inputs yield all-normal days
+    QCOMPARE(addons::easyDayPercentages(0, 0.5), (QVector<double>(7, 1.0)));
+    QCOMPARE(addons::easyDayPercentages(7, 0.5), (QVector<double>(7, 1.0)));
+}
+
+void tst_Addons::cornerPolicyAndCountdown()
+{
+    addons::CornerPolicy policy;
+    policy.enabled = true;
+    policy.activeFromHour = 8;
+    policy.activeToHour = 22;
+    policy.maxPerDay = 20;
+    QVERIFY(addons::cornerDue(policy, 12, 5, false));
+    QVERIFY(!addons::cornerDue(policy, 7, 5, false));   // before hours
+    QVERIFY(!addons::cornerDue(policy, 22, 5, false));  // after hours
+    QVERIFY(!addons::cornerDue(policy, 12, 20, false)); // quota used
+    QVERIFY(!addons::cornerDue(policy, 12, 5, true));   // normal review active
+
+    QCOMPARE(addons::cornerCountdownLabel(0), QStringLiteral("即将弹出"));
+    QCOMPARE(addons::cornerCountdownLabel(30), QStringLiteral("30 秒后复习"));
+    QCOMPARE(addons::cornerCountdownLabel(600), QStringLiteral("10 分钟后复习"));
+}
+
+void tst_Addons::examPlanViability()
+{
+    auto plan = addons::examPlan(100, 14, 7); // 2 weeks x 7 = 14 sessions
+    QVERIFY(plan.viable);
+    QCOMPARE(plan.dailyNew, 8); // ceil(100/14)
+    QCOMPARE(plan.studyDays, 14);
+    QVERIFY(addons::examPlanLabel(plan).contains(QStringLiteral("每天 8 张")));
+
+    plan = addons::examPlan(100, 7, 3); // ceil(7/7*3)=3 sessions
+    QCOMPARE(plan.studyDays, 3);
+    QCOMPARE(plan.dailyNew, 34); // ceil(100/3)
+
+    // invalid inputs => not viable
+    QVERIFY(!addons::examPlan(0, 10, 5).viable);
+    QVERIFY(!addons::examPlan(100, 0, 5).viable);
+    QVERIFY(!addons::examPlan(100, 10, 0).viable);
+    QVERIFY(addons::examPlanLabel(addons::ExamPlan()).contains(QStringLiteral("不可行")));
+}
+
+void tst_Addons::browserColumnsAndTagLinks()
+{
+    const QStringList columns = addons::advancedBrowserColumns();
+    QVERIFY(columns.contains(QStringLiteral("cardReps")));
+    QVERIFY(columns.contains(QStringLiteral("cardLapses")));
+    QVERIFY(columns.contains(QStringLiteral("cardIvl")));
+
+    const QVector<addons::TagLink> links = addons::tagLinks(
+        {QStringLiteral("math"), QStringLiteral(""), QStringLiteral("lang en")});
+    QCOMPARE(links.size(), 2); // empty tag skipped
+    QCOMPARE(links.at(0).label, QStringLiteral("math"));
+    QCOMPARE(links.at(0).search, QStringLiteral("tag:\"math\""));
+    QCOMPARE(links.at(1).search, QStringLiteral("tag:\"lang en\""));
+    QCOMPARE(addons::tagSearchQuery(QStringLiteral("a\"b")), QStringLiteral("tag:\"a\\\"b\""));
 }
 
 QTEST_GUILESS_MAIN(tst_Addons)

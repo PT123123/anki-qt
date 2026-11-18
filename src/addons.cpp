@@ -4,6 +4,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <cmath>
 
 namespace addons {
 
@@ -181,6 +182,204 @@ int nextClozeNumber(const QString &text)
         highest = qMax(highest, it.next().captured(1).toInt());
     }
     return highest + 1;
+}
+
+// ---------------------------------------------------------------------------
+// B23-B28 · second add-on wave (pure decision logic).
+// ---------------------------------------------------------------------------
+
+QString ttsPlainText(const QString &html)
+{
+    // Field content is HTML. Strip tags, collapse entities the TTS engine
+    // would otherwise read out ("&nbsp;"), keep whitespace between blocks.
+    QString text(html);
+    text.replace(QRegularExpression(QStringLiteral("<br\\s*/?>")), QStringLiteral(" "));
+    text.replace(QRegularExpression(QStringLiteral("</(?:div|p|li)>")), QStringLiteral(" "));
+    text.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+    text.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+    text.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+    text.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+    text.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+    text.replace(QRegularExpression(QStringLiteral("\\s+")), QStringLiteral(" "));
+    return text.trimmed();
+}
+
+QString ttsMediaName(const QString &plainText, qint64 noteId, int maxChars)
+{
+    // A stable, filesystem-safe name: the note id prevents collisions, the
+    // slug keeps it human-readable. Re-run on the same note is idempotent.
+    QString slug = plainText.toLower();
+    slug.remove(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N}]+")));
+    const int limit = qMax(8, maxChars);
+    if (slug.size() > limit) {
+        slug.truncate(limit);
+    }
+    if (slug.isEmpty()) {
+        slug = QStringLiteral("tts");
+    }
+    return QStringLiteral("tts_%1_%2.mp3").arg(noteId).arg(slug);
+}
+
+QString ttsSoundTag(const QString &mediaName)
+{
+    return mediaName.isEmpty() ? QString() : QStringLiteral("[sound:%1]").arg(mediaName);
+}
+
+QStringList ttsChunks(const QString &plainText, int maxChars)
+{
+    QStringList chunks;
+    const QString text = plainText.trimmed();
+    if (text.isEmpty() || maxChars <= 0) {
+        return chunks;
+    }
+    int start = 0;
+    while (start < text.size()) {
+        if (text.size() - start <= maxChars) {
+            chunks.push_back(text.mid(start));
+            break;
+        }
+        int split = start + maxChars;
+        // Prefer the last whitespace in the window so words stay whole.
+        const int space = text.lastIndexOf(QLatin1Char(' '), split - 1);
+        if (space > start) {
+            split = space;
+        }
+        chunks.push_back(text.mid(start, split - start).trimmed());
+        start = split;
+        while (start < text.size() && text.at(start) == QLatin1Char(' ')) {
+            ++start;
+        }
+    }
+    return chunks;
+}
+
+int parseDueOffset(const QString &text, bool *ok)
+{
+    static const QRegularExpression re(QStringLiteral("^([+-]?)(\\d+)([dwmy])?$"));
+    const QRegularExpressionMatch match = re.match(text.trimmed());
+    if (!match.hasMatch()) {
+        if (ok) *ok = false;
+        return 0;
+    }
+    const int value = match.captured(2).toInt();
+    const int factor = match.captured(3) == QLatin1String("w")   ? 7
+                       : match.captured(3) == QLatin1String("m") ? 30
+                       : match.captured(3) == QLatin1String("y") ? 365
+                                                                 : 1;
+    if (ok) *ok = true;
+    return (match.captured(1) == QLatin1String("-") ? -value : value) * factor;
+}
+
+QVector<int> dueOffsets(const QVector<int> &currentDue, int offsetDays, bool allowPast)
+{
+    QVector<int> result;
+    result.reserve(currentDue.size());
+    for (int due : currentDue) {
+        const int shifted = qMax(allowPast ? -365 : 0, due + offsetDays);
+        result.push_back(shifted);
+    }
+    return result;
+}
+
+QVector<int> loadBalancePlan(int totalCards, int days)
+{
+    QVector<int> plan;
+    if (totalCards <= 0 || days <= 0) {
+        return plan;
+    }
+    plan.reserve(days);
+    const int base = totalCards / days;
+    const int remainder = totalCards % days;
+    for (int i = 0; i < days; ++i) {
+        plan.push_back(base + (i < remainder ? 1 : 0));
+    }
+    return plan;
+}
+
+QVector<double> easyDayPercentages(int weekdaysOff, double reduction)
+{
+    QVector<double> result(7, 1.0);
+    if (weekdaysOff <= 0 || weekdaysOff >= 7) {
+        return result;
+    }
+    const double r = qBound(0.0, reduction, 1.0);
+    for (int i = 0; i < qMin(weekdaysOff, 7); ++i) {
+        result[i] = 1.0 - r;
+    }
+    return result;
+}
+
+bool cornerDue(const CornerPolicy &policy, int hour, int shownToday, bool normalReviewActive)
+{
+    if (!policy.enabled || normalReviewActive || shownToday >= policy.maxPerDay) {
+        return false;
+    }
+    return hour >= policy.activeFromHour && hour < policy.activeToHour;
+}
+
+QString cornerCountdownLabel(int secondsRemaining)
+{
+    if (secondsRemaining <= 0) {
+        return QStringLiteral("即将弹出");
+    }
+    if (secondsRemaining < 60) {
+        return QStringLiteral("%1 秒后复习").arg(secondsRemaining);
+    }
+    return QStringLiteral("%1 分钟后复习").arg(secondsRemaining / 60);
+}
+
+ExamPlan examPlan(int pendingNew, int daysUntilExam, int studyDaysPerWeek)
+{
+    ExamPlan plan;
+    if (pendingNew <= 0 || daysUntilExam <= 0 || studyDaysPerWeek < 1 || studyDaysPerWeek > 7) {
+        return plan;
+    }
+    // Study days are spread uniformly across the calendar window: 7-day weeks
+    // give studyDaysPerWeek sessions each.
+    const double weeks = double(daysUntilExam) / 7.0;
+    const int sessions = qMax(1, int(std::ceil(weeks * studyDaysPerWeek)));
+    plan.studyDays = sessions;
+    plan.dailyNew = (pendingNew + sessions - 1) / sessions;
+    plan.viable = sessions <= daysUntilExam;
+    return plan;
+}
+
+QString examPlanLabel(const ExamPlan &plan)
+{
+    if (!plan.viable) {
+        return QStringLiteral("计划不可行：剩余天数不足");
+    }
+    return QStringLiteral("每天 %1 张新卡，共 %2 个学习日").arg(plan.dailyNew).arg(plan.studyDays);
+}
+
+QStringList advancedBrowserColumns()
+{
+    // Backend keys from rslib/src/browser_table.rs — no Rust change needed.
+    return {QStringLiteral("cardReps"), QStringLiteral("cardLapses"),
+            QStringLiteral("cardIvl"), QStringLiteral("noteTags"),
+            QStringLiteral("cardEase")};
+}
+
+QVector<TagLink> tagLinks(const QStringList &tags)
+{
+    QVector<TagLink> links;
+    for (const QString &tag : tags) {
+        if (tag.trimmed().isEmpty()) {
+            continue;
+        }
+        links.append({tag, tagSearchQuery(tag)});
+    }
+    return links;
+}
+
+QString tagSearchQuery(const QString &tag)
+{
+    // Quote the whole value: spaces and regex characters are data here, not
+    // operators (same lesson as the cardlink re: fix in B16).
+    QString escaped = tag;
+    escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+    escaped.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    return QStringLiteral("tag:\"%1\"").arg(escaped);
 }
 
 } // namespace addons

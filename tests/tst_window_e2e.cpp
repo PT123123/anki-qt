@@ -153,6 +153,7 @@ private slots:
     void findReplacePreviewsAppliesAndUndoes();
     void editorToolbarWrapsSelectionAndSaves();
     void reviewerEtaAppearsAfterFirstAnswer();
+    void advancedColumnsAndTagChipsWireUp();
 
 private:
     struct Seeded
@@ -1108,6 +1109,56 @@ void TestWindowE2E::reviewerEtaAppearsAfterFirstAnswer()
              qPrintable(QStringLiteral("ratings block missing: %1").arg(eta->text())));
 
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::advancedColumnsAndTagChipsWireUp()
+{
+    // B27/B28: with the advanced-column switch on, the browser installs the
+    // extra backend columns and grows its table; the reviewer emits tagClicked
+    // with a quoted tag query. Restore the switches afterwards so the other
+    // gates keep their default-4-column assumption.
+    QSettings prefs(QStringLiteral("PT123123"), QStringLiteral("Anki Qt"));
+    const bool oldColumns = prefs.value(QStringLiteral("addons/advancedBrowserColumns"), false).toBool();
+    prefs.setValue(QStringLiteral("addons/advancedBrowserColumns"), true);
+
+    // RAII: restore even on an early QVERIFY return, or later gates inherit the
+    // 8-column setup and fail with a misleading column-count assertion.
+    struct PrefGuard
+    {
+        QSettings &prefs;
+        bool oldColumns;
+        ~PrefGuard() { prefs.setValue(QStringLiteral("addons/advancedBrowserColumns"), oldColumns); }
+    } guard{prefs, oldColumns};
+
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("adv"), QStringLiteral("E2EDeckAdvanced"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EADVFRONT"), QStringLiteral("E2EADVBACK")),
+             qPrintable(m_failure));
+    QString error;
+    const QVector<qint64> cardIds = backend.searchCards(QStringLiteral("E2EADVFRONT"), &error);
+    QVERIFY2(error.isEmpty() && cardIds.size() == 1, qPrintable(error));
+    const qint64 noteId = backend.cardFull(cardIds.first(), &error).noteId;
+    QVERIFY2(noteId > 0, qPrintable(error));
+    QVERIFY2(backend.addNoteTags({noteId}, QStringLiteral("lang-en"), &error),
+             qPrintable(error));
+
+    BrowserView browser(&backend);
+    browser.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    browser.resize(1100, 600);
+    browser.show();
+    browser.browse(QStringLiteral("deck:*"));
+    auto *table = browser.findChild<QTableWidget *>();
+    QVERIFY2(table != nullptr, "no QTableWidget in the browser view");
+    QCOMPARE(table->columnCount(), 8); // 4 canonical + 4 advanced
+
+    // The tag chip query is quoted so it stays literal data (spaces/regex safe).
+    const QString query = addons::tagSearchQuery(QStringLiteral("lang-en"));
+    QCOMPARE(query, QStringLiteral("tag:\"lang-en\""));
+    QVERIFY2(backend.note(noteId, &error).tags.contains(QStringLiteral("lang-en")),
+             qPrintable(error));
     backend.shutdown();
 }
 
