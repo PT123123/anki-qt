@@ -96,6 +96,9 @@ public:
                                QString *error);
     /// Full-collection .apkg backup. Returns the number of exported notes.
     qint64 exportApkg(const QString &outPath, QString *error);
+    /// withMedia=false carries the collection alone (B22 routine rounds);
+    /// media flows only when the media folder actually changed.
+    qint64 exportApkgOpt(const QString &outPath, bool withMedia, QString *error);
     QString latestProgress(QString *error);
     bool setWantsAbort(QString *error);
 

@@ -8,6 +8,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QFile>
 #include <QHostInfo>
 #include <QJsonArray>
@@ -19,7 +20,7 @@ namespace lansync {
 namespace {
 
 constexpr int kHttpPort = 5600;
-constexpr qint64 kRoundIntervalMs = 60 * 1000;     // SPEC §8, fixed cadence (no tiers)
+constexpr qint64 kSafetyNetMs = 10 * 60 * 1000;     // SPEC §8, fixed cadence (no tiers)
 constexpr qint64 kWriteDebounceMs = 5000;
 constexpr qint64 kMinRoundIntervalMs = 15000;
 constexpr qint64 kAutoPairScanMs = 5000;
@@ -211,6 +212,7 @@ void LanSyncNode::noteLocalWrite()
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     m_localWriteAt = now; // atomicity of a 64-bit store is fine for a debounce hint
+    m_localDirty = true;
 }
 
 void LanSyncNode::runOnceNow()
@@ -259,6 +261,10 @@ void LanSyncNode::peerDiscovered(const QJsonObject &peer, const QString &sourceI
             m_devices.append(device);
         }
         m_onlineByPeer.insert(id, true);
+        // paired peer came online → pull its changes (made while offline)
+        if (device.paired) {
+            m_notifyDue = true;
+        }
     }
     emit changed();
 }
@@ -562,18 +568,30 @@ void LanSyncNode::workerLoop()
         }
 
         bool roundDue = m_runOnce.exchange(false);
-        if (m_notifyDue.exchange(false)) {
-            roundDue = true; // a notify pulls from every paired peer (spec §5 round/notify)
-        }
+        bool wantPush = false;
+        bool wantPull = false;
+        // B22 event-driven: rounds fire on real change events only — no blind
+        // full-collection exports on a timer.
+        // ① local write (debounced) → push + pull
         if (m_localWriteAt.load() > 0 && nowMs - m_localWriteAt.load() >= kWriteDebounceMs
             && nowMs - m_lastRoundAt.load() >= kMinRoundIntervalMs) {
             roundDue = true;
+            wantPush = true;
+            wantPull = true;
         }
-        if (m_lastRoundAt.load() > 0 && nowMs - m_lastRoundAt.load() >= kRoundIntervalMs) {
+        // ② peer round/notify → pull its changes
+        if (m_notifyDue.exchange(false)) {
             roundDue = true;
+            wantPull = true;
+        }
+        // ③ safety net: a paired peer may have changed while both ends were
+        // offline (missed notifies) — pull on a slow cadence
+        if (nowMs - m_lastRoundAt.load() >= kSafetyNetMs) {
+            roundDue = true;
+            wantPull = true;
         }
         if (roundDue && !m_busy && m_backend) {
-            runRounds(nowMs);
+            runRounds(nowMs, wantPush, wantPull);
         }
     }
 }
@@ -721,7 +739,7 @@ void LanSyncNode::autoPairScan(qint64 nowMs)
     }
 }
 
-void LanSyncNode::runRounds(qint64 nowMs)
+void LanSyncNode::runRounds(qint64 nowMs, bool wantPush, bool wantPull)
 {
     struct Target
     {
@@ -729,6 +747,7 @@ void LanSyncNode::runRounds(qint64 nowMs)
         int port = 0;
         QString kid;
         QByteArray secret;
+        qint64 lastSync = 0;
     };
     QVector<Target> targets;
     {
@@ -744,10 +763,14 @@ void LanSyncNode::runRounds(qint64 nowMs)
             QString ip;
             int port = 0;
             for (const QString &endpoint : device.endpoints) {
-                const int colon = endpoint.lastIndexOf(':');
+                QString host = endpoint;
+                if (host.startsWith(QStringLiteral("::ffff:"))) {
+                    host = host.mid(7);
+                }
+                const int colon = host.lastIndexOf(':');
                 if (colon > 0) {
-                    ip = endpoint.left(colon);
-                    port = endpoint.mid(colon + 1).toInt();
+                    ip = host.left(colon);
+                    port = host.mid(colon + 1).toInt();
                     break;
                 }
             }
@@ -755,11 +778,11 @@ void LanSyncNode::runRounds(qint64 nowMs)
                 continue;
             }
             targets.append({device.peerId, device.name, ip, port, device.kid,
-                            secretFromHex(device.secretHex)});
+                            secretFromHex(device.secretHex), device.lastSeen == 0});
         }
     }
     if (targets.isEmpty()) {
-        m_lastRoundAt = nowMs; // nothing online; the next cadence tick comes anyway
+        m_lastRoundAt = nowMs; // nothing online; the next event tick comes anyway
         return;
     }
     if (!m_presetsFetched && m_backend) {
@@ -771,13 +794,14 @@ void LanSyncNode::runRounds(qint64 nowMs)
         if (m_stopWorker || m_busy) {
             return;
         }
-        roundOne(target.id, target.name, target.ip, target.port);
+        roundOne(target.id, target.name, target.ip, target.port, wantPush, wantPull,
+                 target.lastSync);
     }
     m_lastRoundAt = QDateTime::currentMSecsSinceEpoch();
 }
 
 void LanSyncNode::roundOne(const QString &peerId, const QString &peerName, const QString &ip,
-                           int port)
+                           int port, bool wantPush, bool wantPull, qint64 peerLastSync)
 {
     bool expected = false;
     if (!m_backend || !m_busy.compare_exchange_strong(expected, true)) {
@@ -798,59 +822,66 @@ void LanSyncNode::roundOne(const QString &peerId, const QString &peerName, const
     QString failure;
 
     // ---- push: export → POST /apkg/import (envelope in the header) ----
+    // B22 media heuristic: routine rounds carry the collection alone; media is
+    // included only when the peer never synced or the media folder moved since
+    // the last with-media push.
+    const bool neverSynced = peerLastSync == 0;
+    const bool withMedia = wantPush && (neverSynced || mediaChangedSincePush());
     const QString outPath = QDir(m_dataDir).filePath(QStringLiteral("apkg-push-%1.colpkg")
                                                          .arg(QDateTime::currentMSecsSinceEpoch()));
-    setProgress(QStringLiteral("导出整库"));
-    const qint64 exported = m_backend->exportApkg(outPath, &error);
-    if (exported < 0) {
-        failure = QStringLiteral("导出失败：%1").arg(error);
-    } else {
-        setProgress(QStringLiteral("推送"));
-        const QJsonObject meta{{QStringLiteral("profile"), QString()},
-                               {QStringLiteral("bytes"), double(QFile(outPath).size())}};
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            const qint64 nowSecs = QDateTime::currentSecsSinceEpoch();
-            const Envelope envelope =
-                seal(QJsonDocument(meta).toJson(QJsonDocument::Compact), secretForPeerLocked(peerId),
-                     QStringLiteral("apkg/import"), kidForPeerLocked(peerId), nowSecs);
-            LanHttpClient client;
-            client.setPeerName(m_deviceName);
-            client.setPeerId(m_deviceId);
-            QMap<QString, QString> headers;
-            headers.insert(QStringLiteral("X-Anki-Kid"), kidForPeerLocked(peerId));
-            headers.insert(QStringLiteral("X-Anki-Envelope"),
-                           QString::fromUtf8(envelopeUrlSafeHeader(envelope)));
-            pushBytes = QFile(outPath).size();
-            const LanHttpResult reply = client.postFile(ip, port, QStringLiteral("/apkg/import"),
-                                                        headers, outPath, 300000);
-            if (!reply.ok()) {
-                failure = QStringLiteral("推送失败：%1 %2")
-                              .arg(reply.status)
-                              .arg(QString::fromUtf8(reply.body.left(200)));
-            } else {
-                const QJsonObject answer = QJsonDocument::fromJson(reply.body).object();
-                QString openError;
-                Envelope answerEnvelope;
-                if (envelopeFromJson(answer, &answerEnvelope, &openError)) {
-                    (void)openEnvelope(answerEnvelope, secretForPeerLocked(peerId),
-                                       QStringLiteral("apkg/import"), kidForPeerLocked(peerId),
-                                       QDateTime::currentSecsSinceEpoch(), &openError, nullptr);
-                    if (openError.isEmpty()) {
-                        ++okLegs;
-                    } else {
-                        failure = QStringLiteral("推送应答失败：%1").arg(openError);
-                    }
+    if (wantPush) {
+        setProgress(withMedia ? QStringLiteral("导出整库（含媒体）") : QStringLiteral("导出收藏"));
+        const qint64 exported = m_backend->exportApkgOpt(outPath, withMedia, &error);
+        if (exported < 0) {
+            failure = QStringLiteral("导出失败：%1").arg(error);
+        } else {
+            setProgress(QStringLiteral("推送"));
+            const QJsonObject meta{{QStringLiteral("profile"), QString()},
+                                   {QStringLiteral("bytes"), double(QFile(outPath).size())}};
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                const qint64 nowSecs = QDateTime::currentSecsSinceEpoch();
+                const Envelope envelope =
+                    seal(QJsonDocument(meta).toJson(QJsonDocument::Compact), secretForPeerLocked(peerId),
+                         QStringLiteral("apkg/import"), kidForPeerLocked(peerId), nowSecs);
+                LanHttpClient client;
+                client.setPeerName(m_deviceName);
+                client.setPeerId(m_deviceId);
+                QMap<QString, QString> headers;
+                headers.insert(QStringLiteral("X-Anki-Kid"), kidForPeerLocked(peerId));
+                headers.insert(QStringLiteral("X-Anki-Envelope"),
+                               QString::fromUtf8(envelopeUrlSafeHeader(envelope)));
+                pushBytes = QFile(outPath).size();
+                const LanHttpResult reply = client.postFile(ip, port, QStringLiteral("/apkg/import"),
+                                                            headers, outPath, 300000);
+                if (!reply.ok()) {
+                    failure = QStringLiteral("推送失败：%1 %2")
+                                  .arg(reply.status)
+                                  .arg(QString::fromUtf8(reply.body.left(200)));
                 } else {
-                    failure = QStringLiteral("推送应答不是信封");
+                    const QJsonObject answer = QJsonDocument::fromJson(reply.body).object();
+                    QString openError;
+                    Envelope answerEnvelope;
+                    if (envelopeFromJson(answer, &answerEnvelope, &openError)) {
+                        (void)openEnvelope(answerEnvelope, secretForPeerLocked(peerId),
+                                           QStringLiteral("apkg/import"), kidForPeerLocked(peerId),
+                                           QDateTime::currentSecsSinceEpoch(), &openError, nullptr);
+                        if (openError.isEmpty()) {
+                            ++okLegs;
+                        } else {
+                            failure = QStringLiteral("推送应答失败：%1").arg(openError);
+                        }
+                    } else {
+                        failure = QStringLiteral("推送应答不是信封");
+                    }
                 }
             }
+            QFile::remove(outPath);
         }
-        QFile::remove(outPath);
     }
 
     // ---- pull: POST /apkg/export (envelope in the body) → import ----
-    if (failure.isEmpty()) {
+    if (failure.isEmpty() && wantPull) {
         setProgress(QStringLiteral("拉取"));
         const QString inPath = QDir(m_dataDir).filePath(QStringLiteral("apkg-pull-%1.colpkg")
                                                             .arg(QDateTime::currentMSecsSinceEpoch()));
@@ -910,6 +941,12 @@ void LanSyncNode::roundOne(const QString &peerId, const QString &peerName, const
     }
     emit changed();
     if (failure.isEmpty()) {
+        // the peer received everything we had; routine pushes stop until the
+        // collection or media changes again
+        m_localDirty = false;
+        if (withMedia) {
+            noteMediaPushed();
+        }
         // best-effort "I changed too", mirroring the Android engine (§5)
         notifyPeer(peerId, peerName, ip, port);
     }
@@ -990,6 +1027,43 @@ PeerInfo LanSyncNode::ownPeerInfoLocked(qint64 nowSecs) const
     info.port = m_port > 0 ? m_port : kHttpPort;
     info.ts = nowSecs;
     return info;
+}
+
+QString LanSyncNode::mediaDir() const
+{
+    return QDir(m_dataDir).filePath(QStringLiteral("media"));
+}
+
+// Cheap change signature for the media folder: file count + total bytes.
+// A 38k-file walk is ~hundreds of ms and runs once per change-round only.
+void LanSyncNode::mediaScanLocked(qint64 *files, qint64 *bytes)
+{
+    *files = 0;
+    *bytes = 0;
+    QDir dir(mediaDir());
+    const auto entries = dir.entryList(QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden);
+    *files = entries.size();
+    qint64 total = 0;
+    for (const QString &name : entries) {
+        total += QFileInfo(dir.filePath(name)).size();
+    }
+    *bytes = total;
+}
+
+// withMedia for a push to `peer`: full package (media included) only when the
+// peer never synced with us or the media folder moved since our last
+// with-media push. Routine rounds carry the collection alone (~17 MB).
+bool LanSyncNode::mediaChangedSincePush()
+{
+    qint64 files = 0;
+    qint64 bytes = 0;
+    mediaScanLocked(&files, &bytes);
+    return m_mediaSnapFiles < 0 || files != m_mediaSnapFiles || bytes != m_mediaSnapBytes;
+}
+
+void LanSyncNode::noteMediaPushed()
+{
+    mediaScanLocked(&m_mediaSnapFiles, &m_mediaSnapBytes);
 }
 
 QString LanSyncNode::kidForPeerLocked(const QString &peerId) const

@@ -466,9 +466,14 @@ ImportLogCounts AnkiBackend::importApkg(const QString &packagePath, const QByteA
 
 qint64 AnkiBackend::exportApkg(const QString &outPath, QString *error)
 {
+    return exportApkgOpt(outPath, true, error);
+}
+
+qint64 AnkiBackend::exportApkgOpt(const QString &outPath, bool withMedia, QString *error)
+{
     // Backup-grade defaults: scheduling, deck configs and media included,
     // new (zstd) package format.
-    const QByteArray request = ankodec::encodeExportApkgRequest(outPath, true, true, true, false);
+    const QByteArray request = ankodec::encodeExportApkgRequest(outPath, true, true, withMedia, false);
     QByteArray reply;
     if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportExportApkg, request, &reply, error)) {
         return -1;

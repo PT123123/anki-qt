@@ -100,8 +100,13 @@ private:
     // ---- worker ----
     void workerLoop();
     void autoPairScan(qint64 nowMs);
-    void runRounds(qint64 nowMs);
-    void roundOne(const QString &peerId, const QString &peerName, const QString &ip, int port);
+    void runRounds(qint64 nowMs, bool wantPush, bool wantPull);
+    void roundOne(const QString &peerId, const QString &peerName, const QString &ip, int port,
+                  bool wantPush, bool wantPull, qint64 peerLastSync);
+    QString mediaDir() const;
+    void mediaScanLocked(qint64 *files, qint64 *bytes);
+    bool mediaChangedSincePush();
+    void noteMediaPushed();
     void notifyPeer(const QString &peerId, const QString &peerName, const QString &ip, int port);
     void ensureTicketLocked(qint64 nowSecs);
     void addLogLocked(const QString &line);
@@ -129,6 +134,12 @@ private:
     std::atomic<qint64> m_lastRoundAt{0};
     std::atomic<qint64> m_lastScanAt{0};
     std::atomic<bool> m_notifyDue{false};
+    std::atomic<bool> m_localDirty{false};
+    // B22 media heuristic: a signature (count+bytes) of the media folder at the
+    // time of the last successful with-media push. Routine rounds export the
+    // collection WITHOUT media (17 MB) unless the signature moved.
+    qint64 m_mediaSnapFiles = -1;
+    qint64 m_mediaSnapBytes = -1;
 
     std::unique_ptr<TrustStore> m_trust;
     std::unique_ptr<PairCodeBook> m_codes;

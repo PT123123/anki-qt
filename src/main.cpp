@@ -480,6 +480,10 @@ private:
 
     void refresh()
     {
+        // B22: any data mutation is worth a LAN sync round (debounced inside).
+        if (m_lansync) {
+            m_lansync->noteLocalWrite();
+        }
         const qint64 previous = selectedDeckId();
         m_decks->blockSignals(true);
         m_decks->clear();
