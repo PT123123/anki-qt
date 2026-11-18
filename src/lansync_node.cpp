@@ -777,8 +777,12 @@ void LanSyncNode::runRounds(qint64 nowMs, bool wantPush, bool wantPull)
             if (ip.isEmpty() || port <= 0) {
                 continue;
             }
+            // "never synced with us" = no successful round recorded yet; a
+            // device with lastSeen == 0 was already filtered out above, so the
+            // last-sync map is the only reliable source.
             targets.append({device.peerId, device.name, ip, port, device.kid,
-                            secretFromHex(device.secretHex), device.lastSeen == 0});
+                            secretFromHex(device.secretHex),
+                            m_lastSyncByPeer.value(device.peerId, 0)});
         }
     }
     if (targets.isEmpty()) {
