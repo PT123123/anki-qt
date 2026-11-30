@@ -52,6 +52,8 @@ signals:
     /// B38: Ctrl+Alt+E / 菜单「复制到新笔记…」；壳层用字段内容打开
     /// 预填好的 AddNoteDialog。
     void copyNoteRequested(qint64 notetypeId, const QStringList &fields);
+    /// B41: `E` / 菜单「编辑笔记…」；壳层打开 EditNoteDialog 编辑当前笔记。
+    void editNoteRequested(qint64 noteId);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -100,6 +102,8 @@ private:
     void deleteCurrentNote();
     /// B40 · Ctrl+Alt+I / 菜单：查看本轮上一张已答卡片的信息。
     void showPreviousCardInfo();
+    /// B41 · `E` / 菜单：发信号让壳层编辑当前笔记字段。
+    void editCurrentNote();
     void updateTodayString();
     void updateCardInfoLine();
 

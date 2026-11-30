@@ -5,6 +5,8 @@
 #include <QStringList>
 #include <QVector>
 
+#include <cstdint>
+
 class AnkiBackend;
 class QComboBox;
 class QFormLayout;
@@ -22,7 +24,6 @@ class AddNoteDialog : public QDialog
     Q_OBJECT
 public:
     explicit AddNoteDialog(AnkiBackend *backend, QWidget *parent = nullptr);
-
     /// Notes saved in this session; the caller refreshes even when the dialog
     /// was closed without accept() (frozen mode keeps it open after saving).
     int addedCount() const { return m_addedCount; }
@@ -47,4 +48,26 @@ private:
     QPlainTextEdit *m_lastFocusedField = nullptr;
     QVector<qint64> m_notetypeIds;
     int m_addedCount = 0;
+};
+
+/// B41 · 编辑既有笔记：复选框等只读元信息之外，把字段 HTML 转成纯文本可编辑，
+/// 保存走 notes update_notes，保留撤销记录（复习器 `E` 的 qt 对应入口）。
+class EditNoteDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    EditNoteDialog(AnkiBackend *backend, qint64 noteId, QWidget *parent = nullptr);
+
+private slots:
+    void save();
+
+private:
+    AnkiBackend *m_backend = nullptr;
+    qint64 m_noteId = 0;
+    qint64 m_notetypeId = 0;
+    uint32_t m_mtimeSecs = 0;
+    QStringList m_tags;
+    QList<QPlainTextEdit *> m_fieldEditors;
+    QStringList m_fieldNames;
+    bool m_loadFailed = false;
 };

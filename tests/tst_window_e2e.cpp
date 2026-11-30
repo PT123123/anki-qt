@@ -157,6 +157,7 @@ private slots:
     void reviewerDeckOptionsActionEmitsDeckId();
     void reviewerCopyNoteEmitsFields();
     void addNotePrefillFillsFieldsAndSaves();
+    void editNoteDialogSavesFields();
     void browserRowClickPreviewsAndFlipShowsBack();
     void browserSearchFiltersRowsAndTintsFlaggedRow();
     void browserSavedSearchAndHistoryRoundTrip();
@@ -797,6 +798,15 @@ void TestWindowE2E::reviewerCopyNoteEmitsFields()
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toLongLong(), note.notetypeId);
     QCOMPARE(spy.at(0).at(1).toStringList(), note.fields);
+
+    // B41：`E` 的菜单入口同样把当前笔记 id 交给壳层去编辑。
+    QSignalSpy editSpy(&reviewer, &ReviewerView::editNoteRequested);
+    QAction *editAction = actionWithText(more->menu(), QStringLiteral("编辑笔记…"));
+    QVERIFY2(editAction != nullptr, "no 编辑笔记… entry under the more menu");
+    editAction->trigger();
+    QCOMPARE(editSpy.count(), 1);
+    QCOMPARE(editSpy.at(0).at(0).toLongLong(), full.noteId);
+
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
 }
@@ -843,6 +853,54 @@ void TestWindowE2E::addNotePrefillFillsFieldsAndSaves()
     const QVector<qint64> ids = backend.searchCards(QStringLiteral("E2EPREFFRONT"), &error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QVERIFY(ids.size() >= 1);
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::editNoteDialogSavesFields()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("editnote"), QStringLiteral("E2EDeckEditNote"),
+                  &seeded), qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EEDITFRONT"),
+                     QStringLiteral("E2EEDITBACK")), qPrintable(m_failure));
+
+    QString error;
+    const QVector<qint64> ids = backend.searchCards(QStringLiteral("E2EEDITFRONT"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(ids.size(), 1);
+    const CardFullData full = backend.cardFull(ids.first(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    EditNoteDialog dialog(&backend, full.noteId);
+    dialog.resize(520, 420);
+    dialog.show();
+    QTest::qWait(200);
+    const auto editors = dialog.findChildren<QPlainTextEdit *>();
+    QVERIFY(!editors.isEmpty());
+    QVERIFY2(editors.at(0)->toPlainText().contains(QStringLiteral("E2EEDITFRONT")),
+             qPrintable(editors.at(0)->toPlainText()));
+    editors.at(0)->setPlainText(QStringLiteral("E2EEDITFRONT2"));
+
+    QPushButton *save = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            save = button;
+        }
+    }
+    QVERIFY2(save != nullptr, "no 保存 button in the edit-note dialog");
+    save->click();
+
+    const NoteData updated = backend.note(full.noteId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(updated.fields.at(0).contains(QStringLiteral("E2EEDITFRONT2")),
+             qPrintable(updated.fields.at(0)));
+    QVERIFY2(!backend.undoStatus(&error).isEmpty(), qPrintable(error));
+
+    const QVector<qint64> found = backend.searchCards(QStringLiteral("E2EEDITFRONT2"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(found.size() >= 1);
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
 }

@@ -394,6 +394,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                 deleteCurrentNote();
             } else if (shortcut == QStringLiteral("previous-card-info")) {
                 showPreviousCardInfo();
+            } else if (shortcut == QStringLiteral("edit-note")) {
+                editCurrentNote();
             }
             return;
         }
@@ -506,6 +508,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                         &ReviewerView::deleteCurrentNote);
     moreMenu->addAction(QStringLiteral("上一张卡信息…"), this,
                         &ReviewerView::showPreviousCardInfo);
+    moreMenu->addAction(QStringLiteral("编辑笔记…"), this,
+                        &ReviewerView::editCurrentNote);
     moreMenu->addSeparator();
     moreMenu->addAction(QStringLiteral("卡片信息…"), this, &ReviewerView::showCardInfo);
     moreMenu->addAction(QStringLiteral("双链关系…"), this, &ReviewerView::openNoteLinkForCurrentNote);
@@ -1397,4 +1401,16 @@ void ReviewerView::showPreviousCardInfo()
     }
     CardInfoDialog dialog(m_backend, m_lastAnsweredCardId, this);
     dialog.exec();
+}
+
+void ReviewerView::editCurrentNote()
+{
+    QString error;
+    const qint64 noteId = currentNoteId(&error);
+    if (noteId <= 0) {
+        QMessageBox::warning(this, QStringLiteral("编辑笔记"),
+                             error.isEmpty() ? QStringLiteral("当前没有笔记") : error);
+        return;
+    }
+    emit editNoteRequested(noteId);
 }

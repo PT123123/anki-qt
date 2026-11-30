@@ -324,3 +324,91 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
     });
     rebuildFields();
 }
+
+EditNoteDialog::EditNoteDialog(AnkiBackend *backend, qint64 noteId, QWidget *parent)
+    : QDialog(parent), m_backend(backend), m_noteId(noteId)
+{
+    setWindowTitle(QStringLiteral("编辑笔记"));
+    setMinimumWidth(460);
+
+    auto *layout = new QVBoxLayout(this);
+    QString error;
+    const NoteData note = m_backend->note(noteId, &error);
+    if (!error.isEmpty() || note.id <= 0) {
+        m_loadFailed = true;
+        QMessageBox::warning(this, QStringLiteral("编辑笔记"),
+                             error.isEmpty() ? QStringLiteral("笔记不存在") : error);
+    }
+    m_notetypeId = note.notetypeId;
+    m_mtimeSecs = note.mtimeSecs;
+    m_tags = note.tags;
+
+    QString notetypeName;
+    for (const auto &entry : m_backend->notetypeNames(&error)) {
+        if (entry.id == note.notetypeId) {
+            notetypeName = entry.name;
+        }
+    }
+    auto *typeLabel = new QLabel(notetypeName.isEmpty()
+                                     ? QStringLiteral("笔记 #%1").arg(noteId)
+                                     : QStringLiteral("%1 · #%2").arg(notetypeName).arg(noteId),
+                                 this);
+    layout->addWidget(typeLabel);
+
+    auto *form = new QFormLayout();
+    const QStringList fieldNames = m_backend->notetypeFieldNames(note.notetypeId, &error);
+    for (int i = 0; i < note.fields.size(); ++i) {
+        auto *editor = new QPlainTextEdit(this);
+        editor->setMaximumHeight(96);
+        QTextDocument document;
+        document.setHtml(note.fields.at(i));
+        editor->setPlainText(document.toPlainText());
+        m_fieldEditors.push_back(editor);
+        m_fieldNames.push_back(fieldNames.value(i));
+        form->addRow(fieldNames.value(i, QStringLiteral("字段%1").arg(i + 1)), editor);
+    }
+    layout->addLayout(form);
+
+    auto *buttons = new QHBoxLayout();
+    auto *saveButton = new QPushButton(QStringLiteral("保存"), this);
+    auto *cancelButton = new QPushButton(QStringLiteral("取消"), this);
+    saveButton->setEnabled(!m_loadFailed);
+    buttons->addStretch(1);
+    buttons->addWidget(saveButton);
+    buttons->addWidget(cancelButton);
+    layout->addLayout(buttons);
+    connect(saveButton, &QPushButton::clicked, this, &EditNoteDialog::save);
+    connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
+}
+
+void EditNoteDialog::save()
+{
+    if (m_loadFailed) {
+        return;
+    }
+    QStringList fields;
+    for (QPlainTextEdit *editor : m_fieldEditors) {
+        QString text = editor->toPlainText();
+        text.replace(QLatin1String("\r\n"), QStringLiteral("<br>"));
+        text.replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+        fields.push_back(text.trimmed());
+    }
+    if (fields.isEmpty() || fields.first().isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("编辑笔记"),
+                             QStringLiteral("第一个字段不能为空。"));
+        return;
+    }
+    NoteData updated;
+    updated.id = m_noteId;
+    updated.notetypeId = m_notetypeId;
+    updated.mtimeSecs = m_mtimeSecs;
+    updated.tags = m_tags;
+    updated.fields = fields;
+    QString error;
+    if (!m_backend->updateNotes({updated}, &error)) {
+        QMessageBox::warning(this, QStringLiteral("编辑笔记"),
+                             error.isEmpty() ? QStringLiteral("保存失败") : error);
+        return;
+    }
+    accept();
+}

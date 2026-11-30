@@ -414,6 +414,11 @@ public:
                         refresh();
                     }
                 });
+        // B41 · 复习中按 `E`：编辑当前笔记字段（保存走 notes update_notes）。
+        connect(m_reviewer, &ReviewerView::editNoteRequested, this, [this](qint64 noteId) {
+            EditNoteDialog dialog(m_backend, noteId, this);
+            dialog.exec();
+        });
 
         // Long backend jobs (import/export) run off the UI thread; poll the
         // backend's localized progress text while they run.
