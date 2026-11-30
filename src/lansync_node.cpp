@@ -261,8 +261,9 @@ void LanSyncNode::peerDiscovered(const QJsonObject &peer, const QString &sourceI
             m_devices.append(device);
         }
         m_onlineByPeer.insert(id, true);
-        // paired peer came online → pull its changes (made while offline)
-        if (device.paired) {
+        // paired peer came online → pull its changes (made while offline).
+        // 直连模式下新发现的未配对设备同样立即触发投递（LocalSend 式发现即传）。
+        if (device.paired || m_directMode.load()) {
             m_notifyDue = true;
         }
     }
@@ -272,6 +273,22 @@ void LanSyncNode::peerDiscovered(const QJsonObject &peer, const QString &sourceI
 void LanSyncNode::setAutoPairEnabled(bool enabled)
 {
     m_autoPairEnabled = enabled;
+}
+
+void LanSyncNode::setDirectMode(bool enabled)
+{
+    m_directMode = enabled;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        addLogLocked(enabled ? QStringLiteral("免配对直连已开启：同网段任意设备可同步（不提供机密性）")
+                             : QStringLiteral("免配对直连已关闭：恢复为仅配对设备可同步"));
+    }
+    emit changed();
+}
+
+int LanSyncNode::listenPort() const
+{
+    return m_discovery ? m_discovery->listenPort() : 0;
 }
 
 QString LanSyncNode::progressText() const
@@ -447,6 +464,10 @@ QJsonObject LanSyncNode::stateDocument()
 
 QByteArray LanSyncNode::secretForKid(const QString &kid)
 {
+    // §12：公开 kid 只在直连开关打开时放行；关掉后同一份密文立刻失效（fail-closed）。
+    if (m_directMode.load() && kid == lansync::directKid()) {
+        return lansync::directSecret();
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     for (const Device &device : m_devices) {
         if (device.paired && device.kid == kid) {
@@ -606,7 +627,8 @@ void LanSyncNode::autoPairScan(qint64 nowMs)
     QVector<Candidate> candidates;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_autoPairEnabled) {
+        // 直连模式不需要共享密钥，跳过握手，否则会为了已经能用的对端白跑一轮。
+        if (!m_autoPairEnabled || m_directMode.load()) {
             return;
         }
         qDebug() << "lansync-scan devices" << m_devices.size() << "self" << m_deviceId;
@@ -754,7 +776,7 @@ void LanSyncNode::runRounds(qint64 nowMs, bool wantPush, bool wantPull)
         std::lock_guard<std::mutex> lock(m_mutex);
         const qint64 nowSecs = nowMs / 1000;
         for (const Device &device : m_devices) {
-            if (!device.paired || device.peerId == m_deviceId) {
+            if ((!device.paired && !m_directMode.load()) || device.peerId == m_deviceId) {
                 continue;
             }
             if (nowSecs - device.lastSeen > kOnlineWindowSecs) {
@@ -1072,22 +1094,34 @@ void LanSyncNode::noteMediaPushed()
 
 QString LanSyncNode::kidForPeerLocked(const QString &peerId) const
 {
-    for (const Device &device : m_devices) {
-        if (device.peerId == peerId) {
-            return device.kid;
+    const Device *device = nullptr;
+    for (const Device &candidate : m_devices) {
+        if (candidate.peerId == peerId) {
+            device = &candidate;
+            break;
         }
     }
-    return QString();
+    // 未配对（甚至尚未入表）的对端在直连模式下用公开 kid；已配对的对端
+    // 仍走协商密钥，避免把既有安全通道降级成公开密钥。
+    if (m_directMode.load() && (!device || !device->paired)) {
+        return lansync::directKid();
+    }
+    return device ? device->kid : QString();
 }
 
 QByteArray LanSyncNode::secretForPeerLocked(const QString &peerId) const
 {
-    for (const Device &device : m_devices) {
-        if (device.peerId == peerId) {
-            return secretFromHex(device.secretHex);
+    const Device *device = nullptr;
+    for (const Device &candidate : m_devices) {
+        if (candidate.peerId == peerId) {
+            device = &candidate;
+            break;
         }
     }
-    return QByteArray();
+    if (m_directMode.load() && (!device || !device->paired)) {
+        return lansync::directSecret();
+    }
+    return device ? secretFromHex(device->secretHex) : QByteArray();
 }
 
 bool LanSyncNode::httpGetInfo(const QString &ip, int port, QJsonObject *out, QString *error)

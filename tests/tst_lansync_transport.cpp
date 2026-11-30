@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include "lansync.h"
 #include "lansync_client.h"
 #include "lansync_node.h"
 
@@ -42,6 +43,7 @@ private slots:
     void autoPairDisabledMeansNoPairing();
     void wrongCodeCommitIsRefused();
     void devicesSyncAndStateAreServed();
+    void directModeAcceptsPublicKidAndFailsClosed();
 
 private:
     struct Node
@@ -342,6 +344,41 @@ void TestLansyncTransport::devicesSyncAndStateAreServed()
     QCOMPARE(missing.status, 404);
     QCOMPARE(QJsonDocument::fromJson(missing.body).object().value(QStringLiteral("error")).toString(),
              QStringLiteral("not_found"));
+}
+
+void TestLansyncTransport::directModeAcceptsPublicKidAndFailsClosed()
+{
+    // §12：直连模式让未配对设备用公开 kid 走同一套 envelope；关掉开关后
+    // 同一份密文必须立刻失效，不能留一个永远开着的后门。
+    Node a;
+    startNode(a, QStringLiteral("directA"));
+    a.node->setAutoPairEnabled(false);
+    a.node->setDirectMode(true);
+
+    const QString kid = lansync::directKid();
+    const QByteArray payload = QJsonDocument(
+        QJsonObject{{QStringLiteral("devices"), QJsonArray()}}).toJson(QJsonDocument::Compact);
+    const lansync::Envelope envelope = lansync::seal(
+        payload, lansync::directSecret(), QStringLiteral("devices/sync"), kid,
+        QDateTime::currentSecsSinceEpoch());
+
+    QMap<QString, QString> headers;
+    headers.insert(QStringLiteral("X-Anki-Kid"), kid);
+    lansync::LanHttpClient client;
+    client.setPeerName(QStringLiteral("direct-probe"));
+    const auto accepted = client.request(
+        QStringLiteral("POST"), QStringLiteral("127.0.0.1"), a.node->port(),
+        QStringLiteral("/devices/sync"), headers, lansync::envelopeJson(envelope).toUtf8());
+    QVERIFY2(accepted.error.isEmpty(), qPrintable(accepted.error));
+    QCOMPARE(accepted.status, 200);
+
+    a.node->setDirectMode(false);
+    const auto refused = client.request(
+        QStringLiteral("POST"), QStringLiteral("127.0.0.1"), a.node->port(),
+        QStringLiteral("/devices/sync"), headers, lansync::envelopeJson(envelope).toUtf8());
+    QCOMPARE(refused.status, 403);
+    QCOMPARE(QJsonDocument::fromJson(refused.body).object().value(QStringLiteral("error")).toString(),
+             QStringLiteral("not_paired"));
 }
 
 QTEST_GUILESS_MAIN(TestLansyncTransport)

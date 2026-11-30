@@ -32,6 +32,10 @@ public:
     bool start(const QJsonObject &selfInfo, QString *error);
     void stop();
     bool listening() const;
+    /// Actual bound listen port. Normally 46000; may be 46001/46002 when the
+    /// protocol port is squatted by an unrelated process (broadcasts still go
+    /// to the fixed 46000 so peers need no code change).
+    int listenPort() const;
 
     /// One announce packet to an explicit target without touching the listen
     /// socket (so a test's second instance never steals the shared UDP port).

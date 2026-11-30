@@ -89,6 +89,16 @@ private slots:
         QCOMPARE(lansync::securityCodeOf(shared).size(), 4);
     }
 
+    // §12 免配对直连：公开常量必须和 gpui / Android 逐字节一致，否则三端
+    // 虽然都"开启了直连"却互相解不开信封。改动任何一个字符串都会让这里变红。
+    void directSecretMatchesGpuiAndAndroid()
+    {
+        QCOMPARE(QString::fromLatin1(lansync::directSecret().toHex()),
+                 QStringLiteral("db8936f83d33495688f53788531ab78b86d04466a9be9f181cf32733c7c3d398"));
+        QCOMPARE(lansync::directKid(), QStringLiteral("b2e4e219"));
+        QCOMPARE(lansync::directSecret().size(), lansync::kAesKeyBytes);
+    }
+
     void pairWrapKeyMatchesVectors()
     {
         const QByteArray key = lansync::pairWrapKey(input(QStringLiteral("pair_code")));

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QSet>
 #include <QString>
 #include <QTimer>
+#include <QVector>
 #include <QWidget>
 
 #include "addons.h"
@@ -51,6 +53,8 @@ private:
     void showQuestion();
     void showAnswer();
     void answer(int rating);
+    /// 跳过本轮：只把当前卡记入本轮内存跳过表，不调用 answerCard、不改进度。
+    void skipCurrent();
     void showCongrats();
     void setCardDocument(const QString &bodyHtml, const QString &css, uint32_t ord);
     void updateCounts(const QueuedCards &queued);
@@ -90,6 +94,12 @@ private:
     QPushButton *m_undo = nullptr;
     QPushButton *m_more = nullptr;
     QPushButton *m_ease[4] = {};
+    QPushButton *m_skip = nullptr;
+    /// cardId → 本轮已跳过。退出复习（start()）即清空，下一次复习会重新取到它们。
+    QSet<qint64> m_skippedCardIds;
+    /// 一次取多张卡做本轮内存队列（与 gpui 的跳过语义一致）；调度状态改变时清空。
+    QVector<QueuedCardEntry> m_pendingCards;
+    QueuedCards m_lastQueued; // 计数快照：从内存队列取卡时状态栏也要跟着已答数刷新
     QString m_todayString;
 
     QTimer m_timer;

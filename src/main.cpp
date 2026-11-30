@@ -4,6 +4,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QIcon>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -37,6 +38,16 @@
 
 #include <memory>
 #include <thread>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -421,6 +432,9 @@ private:
         }
         m_lansync = new lansync::LanSyncNode(this);
         m_lansync->setBackend(m_backend);
+        // §12 同网段信任直连默认开（与 gpui / Android 一致）。关掉后立刻回到
+        // 只接受配对设备的 v2 行为；设置项存在同一份 QSettings 里。
+        m_lansync->setDirectMode(preferences.value(QStringLiteral("lansync/direct"), true).toBool());
         QString error;
         if (!m_lansync->start(collectionDir(), 5600, &error)) {
             statusBar()->showMessage(error, 8000);
@@ -853,10 +867,34 @@ private:
     std::thread m_jobThread;
 };
 
+#ifdef Q_OS_WIN
+namespace {
+/// 单实例互斥（从 gpui 移植）：命名互斥体活到进程退出，句柄故意不关。
+/// 创建失败就放行——锁本身坏掉不该拦着用户复习。
+bool acquireSingleInstanceLock()
+{
+    HANDLE handle = CreateMutexW(nullptr, TRUE, L"Global\\anki-qt-single-instance");
+    if (!handle) {
+        return true;
+    }
+    return GetLastError() != ERROR_ALREADY_EXISTS;
+}
+} // namespace
+#endif
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("anki-qt"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
+
+#ifdef Q_OS_WIN
+    if (!acquireSingleInstanceLock()) {
+        QMessageBox::information(nullptr, QStringLiteral("anki-qt"),
+                                 QStringLiteral("anki-qt 已经在运行了。"));
+        return 0;
+    }
+#endif
 
     auto backend = std::make_unique<AnkiBackend>();
     QString error;

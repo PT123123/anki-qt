@@ -7,6 +7,7 @@ class AnkiBackend;
 namespace lansync {
 class LanSyncNode;
 }
+class QCheckBox;
 class QLabel;
 class QListWidget;
 class QPlainTextEdit;
@@ -26,9 +27,11 @@ public:
 private slots:
     void refreshUi();
     void unpairSelected();
+    void onDirectToggled(bool checked);
 
 private:
     lansync::LanSyncNode *m_node = nullptr;
+    QCheckBox *m_direct = nullptr;
     QLabel *m_status = nullptr;
     QListWidget *m_peers = nullptr;
     QPlainTextEdit *m_log = nullptr;

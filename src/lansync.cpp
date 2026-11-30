@@ -165,6 +165,17 @@ QString securityCodeOf(const QByteArray &sharedSecret)
     return QString::fromLatin1(QCryptographicHash::hash(sharedSecret, QCryptographicHash::Sha256).toHex().left(4));
 }
 
+QByteArray directSecret()
+{
+    return hkdfSha256(QByteArrayLiteral("anki-lan-sync/direct/open-trust/v1"),
+                      envelopeSalt(), QByteArrayLiteral("direct-shared"), kAesKeyBytes);
+}
+
+QString directKid()
+{
+    return kidOf(directSecret());
+}
+
 QByteArray deriveRouteKey(const QByteArray &sharedSecret, const QString &route)
 {
     return hkdfSha256(sharedSecret, envelopeSalt(), route.toUtf8(), kAesKeyBytes);

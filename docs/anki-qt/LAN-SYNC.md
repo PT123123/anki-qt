@@ -349,3 +349,16 @@ SHA-256 仍为 `a726c4f5627ad8572eadce0470ddabef4af27fa5e66fe5c026c45595b69233b6
   照搬到这里，那会让同一个码的两条臂互相干扰。
 - **`openEnvelope` 返回空串即失败在这里没有歧义**：贡献值恒为 32B，合法明文不可能是空串，
   所以 `theirs.isEmpty()` 可以安全地当 `decrypt_failed` 用（`handleCommit` / `finishCommit`）。
+
+## §12 免配对直连与 UDP 端口回退（2026-11-30 从 gpui 移植）
+
+- 直连是**协议扩展而不是 v3**：路由、信封、键序和 HKDF 全部不动，只把未配对对端的
+  共享密钥来源换成两端公开的常量：
+  `HKDF-SHA256(ikm="anki-lan-sync/direct/open-trust/v1", salt="anki-lan-sync/2", info="direct-shared")`
+  → `db8936f8…c3d398`，`kid = b2e4e219`（`tests/tst_lansync.cpp` 逐字节钉死，与 gpui / Android 一致）。
+  已配对对端仍用协商密钥；`lansync/direct` 默认 true，关闭后公开 kid 立刻被 `secretForKid` 拒绝（fail-closed）。
+  **同网段信任，不提供机密性**——不可信网络必须关闭。自动配对扫描在直连模式下跳过。
+- `LanDiscovery` 绑定 46000 失败时向 46001/46002 退让，但**广播目标永远是协议固定的 46000**，
+  安卓端一行不改就能发现电脑；实际监听端口经 `listenPort()` 显示在同步面板。`tests/tst_lansync_discovery.cpp`
+  用独占占用 46000 的方式钉住回退，`tests/tst_lansync_transport.cpp::directModeAcceptsPublicKidAndFailsClosed`
+  钉住开关的两条腿。

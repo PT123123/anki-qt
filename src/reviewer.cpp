@@ -168,6 +168,8 @@ QPushButton#ease0:hover { background: %22; }
 QPushButton#ease1:hover { background: %23; }
 QPushButton#ease2:hover { background: %24; }
 QPushButton#ease3:hover { background: %25; }
+QPushButton#skipThisRound { color: %5; border: 1px solid %3; border-radius: 10px; padding: 11px 16px; font-size: 13px; font-weight: 600; background: %2; }
+QPushButton#skipThisRound:hover { background: %6; }
 )")
         .arg(bg)
         .arg(surface)
@@ -484,6 +486,15 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
         m_ease[rating] = button;
         ratingLayout->addWidget(button, 1);
     }
+    // 第五个按钮：跳过本轮（不评分、不改进度，仅把当前卡移出本轮队列）。
+    m_skip = new QPushButton(QStringLiteral("跳过本轮"), m_ratingRow);
+    m_skip->setObjectName(QStringLiteral("skipThisRound"));
+    m_skip->setCursor(Qt::PointingHandCursor);
+    m_skip->setMinimumHeight(46);
+    m_skip->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_skip->setToolTip(QStringLiteral("本轮跳过这张卡：不评分、不改变到期日/间隔/难度，退出复习后仍会重新取到"));
+    connect(m_skip, &QPushButton::clicked, this, &ReviewerView::skipCurrent);
+    ratingLayout->addWidget(m_skip, 1);
     m_ratingRow->setVisible(false);
     dockLayout->addWidget(m_ratingRow);
 
@@ -530,6 +541,8 @@ bool ReviewerView::start(qint64 deckId)
 {
     m_deckId = deckId;
     m_answeredCount = 0;
+    m_skippedCardIds.clear(); // 新一轮复习重新取到上一轮跳过的卡
+    m_pendingCards.clear();
 
     QString titleError;
     m_deckTitle->setText(QStringLiteral("复习"));
@@ -565,19 +578,34 @@ bool ReviewerView::fetchQueue()
     m_audioError.clear();
     m_audioHint->clear();
 
+    // 本轮跳过的卡仍在调度器队列里（不评分、不埋藏），单张拉取会一直取到
+    // 同一张。和 gpui 一样一次取一批放到内存队列，跳过时直接从内存前移。
+    if (!m_pendingCards.isEmpty()) {
+        m_current = m_pendingCards.takeFirst();
+        showQuestion();
+        return true;
+    }
+
     QString error;
-    const QueuedCards queued = m_backend->getQueuedCards(1, false, &error);
+    constexpr int kFetchLimit = 8;
+    const QueuedCards queued = m_backend->getQueuedCards(kFetchLimit, false, &error);
     if (!error.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("获取复习队列"), error);
         return false;
     }
     m_todayString = m_backend->studiedToday(&error);
+    m_lastQueued = queued;
     updateCounts(queued);
     refreshUndoAction();
-    if (queued.cards.isEmpty()) {
+    for (const QueuedCardEntry &candidate : queued.cards) {
+        if (!m_skippedCardIds.contains(candidate.cardId)) {
+            m_pendingCards.append(candidate);
+        }
+    }
+    if (m_pendingCards.isEmpty()) {
         return false;
     }
-    m_current = queued.cards.first();
+    m_current = m_pendingCards.takeFirst();
     showQuestion();
     return true;
 }
@@ -623,6 +651,7 @@ void ReviewerView::showQuestion()
     for (auto *button : m_ease) {
         button->setVisible(false);
     }
+    if (m_skip) m_skip->setVisible(false);
     updateCardInfoLine();
     m_questionTime.restart();
     m_answerTime.invalidate();
@@ -661,6 +690,7 @@ void ReviewerView::showAnswer()
                   .arg(rating + 1));
         m_ease[rating]->setVisible(true);
     }
+    if (m_skip) m_skip->setVisible(true);
 }
 
 void ReviewerView::answer(int rating)
@@ -682,7 +712,25 @@ void ReviewerView::answer(int rating)
         return;
     }
     ++m_answeredCount;
+    // 下一张卡可能来自内存队列（不会重新查后端计数），这里先把已答数刷进状态栏。
+    updateCounts(m_lastQueued);
 
+    if (!fetchQueue()) {
+        showCongrats();
+    }
+}
+
+void ReviewerView::skipCurrent()
+{
+    if (!m_showingAnswer || !m_questionTime.isValid()) {
+        return;
+    }
+    // 只动本轮内存状态：绝不调用 backend->answerCard，因此 due / interval /
+    // ease / 撤销历史全部不变。退出复习后下一次 reload 会重新取到这张卡。
+    m_skippedCardIds.insert(m_current.cardId);
+    m_showingAnswer = false;
+    m_timer.stop();
+    m_audio->stop();
     if (!fetchQueue()) {
         showCongrats();
     }
@@ -696,6 +744,7 @@ void ReviewerView::showCongrats()
     for (auto *button : m_ease) {
         button->setVisible(false);
     }
+    if (m_skip) m_skip->setVisible(false);
     m_cardInfo->setVisible(false);
     if (m_tagRow) m_tagRow->setVisible(false);
     m_timer.stop();
@@ -948,6 +997,7 @@ void ReviewerView::undoLastAnswer()
                              error.isEmpty() ? QStringLiteral("撤销失败") : error);
         return;
     }
+    m_pendingCards.clear(); // 撤销会改变到期队列，缓存的调度状态已过期
     if (!fetchQueue()) {
         showCongrats();
     }
@@ -979,6 +1029,7 @@ void ReviewerView::toggleSuspend()
                              error.isEmpty() ? QStringLiteral("操作失败") : error);
         return;
     }
+    m_pendingCards.clear(); // 暂停会改变队列，缓存的调度状态已过期
     if (!fetchQueue()) {
         showCongrats();
     }
@@ -996,6 +1047,7 @@ void ReviewerView::buryCurrent()
         return;
     }
     // the buried card leaves today's queue
+    m_pendingCards.clear(); // 埋卡会改变队列，缓存的调度状态已过期
     if (!fetchQueue()) {
         showCongrats();
     }

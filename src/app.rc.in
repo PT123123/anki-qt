@@ -1,0 +1,4 @@
+// Windows executable icon. Resource ID 1 is the one Explorer / the taskbar
+// pick up for the process; Qt's own window icon is set from the same .ico via
+// src/icons.qrc so the title bar matches.
+IDI_ICON1 ICON "@ANKI_APP_ICON_NATIVE@"

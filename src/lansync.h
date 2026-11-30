@@ -48,6 +48,13 @@ QByteArray combineSecrets(const QByteArray &ownContribution, const QByteArray &p
 QString kidOf(const QByteArray &sharedSecret);
 QString securityCodeOf(const QByteArray &sharedSecret);
 
+// §12 LocalSend 式免配对直连：两端共用一条**公开**的共享密钥，让未配对设备
+// 也能复用 v2 的 envelope / route / HKDF 格式。它只提供格式兼容与误触防护，
+// **不提供机密性**——同一网段任何设备都能推导出来，不可信网络禁止开启。
+// 配对模式仍用协商出的私钥，两者互不干扰；关掉直连开关后固定 kid 立即失效。
+QByteArray directSecret();
+QString directKid();
+
 // 每条路由派生独立密钥，所以一份密文搬到另一条路由上必然解不开。
 QByteArray deriveRouteKey(const QByteArray &sharedSecret, const QString &route);
 // 配对阶段包裹贡献值的密钥（它只是 §4.2 路由派生的 ikm，还要再过一层 info="pair/wrap"）。

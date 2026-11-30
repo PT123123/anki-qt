@@ -43,7 +43,29 @@ private slots:
     void garbageIsRejected();
     void addressRulesHold();
     void loopbackAnnounceReachesTheListener();
+    void fallsBackWhenProtocolPortIsTaken();
 };
+
+void TestLansyncDiscovery::fallsBackWhenProtocolPortIsTaken()
+{
+    // 协议端口被别的程序占住时不能让整个 LAN sync 起不来；广播目标仍然是
+    // 固定的 46000，对端（安卓只收 46000）不需要改代码。
+    QUdpSocket blocker;
+    const bool weOwnTheBlocker = blocker.bind(46000);
+    QString error;
+    LanDiscovery discovery;
+    QVERIFY2(discovery.start(sampleSelf(), &error), qPrintable(error));
+    const int bound = discovery.listenPort();
+    QVERIFY2(bound >= 46000 && bound <= 46002,
+             qPrintable(QStringLiteral("unexpected fallback port %1").arg(bound)));
+    if (weOwnTheBlocker) {
+        QVERIFY(bound != 46000);
+    }
+    discovery.stop();
+    if (weOwnTheBlocker) {
+        blocker.close();
+    }
+}
 
 void TestLansyncDiscovery::announceRoundTripsThroughBothMagics()
 {
@@ -140,9 +162,11 @@ void TestLansyncDiscovery::loopbackAnnounceReachesTheListener()
     QStringList targets = LanDiscovery::broadcastTargetsFor(
         LanDiscovery::localSiteLocalAddresses().value(0, QStringLiteral("127.0.0.1")));
     for (const QString &target : targets) {
-        announcer.sendAnnounceTo(target, 46000, packet);
+        // 46000 可能被别的进程占住，此时 listener 在 46001/46002 收；测试
+        // 必须跟着实际监听端口走，否则测的是端口回退而不是公告链路。
+        announcer.sendAnnounceTo(target, listener.listenPort(), packet);
     }
-    qDebug() << "announce sent to" << targets;
+    qDebug() << "announce sent to" << targets << "port" << listener.listenPort();
     bool seen = false;
     const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 3000;
     while (!seen && QDateTime::currentMSecsSinceEpoch() < deadline) {

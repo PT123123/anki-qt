@@ -1,6 +1,17 @@
 cmake_minimum_required(VERSION 3.24)
 project(anki_qt LANGUAGES CXX)
 
+# The .rc resource embeds the app icon in the exe (Explorer/taskbar); the qrc
+# feeds the same icon to QApplication::setWindowIcon (title bar). Both are
+# generated/copied from assets/app.ico so there is only one source of truth.
+if(WIN32)
+    enable_language(RC)
+    file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/app.ico" ANKI_APP_ICON_NATIVE)
+    string(REPLACE "\\" "\\\\" ANKI_APP_ICON_NATIVE "${ANKI_APP_ICON_NATIVE}")
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/app.rc.in" "${CMAKE_BINARY_DIR}/app.rc" @ONLY)
+    set(ANKI_APP_RESOURCE "${CMAKE_BINARY_DIR}/app.rc")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -58,7 +69,7 @@ target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
     "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp src/addon_tools.cpp src/corner_review.cpp)
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp src/addon_tools.cpp src/corner_review.cpp src/icons.qrc ${ANKI_APP_RESOURCE})
 target_link_libraries(anki-qt PRIVATE anki_core anki_lantransport Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 

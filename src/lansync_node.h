@@ -58,6 +58,13 @@ public:
     void peerDiscovered(const QJsonObject &peer, const QString &sourceIp, qint64 protocol);
     /// Off = /info stops advertising autopair and the scan never initiates.
     void setAutoPairEnabled(bool enabled);
+    /// §12 同网段信任直连：未配对设备也用公开 kid/secret 收发。默认值由
+    /// 调用方从设置读入；这里可在运行时切换，服务端下一次信封就生效。
+    /// 只提供格式兼容与误触防护，**不提供机密性**。
+    void setDirectMode(bool enabled);
+    bool directMode() const { return m_directMode.load(); }
+    /// Actual UDP listen port (46000 normally, 46001/46002 on fallback).
+    int listenPort() const;
 
     struct PeerView
     {
@@ -157,6 +164,7 @@ private:
     std::atomic<bool> m_stopWorker{false};
     std::atomic<bool> m_runOnce{false};
     std::atomic<bool> m_autoPairEnabled{true};
+    std::atomic<bool> m_directMode{false};
     std::thread m_worker;
     int m_port = 0;
 };

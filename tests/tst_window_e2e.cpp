@@ -144,6 +144,7 @@ private slots:
 
     void reviewerRevealsAnswerWithSpaceAndExitsWithEscape();
     void reviewerEaseButtonAnswersAndCtrlZUndoes();
+    void reviewerSkipMovesOnWithoutChangingProgress();
     void reviewerRendersSoundTagsAndNightModeClasses();
     void reviewerRefusesADeckWithNothingDue();
     void reviewerMoreMenuFlagsAndSuspendsTheCurrentCard();
@@ -418,6 +419,52 @@ void TestWindowE2E::reviewerEaseButtonAnswersAndCtrlZUndoes()
     QVERIFY2(status->text().contains(QStringLiteral("已答 1")),
              qPrintable(QStringLiteral("answered counter unexpectedly moved on undo: %1")
                             .arg(status->text())));
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerSkipMovesOnWithoutChangingProgress()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("skip"), QStringLiteral("E2EDeckSkip"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2ESKIPFRONT1"), QStringLiteral("E2ESKIPBACK1")),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2ESKIPFRONT2"), QStringLiteral("E2ESKIPBACK2")),
+             qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2ESKIPFRONT1"), QString(), 30000),
+             qPrintable(m_failure));
+
+    QPushButton *showAnswer = visibleButtonWithText(&reviewer, QStringLiteral("显示答案"));
+    QVERIFY2(showAnswer != nullptr, "no show-answer button while the question is up");
+    QTest::mouseClick(showAnswer, Qt::LeftButton);
+
+    QPushButton *skip = buttonByObjectName(&reviewer, QStringLiteral("skipThisRound"));
+    QVERIFY2(skip != nullptr && skip->isVisible(), "no skip button on the answer side");
+    QLabel *status = labelWithText(&reviewer, QStringLiteral("已答"));
+    QVERIFY2(status != nullptr, "no status label before skipping");
+    const QString before = status->text();
+    QVERIFY2(before.contains(QStringLiteral("已答 0")), qPrintable(before));
+
+    QTest::mouseClick(skip, Qt::LeftButton);
+    // 跳过只前移内存队列：第二张新卡顶上来，作答计数和「新」计数都不变。
+    QVERIFY2(waitQa(card, QStringLiteral("E2ESKIPFRONT2"), QStringLiteral("E2ESKIPFRONT1"), 30000),
+             qPrintable(QStringLiteral("skip did not advance to the next card: %1").arg(m_failure)));
+    QVERIFY2(status->text() == before,
+             qPrintable(QStringLiteral("skip changed the progress counters: %1 -> %2")
+                            .arg(before, status->text())));
+    QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("(3)")),
+             "skip left the rating row visible");
 
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();

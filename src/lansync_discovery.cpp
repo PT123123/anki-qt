@@ -14,6 +14,10 @@ namespace lansync {
 namespace {
 
 constexpr int kUdpPort = 46000;
+// 协议端口也可能被**别的**程序占住（实测 aw-server 用 --port 5600 时还占着
+// UDP 46000，且没开 SO_REUSEADDR）。向后退让 2 个端口重试；广播目标始终是
+// 协议固定的 kUdpPort，所以对端照旧能在 46000 收到公告，不需要改一行代码。
+constexpr int kUdpPortFallback = 2;
 constexpr int kAnnounceIntervalMs = 5000;
 const char *const kMagicV2 = "ANKI-LAN/2";
 const char *const kMagicV1 = "ANKIPLUS-LAN/1";
@@ -40,9 +44,23 @@ bool LanDiscovery::start(const QJsonObject &selfInfo, QString *error)
     m_self = selfInfo;
     m_packet = encodeAnnounceV2(selfInfo);
 
-    if (!m_listenSocket.bind(kUdpPort, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
+    QString lastError;
+    bool bound = false;
+    for (int candidate = kUdpPort; candidate <= kUdpPort + kUdpPortFallback; ++candidate) {
+        m_listenSocket.close();
+        if (m_listenSocket.bind(quint16(candidate),
+                                QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
+            bound = true;
+            break;
+        }
+        lastError = m_listenSocket.errorString();
+    }
+    if (!bound) {
         if (error) {
-            *error = QStringLiteral("UDP %1 监听失败：%2").arg(kUdpPort).arg(m_listenSocket.errorString());
+            *error = QStringLiteral("UDP %1–%2 监听失败：%3")
+                         .arg(kUdpPort)
+                         .arg(kUdpPort + kUdpPortFallback)
+                         .arg(lastError);
         }
         return false;
     }
@@ -64,6 +82,13 @@ void LanDiscovery::stop()
 bool LanDiscovery::listening() const
 {
     return m_listenSocket.state() == QAbstractSocket::BoundState;
+}
+
+int LanDiscovery::listenPort() const
+{
+    return m_listenSocket.state() == QAbstractSocket::BoundState
+               ? static_cast<int>(m_listenSocket.localPort())
+               : 0;
 }
 
 qint64 LanDiscovery::sendAnnounceTo(const QString &targetIp, int port, const QByteArray &packet)
