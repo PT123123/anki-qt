@@ -88,6 +88,8 @@ private:
     void toggleSuspendCurrentNote();
     void toggleMarkCurrentNote();
     void setDueDateOnCurrent();
+    /// B37 · Ctrl+Alt+N / 菜单：把当前卡重置为新卡（scheduler 17/18）。
+    void forgetCurrentCard();
     void updateTodayString();
     void updateCardInfoLine();
 

@@ -34,6 +34,14 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 复习调度入口，补 B37「忘记当前卡（重置为新卡）」。
+  ① `Ctrl+Alt+N` 与「更多 › 忘记这张卡（重置为新卡）」都调用 `scheduleCardsAsNew`：
+  先取 `ScheduleCardsAsNewDefaults`（context BROWSER=0），再把 `restore_position`/`reset_counts`
+  带回 `ScheduleCardsAsNewRequest`（log=true），与官方客户端一致、保留撤销记录。
+  ② 页面脚本在 Ctrl+Alt 组合下单独识别 N，仍只在非输入控件拦截，其余组合照旧放行。
+  ③ 门：`reviewshortcut` 增 `forget-card` 解码/脚本槽；`reviewactions` 增 1 槽——真 dll 里
+  先评分离开新卡队列，再重置 → queue 回 0、撤销记录非空、撤销后恢复非新状态。
+
 - **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B36「O 打开牌组选项」。
   ① 复习器「更多」菜单新增「牌组选项…」，页面快捷键层新增 `O`/`o` → `deck-options`
   （仍走非输入控件才拦截的通道，type-answer 不受影响）。
@@ -1109,6 +1117,17 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B37 · 复习器忘记当前卡（重置为新卡）（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：`Ctrl+Alt+N` 与「更多 › 忘记这张卡（重置为新卡）」走 scheduler 17/18；
+  先取 Defaults 的 restore_position/reset_counts 再写入请求，log=true 保留撤销。
+- 独占文件：无
+- 共享文件（已登记）：`src/sched_codec.{h,cpp}`（Defaults 解码 + 请求编码）、`src/api.h`（17/18）、
+  `src/anki_backend.{h,cpp}`（`scheduleCardsAsNew`）、`src/reviewer.{h,cpp}`（动作 + 菜单 + 分发）、
+  `src/reviewshortcut.cpp`（Ctrl+Alt+N 与白名单）、`tests/tst_reviewactions.cpp`、`tests/tst_reviewshortcut.cpp`
+- 完成标准：`reviewactions` 与 `reviewshortcut` 门绿 + 全量重链通过。
+- 实测（2026-11-30）：`reviewactions` 9/9（新增真 dll 重置→撤销槽）；全量 CTest 24/24。
 
 #### B36 · 复习器 O 打开牌组选项（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）

@@ -73,6 +73,8 @@ public:
     /// B24 · FSRS Helper. `days` is an absolute spec accepted by rslib
     /// ("N" / "N-M" / "N!"), NOT a relative "+3d". Undoable as one batch.
     bool setDueDate(const QVector<qint64> &cardIds, const QString &days, QString *error);
+    /// B37 · 把卡片重置为新卡（scheduler 17/18），保留撤销记录。
+    bool scheduleCardsAsNew(const QVector<qint64> &cardIds, QString *error);
     bool setLoadBalancerEnabled(bool enabled, QString *error);
     bool suspendCard(qint64 cardId, QString *error);
     bool unsuspendCard(qint64 cardId, QString *error);

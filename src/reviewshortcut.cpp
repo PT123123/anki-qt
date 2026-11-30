@@ -34,6 +34,20 @@ QString reviewShortcutScript()
       || target.isContentEditable === true;
   }
   document.addEventListener('keydown', function (event) {
+    if (event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey
+        && (event.key === 'n' || event.key === 'N')) {
+      if (!editing(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage(JSON.stringify({
+            type: 'anki-review-shortcut',
+            action: 'forget-card'
+          }));
+        }
+      }
+      return;
+    }
     if (event.ctrlKey || event.altKey || event.metaKey) {
       return;
     }
@@ -83,6 +97,7 @@ bool decodeReviewShortcutMessage(const QString &json, QString *action)
         QStringLiteral("seek-forward"),
         QStringLiteral("card-info"),
         QStringLiteral("deck-options"),
+        QStringLiteral("forget-card"),
     };
     if (!known.contains(name)) {
         return false;

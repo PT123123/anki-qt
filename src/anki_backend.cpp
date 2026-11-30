@@ -318,6 +318,29 @@ bool AnkiBackend::setDueDate(const QVector<qint64> &cardIds, const QString &days
     return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerSetDueDate, request, &ignored, error);
 }
 
+bool AnkiBackend::scheduleCardsAsNew(const QVector<qint64> &cardIds, QString *error)
+{
+    if (cardIds.isEmpty()) {
+        return true;
+    }
+    // 官方顺序：先取 Defaults（BROWSER=0、字段省略成空请求），再把两项开关
+    // 带回 ScheduleCardsAsNewRequest；log=true 保留撤销记录。
+    QByteArray defaultsReply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerScheduleCardsAsNewDefaults,
+             QByteArray(), &defaultsReply, error)) {
+        return false;
+    }
+    const ankodec::ScheduleAsNewDefaults defaults =
+        ankodec::decodeScheduleAsNewDefaults(defaultsReply, error);
+    if (error && !error->isEmpty()) {
+        return false;
+    }
+    const QByteArray request = ankodec::encodeScheduleCardsAsNew(cardIds, defaults);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerScheduleCardsAsNew,
+               request, &ignored, error);
+}
+
 bool AnkiBackend::setLoadBalancerEnabled(bool enabled, QString *error)
 {
     const QByteArray request = ankodec::encodeBool(enabled);

@@ -517,6 +517,53 @@ QByteArray encodeSetDueDate(const QVector<qint64> &cardIds, const QString &days)
     return out;
 }
 
+ScheduleAsNewDefaults decodeScheduleAsNewDefaults(const QByteArray &reply, QString *error)
+{
+    // anki.scheduler.ScheduleCardsAsNewDefaultsResponse {
+    //   bool restore_position = 1; bool reset_counts = 2; }
+    ScheduleAsNewDefaults defaults;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag.has_value()) {
+            if (error) *error = QStringLiteral("牌组默认值回复被截断");
+            break;
+        }
+        const auto value = reader.readVarint();
+        if (!value.has_value()) {
+            if (error) *error = QStringLiteral("牌组默认值回复字段无效");
+            break;
+        }
+        if (tag->first == 1) {
+            defaults.restorePosition = *value != 0;
+        } else if (tag->first == 2) {
+            defaults.resetCounts = *value != 0;
+        }
+    }
+    return defaults;
+}
+
+QByteArray encodeScheduleCardsAsNew(const QVector<qint64> &cardIds,
+                                    const ScheduleAsNewDefaults &defaults)
+{
+    // anki.scheduler.ScheduleCardsAsNewRequest {
+    //   repeated int64 card_ids = 1; bool log = 2;
+    //   bool restore_position = 3; bool reset_counts = 4;
+    //   optional Context context = 5; }  // BROWSER(0) stays elided
+    QByteArray out;
+    for (qint64 cardId : cardIds) {
+        ankiwire::appendInt64(out, 1, cardId);
+    }
+    ankiwire::appendBool(out, 2, true); // log: keep the undo entry
+    if (defaults.restorePosition) {
+        ankiwire::appendBool(out, 3, true);
+    }
+    if (defaults.resetCounts) {
+        ankiwire::appendBool(out, 4, true);
+    }
+    return out;
+}
+
 QByteArray encodeBool(bool value)
 {
     QByteArray out;

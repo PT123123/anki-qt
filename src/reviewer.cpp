@@ -386,6 +386,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                 showCardInfo();
             } else if (shortcut == QStringLiteral("deck-options")) {
                 emit deckOptionsRequested(m_deckId);
+            } else if (shortcut == QStringLiteral("forget-card")) {
+                forgetCurrentCard();
             }
             return;
         }
@@ -490,6 +492,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     moreMenu->addAction(QStringLiteral("挂起/恢复笔记"), this, &ReviewerView::toggleSuspendCurrentNote);
     moreMenu->addAction(QStringLiteral("标记/取消标记笔记"), this, &ReviewerView::toggleMarkCurrentNote);
     moreMenu->addAction(QStringLiteral("设置到期日…"), this, &ReviewerView::setDueDateOnCurrent);
+    moreMenu->addAction(QStringLiteral("忘记这张卡（重置为新卡）"), this,
+                        &ReviewerView::forgetCurrentCard);
     moreMenu->addSeparator();
     moreMenu->addAction(QStringLiteral("卡片信息…"), this, &ReviewerView::showCardInfo);
     moreMenu->addAction(QStringLiteral("双链关系…"), this, &ReviewerView::openNoteLinkForCurrentNote);
@@ -1307,6 +1311,25 @@ void ReviewerView::setDueDateOnCurrent()
                              error.isEmpty() ? QStringLiteral("操作失败") : error);
         return;
     }
+    m_pendingCards.clear();
+    if (!fetchQueue()) {
+        showCongrats();
+    }
+}
+
+void ReviewerView::forgetCurrentCard()
+{
+    if (m_current.cardId <= 0) {
+        return;
+    }
+    QString error;
+    if (!m_backend->scheduleCardsAsNew(QVector<qint64>{m_current.cardId}, &error)) {
+        QMessageBox::warning(this, QStringLiteral("忘记这张卡"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+    // 重置会改动到期队列与撤销栈，缓存和撤销按钮都要刷新。
+    refreshUndoAction();
     m_pendingCards.clear();
     if (!fetchQueue()) {
         showCongrats();

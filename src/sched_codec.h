@@ -243,6 +243,18 @@ QByteArray encodeBuryOrSuspendNote(qint64 noteId, int mode);
 //   browser's set-due action uses.
 QByteArray encodeSetDueDate(const QVector<qint64> &cardIds, const QString &days);
 
+// B37 · 重置为新卡（scheduler 17/18）。官方客户端先问 Defaults（context BROWSER），
+// 再把 restore_position/reset_counts 原样带进 ScheduleCardsAsNewRequest；log 恒 true
+// 以便撤销。context 0 是 proto3 默认值，序列化时省略。
+struct ScheduleAsNewDefaults
+{
+    bool restorePosition = false;
+    bool resetCounts = false;
+};
+ScheduleAsNewDefaults decodeScheduleAsNewDefaults(const QByteArray &reply, QString *error);
+QByteArray encodeScheduleCardsAsNew(const QVector<qint64> &cardIds,
+                                    const ScheduleAsNewDefaults &defaults);
+
 // anki.generic.Bool { bool val = 1; } — request for collection set_load_balancer_enabled.
 QByteArray encodeBool(bool value);
 

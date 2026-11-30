@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QDir>
+#include <QDateTime>
 #include <QFileInfo>
 
 #include "anki_backend.h"
@@ -51,11 +52,14 @@ bool openFresh(AnkiBackend &backend, QString &error)
 }
 
 // Adds one plain Basic note into its own deck and returns the note id, or 0.
-qint64 addProbeNote(AnkiBackend &backend, QString &error)
+qint64 addProbeNote(AnkiBackend &backend, QString &error, qint64 *outDeckId = nullptr)
 {
     const qint64 deckId = backend.addDeck(QStringLiteral("B32 探针"), &error);
     if (deckId <= 0) {
         return 0;
+    }
+    if (outDeckId) {
+        *outDeckId = deckId;
     }
     const qint64 notetypeId = backend.defaultNotetypeId(&error);
     if (notetypeId <= 0) {
@@ -79,6 +83,7 @@ private slots:
     void buryingNoteBuriesItsCards();
     void suspendingAndRestoringNoteTogglesAllCards();
     void invalidNoteIsAnErrorNotASilentNoOp();
+    void resetsAnsweredCardToNew();
 };
 
 void TestReviewActions::markedTagMatchesOfficialAnki()
@@ -200,6 +205,50 @@ void TestReviewActions::invalidNoteIsAnErrorNotASilentNoOp()
     QVERIFY(!reviewactions::toggleNoteMarked(&backend, 0, &nowMarked, &error));
     QVERIFY(!error.isEmpty());
     QCOMPARE(nowMarked, true); // untouched on failure
+
+    backend.shutdown();
+}
+
+void TestReviewActions::resetsAnsweredCardToNew()
+{
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(openFresh(backend, error), qPrintable(error));
+
+    qint64 deckId = 0;
+    const qint64 noteId = addProbeNote(backend, error, &deckId);
+    QVERIFY2(noteId > 0, qPrintable(error));
+    QVERIFY2(backend.setCurrentDeck(deckId, &error), qPrintable(error));
+    const QVector<qint64> ids =
+        backend.searchCards(QStringLiteral("nid:%1").arg(noteId), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(ids.size(), 1);
+    const qint64 cardId = ids.first();
+
+    // 先答一次，让它离开「新卡」队列。
+    const QueuedCards queued = backend.getQueuedCards(1, false, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(!queued.cards.isEmpty());
+    QCOMPARE(queued.cards.first().cardId, cardId);
+    QVERIFY2(backend.answerCard(cardId, queued.cards.first().states, 2,
+                                QDateTime::currentMSecsSinceEpoch(), 0, &error),
+             qPrintable(error));
+    const CardState answered = backend.cardState(cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(answered.queue != 0); // 不再是新卡
+
+    // B37：重置为新卡（scheduler 17/18），应回到 queue=0 并留下撤销记录。
+    QVERIFY2(backend.scheduleCardsAsNew(QVector<qint64>{cardId}, &error), qPrintable(error));
+    const CardState reset = backend.cardState(cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(reset.queue, qint32(0));
+    QVERIFY2(!backend.undoStatus(&error).isEmpty(), qPrintable(error));
+
+    // 撤销能把「新卡」状态还回去，证明这是可撤销操作而不是旁路写库。
+    QVERIFY2(backend.undo(&error), qPrintable(error));
+    const CardState undone = backend.cardState(cardId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(undone.queue != 0);
 
     backend.shutdown();
 }

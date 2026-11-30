@@ -50,6 +50,8 @@ inline constexpr uint32_t kSchedulerAnswerCard = 4;
 inline constexpr uint32_t kSchedulerStudiedToday = 6;
 inline constexpr uint32_t kSchedulerRestoreBuried = 12;
 inline constexpr uint32_t kSchedulerBuryOrSuspend = 14;
+inline constexpr uint32_t kSchedulerScheduleCardsAsNew = 17;
+inline constexpr uint32_t kSchedulerScheduleCardsAsNewDefaults = 18;
 inline constexpr uint32_t kSchedulerSetDueDate = 19;
 
 inline constexpr uint32_t kServiceCards = 5;

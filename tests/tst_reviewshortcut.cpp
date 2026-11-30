@@ -34,6 +34,7 @@ void TestReviewShortcut::decodesEachShortcutAction()
         {QStringLiteral("7"), QStringLiteral("seek-forward")},
         {QStringLiteral("I"), QStringLiteral("card-info")},
         {QStringLiteral("O"), QStringLiteral("deck-options")},
+        {QStringLiteral("Ctrl+Alt+N"), QStringLiteral("forget-card")},
     };
     for (const auto &pair : cases) {
         const QString json = QStringLiteral(
@@ -105,6 +106,9 @@ void TestReviewShortcut::scriptMapsAudioTransportAndCardInfo()
     // O 打开当前牌组的选项面板。
     QVERIFY(script.contains(QStringLiteral("'o': 'deck-options'")));
     QVERIFY(script.contains(QStringLiteral("'O': 'deck-options'")));
+    // Ctrl+Alt+N 忘记当前卡（重置为新卡）。
+    QVERIFY(script.contains(QStringLiteral("'forget-card'")));
+    QVERIFY(script.contains(QStringLiteral("event.ctrlKey && event.altKey")));
     // 这些键同样必须在输入控件里让位给 type-answer。
     QVERIFY(script.contains(QStringLiteral("isContentEditable")));
 }
