@@ -71,6 +71,9 @@ private:
     void showCardInfo();
     void copyCardLink();
     void openCardLink(qint64 cardId);
+    /// 双链：当前笔记的链路面板；按标题打开（卡面里的 [[笔记名]] 被点击时走这条）。
+    void openNoteLinkForCurrentNote();
+    void openNoteLinkByTitle(const QString &title);
     void setFlagOnCurrent(uint32_t flag);
     void updateTodayString();
     void updateCardInfoLine();

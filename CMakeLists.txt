@@ -63,6 +63,7 @@ add_library(anki_core STATIC
     src/audio_player.cpp
     src/card_host.cpp
     src/cardlink.cpp
+    src/notelink.cpp
     src/addons.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
@@ -278,6 +279,19 @@ add_test(NAME cardlink COMMAND tst_cardlink)
 set_tests_properties(cardlink PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR};PATH=path_list_prepend:${CMAKE_BINARY_DIR}"
     ENVIRONMENT "ANKI_QT_DATA_DIR=${CMAKE_BINARY_DIR}/cardlink-profile;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/cardlink-collection"
+    TIMEOUT 180
+)
+
+# 双链（笔记级 wikilink，[[笔记首字段]]）：解析/解码纯函数 + 真 dll 的出链与
+# 回链图谱 + 真 WebView2 里的标题链接脚本（DOM 读回、点击 postMessage 带回标题）。
+# WebView2 要真窗口，所以这道门不能 offscreen。
+add_executable(tst_notelink tests/tst_notelink.cpp)
+target_link_libraries(tst_notelink PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_notelink PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+add_test(NAME notelink COMMAND tst_notelink)
+set_tests_properties(notelink PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR};PATH=path_list_prepend:${CMAKE_BINARY_DIR}"
+    ENVIRONMENT "ANKI_QT_DATA_DIR=${CMAKE_BINARY_DIR}/notelink-profile;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/notelink-collection"
     TIMEOUT 180
 )
 

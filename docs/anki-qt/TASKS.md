@@ -34,6 +34,26 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** WorkBuddy agent 把 anki-gpui 的「双链」搬进 anki-qt（B16 的姊妹功能 B16b），
+  同批还回迁了 gpui 的「跳过本轮」「LAN 免配对直连」「UDP 端口回退」「单实例互斥」「exe 内嵌图标」。
+  ① **双链（[[笔记名]]）**：字段里写 `[[笔记首字段]]` 或 `[[笔记首字段|显示文字]]` 就是一条笔记级
+  wikilink；`src/notelink.{h,cpp}` 解析目标（按大小写不敏感去重、**纯数字目标排除**——那是 B16 的
+  卡片 ID 链接，两套语义不抢），再用 Anki 原生搜索解析标题得到**出链**（当前 → 目标，首字段必须
+  精确匹配）与**回链**（目标 → 当前，字段里必须真的是双链而不是碰巧提到标题）。
+  复习器「更多」菜单加「双链关系…」：面板列出 `当前笔记 → 目标` / `目标 → 当前笔记` / 互链，
+  点一条就跳到那条笔记的链路（可「返回上一层」）。卡面脚本把标题双链换成 `<a class="qt-notelink">`，
+  点击 postMessage `{type:'anki-notelink',title}` → 宿主按标题找笔记并打开面板（复习器与浏览器都注入）。
+  AddNoteDialog 加「插入笔记双链…」，按标题搜一条笔记插 `[[标题]]`。字段原文一律不改。
+  ② **门**：新 CTest `notelink`（`tests/tst_notelink.cpp`，真 dll + 真 WebView2，7 槽）——解析与
+  去重、数字目标不归本功能、消息解码只认自家消息、真后端上「甲 ← 乙 ← 丙」三条笔记的出链/回链
+  方向、按标题反查（含大小写不敏感）、无链接笔记图谱为空、真 WebView2 里标题链接变可点锚点且
+  点击把标题原样送回宿主。`window_e2e` 加一槽：卡面上 `.qt-notelink` 锚点存在、「更多 → 双链关系…」
+  打开的面板列出目标笔记、点卡面双链能弹出目标面板。
+  ③ **踩坑（自己的错，已修）**：新门里抄 collectionDir() 时把 `QDir(dir).removeRecursively()`
+  写成了 `parent.removeRecursively()`——删的是**父目录**，也就是整个 `out/build`；表现是编译报
+  "not a CMake build directory"，而后续 CTest 全变成 "Not Run"。第一版 `[[甲]] [[甲]] [[a]]`
+  的期望值也写错了（甲与 a 是两个不同目标）。两条都是门自己抓出来的。
+
 - **2026-11-08:** Qoder agent 把**卡面发音**从「页面自己 `audio.play()`」改成**宿主原生播放**，
   补了新门 `audio`，并在真库副本上量到了真实出声。
   ① **病因（实测，不是猜）**：WebView2/Chromium 的自动播放策略下，未激活文档里
@@ -944,6 +964,24 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   rslib 正则解析报错 → 值必须整体加引号（`re:"…"`，unescape_quotes 只转 `\"`，反斜杠保留）；
   ②测试里 `"[[%19]]".arg(id)` 的 `%19` 被 QString::arg 当成 19 号占位符整体替换，
   「更长 id」控制臂变成了第三条 plain 链接（3≠2）→ 显式拼接 id+9。
+
+#### B16b · 双链（[[笔记名]] 笔记级 wikilink；2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，WorkBuddy agent，从 anki-gpui 回迁）
+- 认领者：WorkBuddy agent
+- 认领时间：2026-11-30（UTC+8）
+- 设计：字段原文写 `[[笔记首字段]]`（`[[首字段|别名]]` 可选）；解析在 `src/notelink.cpp`，
+  **纯数字目标排除**（B16 的 `[[卡片id]]` 优先），按大小写不敏感去重。图谱靠 Anki 原生搜索：
+  出链 = 目标首字段与标题精确匹配（大小写不敏感）；回链 = 来源字段里真的存在指向本标题的双链。
+  复习器「更多」菜单「双链关系…」打开面板（`当前笔记 → 目标` / `目标 → 当前笔记` / 互链），点节点
+  沿链路继续走并可返回；卡面脚本把标题双链变成 `<a class="qt-notelink">`，点击 postMessage
+  `{type:'anki-notelink',title}`，宿主按标题反查笔记并打开面板（复习器 + 浏览器都注入）。
+  AddNoteDialog「插入笔记双链…」按标题搜索插入 `[[标题]]`。字段原文、DB schema、rslib 均不动。
+- 独占文件：`src/notelink.{h,cpp}`（新）、`tests/tst_notelink.cpp`（新门）
+- 共享文件（改前已在此登记）：`src/reviewer.{h,cpp}`（菜单 + 消息 + 脚本注入）、
+  `src/browser.cpp`（脚本注入 + 消息）、`src/editor.cpp`（插入双链）、`CMakeLists.txt`（新门）
+- 完成标准：`notelink` 门绿 + `window_e2e` 新槽绿 + `just verify` 全绿 + docs 同步。
+- 实测（2026-11-30）：`notelink` 门 **7/7**（真 dll 出链/回链、真 WebView2 DOM→点击→postMessage→
+  解码全链路）；`window_e2e` **18/18**；`just check-all` **19/19** 门全绿。
 
 #### B20 · LAN sync 传输 + 发现 + 自动配对（C++ 桌面端；2026-11-18）
 - 状态：🟢 代码完成·已验证（2026-11-18，ZCode agent。`lansync_transport` 6/6 + `lansync_discovery` 6/6 门绿；B8 协议核心四层只复用不改。目标：桌面产品端点

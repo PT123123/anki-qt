@@ -7,6 +7,7 @@
 #include "card_host.h"
 #include "cardinfo.h"
 #include "cardlink.h"
+#include "notelink.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -283,6 +284,23 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
         if (decodeCardLinkMessage(json, &cardId)) {
             CardInfoDialog dialog(m_backend, cardId, this);
             dialog.exec();
+            return;
+        }
+        QString title;
+        if (decodeNoteLinkMessage(json, &title)) {
+            QString error;
+            const qint64 noteId = noteIdByTitle(m_backend, title, &error);
+            if (!error.isEmpty()) {
+                QMessageBox::warning(this, QStringLiteral("双链关系"), error);
+                return;
+            }
+            if (noteId <= 0) {
+                QMessageBox::information(this, QStringLiteral("双链关系"),
+                                         QStringLiteral("没有找到首字段为「%1」的笔记。").arg(title));
+                return;
+            }
+            NoteLinkDialog dialog(m_backend, noteId, this);
+            dialog.exec();
         }
     });
     m_flip = new QPushButton(QStringLiteral("显示答案"), this);
@@ -456,7 +474,7 @@ void BrowserView::showPreview(bool showAnswer)
     }
     html += QStringLiteral("</head><body class=\"card\"><div id=\"qa\">") + body
         + QStringLiteral("</div><script>") + cardAudioMarkersScript() + cardLinkMarkersScript()
-        + QStringLiteral("</script></body></html>");
+        + noteLinkMarkersScript() + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }
 

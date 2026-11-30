@@ -3,6 +3,7 @@
 #include "anki_backend.h"
 #include "addons.h"
 #include "cardlink.h"
+#include "notelink.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -187,6 +188,23 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
         }
     });
 
+    // 双链：按标题找一条笔记，把 [[笔记名]] 插进当前字段。
+    auto *insertNoteLink = new QPushButton(QStringLiteral("插入笔记双链…"), this);
+    insertNoteLink->setToolTip(QStringLiteral("搜索一条已有笔记，把 [[笔记名]] 插进当前字段"));
+    connect(insertNoteLink, &QPushButton::clicked, this, [this]() {
+        NoteLinkPickerDialog picker(m_backend, this);
+        if (picker.exec() != QDialog::Accepted || picker.selectedTitle().isEmpty()) {
+            return;
+        }
+        QPlainTextEdit *target = m_lastFocusedField;
+        if (!m_fieldEditors.contains(target)) {
+            target = m_fieldEditors.isEmpty() ? nullptr : m_fieldEditors.first();
+        }
+        if (target) {
+            target->insertPlainText(QStringLiteral("[[%1]]").arg(picker.selectedTitle()));
+        }
+    });
+
     // B22 · Quick formatting: wrap the selection of the last focused field.
     auto formatTarget = [this]() -> QPlainTextEdit * {
         QPlainTextEdit *target = m_lastFocusedField;
@@ -248,6 +266,7 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
     auto *toolsLayout = new QHBoxLayout(toolsRow);
     toolsLayout->setContentsMargins(0, 0, 0, 0);
     toolsLayout->addWidget(insertLink);
+    toolsLayout->addWidget(insertNoteLink);
     toolsLayout->addWidget(bold);
     toolsLayout->addWidget(italic);
     toolsLayout->addWidget(highlight);

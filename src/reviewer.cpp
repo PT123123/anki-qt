@@ -5,6 +5,7 @@
 #include "card_host.h"
 #include "cardinfo.h"
 #include "cardlink.h"
+#include "notelink.h"
 #include "settings.h"
 
 #include <QApplication>
@@ -362,6 +363,11 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
         qint64 cardId = 0;
         if (decodeCardLinkMessage(json, &cardId)) {
             openCardLink(cardId);
+            return;
+        }
+        QString title;
+        if (decodeNoteLinkMessage(json, &title)) {
+            openNoteLinkByTitle(title);
         }
     });
     connect(m_card, &CardHost::failedToInitialize, this, [this](const QString &message) {
@@ -446,6 +452,7 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     moreMenu->addAction(QStringLiteral("埋卡（明天再见）"), this, &ReviewerView::buryCurrent);
     moreMenu->addSeparator();
     moreMenu->addAction(QStringLiteral("卡片信息…"), this, &ReviewerView::showCardInfo);
+    moreMenu->addAction(QStringLiteral("双链关系…"), this, &ReviewerView::openNoteLinkForCurrentNote);
     moreMenu->addAction(QStringLiteral("复制卡片链接"), this, &ReviewerView::copyCardLink);
     auto *flagMenu = moreMenu->addMenu(QStringLiteral("标记旗帜"));
     flagMenu->addAction(QStringLiteral("无旗帜"), this, [this]() { setFlagOnCurrent(0); });
@@ -791,7 +798,7 @@ void ReviewerView::setCardDocument(const QString &bodyHtml, const QString &css, 
                 + QStringLiteral("</script>");
     }
     html += QStringLiteral("<script>") + cardAudioMarkersScript() + cardLinkMarkersScript()
-        + QStringLiteral("</script></body></html>");
+        + noteLinkMarkersScript() + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }
 
@@ -1073,6 +1080,39 @@ void ReviewerView::copyCardLink()
 void ReviewerView::openCardLink(qint64 cardId)
 {
     CardInfoDialog dialog(m_backend, cardId, this);
+    dialog.exec();
+}
+
+void ReviewerView::openNoteLinkForCurrentNote()
+{
+    if (m_current.cardId <= 0) {
+        return;
+    }
+    QString error;
+    const CardFullData full = m_backend->cardFull(m_current.cardId, &error);
+    if (!error.isEmpty() || full.noteId <= 0) {
+        QMessageBox::warning(this, QStringLiteral("双链关系"),
+                             error.isEmpty() ? QStringLiteral("读取当前笔记失败") : error);
+        return;
+    }
+    NoteLinkDialog dialog(m_backend, full.noteId, this);
+    dialog.exec();
+}
+
+void ReviewerView::openNoteLinkByTitle(const QString &title)
+{
+    QString error;
+    const qint64 noteId = noteIdByTitle(m_backend, title, &error);
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("双链关系"), error);
+        return;
+    }
+    if (noteId <= 0) {
+        QMessageBox::information(this, QStringLiteral("双链关系"),
+                                 QStringLiteral("没有找到首字段为「%1」的笔记。").arg(title));
+        return;
+    }
+    NoteLinkDialog dialog(m_backend, noteId, this);
     dialog.exec();
 }
 

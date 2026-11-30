@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPalette>
@@ -145,6 +146,7 @@ private slots:
     void reviewerRevealsAnswerWithSpaceAndExitsWithEscape();
     void reviewerEaseButtonAnswersAndCtrlZUndoes();
     void reviewerSkipMovesOnWithoutChangingProgress();
+    void reviewerDoubleLinkPanelListsLinks();
     void reviewerRendersSoundTagsAndNightModeClasses();
     void reviewerRefusesADeckWithNothingDue();
     void reviewerMoreMenuFlagsAndSuspendsTheCurrentCard();
@@ -195,7 +197,9 @@ void TestWindowE2E::initTestCase()
             return;
         }
         // The find&replace dialog is driven by the gate itself, not an error.
-        if (modal->objectName() == QStringLiteral("findReplace")) {
+        // The same goes for the 双链 panel the gate opens on purpose.
+        if (modal->objectName() == QStringLiteral("findReplace")
+            || modal->objectName() == QStringLiteral("noteLinkDialog")) {
             return;
         }
         if (auto *box = qobject_cast<QMessageBox *>(modal)) {
@@ -465,6 +469,102 @@ void TestWindowE2E::reviewerSkipMovesOnWithoutChangingProgress()
                             .arg(before, status->text())));
     QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("(3)")),
              "skip left the rating row visible");
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// 双链：卡面里的 [[笔记名]] 是可点的，复习器「更多」菜单里的双链面板列出
+// 出链与回链。目标笔记放在另一个牌组，复习队列里只有来源卡，断言不受排序影响。
+void TestWindowE2E::reviewerDoubleLinkPanelListsLinks()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("notelink"), QStringLiteral("E2EDeckNoteLink"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2ELINKFRONT 参见 [[E2ELINKTARGET]]"),
+                     QStringLiteral("E2ELINKBACK")),
+             qPrintable(m_failure));
+
+    QString error;
+    const qint64 otherDeck = backend.addDeck(QStringLiteral("E2E其他牌组"), &error);
+    QVERIFY2(otherDeck > 0, qPrintable(error));
+    QVERIFY2(backend.addNote(seeded.notetypeId, otherDeck,
+                             {QStringLiteral("E2ELINKTARGET"), QStringLiteral("目标内容")}, &error)
+                 > 0,
+             qPrintable(error));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2ELINKFRONT"), QString(), 30000), qPrintable(m_failure));
+
+    // 卡面上的标题双链变成了可点的锚点
+    QString json;
+    QString jsError;
+    int anchors = 0;
+    for (int attempt = 0; attempt < 100 && anchors == 0; ++attempt) {
+        if (card->evalJs(QStringLiteral("document.querySelectorAll('.qt-notelink').length"), &json,
+                         &jsError)) {
+            anchors = json.toInt();
+        }
+        if (anchors == 0) {
+            QTest::qWait(50);
+        }
+    }
+    QCOMPARE(anchors, 1);
+
+    // 更多菜单里的「双链关系…」要能打开面板，并列出指向目标笔记的出链
+    QPushButton *more = buttonByObjectName(&reviewer, QStringLiteral("reviewMore"));
+    QVERIFY2(more != nullptr, "no more button");
+    QAction *action = actionWithText(more->menu(), QStringLiteral("双链关系…"));
+    QVERIFY2(action != nullptr, "no 双链关系 entry under the more menu");
+
+    QStringList rows;
+    QTimer::singleShot(300, this, [&rows]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal) {
+            return;
+        }
+        QListWidget *list = modal->findChild<QListWidget *>();
+        if (list) {
+            for (int row = 0; row < list->count(); ++row) {
+                rows << list->item(row)->text();
+            }
+        }
+        modal->close();
+    });
+    action->trigger();
+
+    QCOMPARE(rows.size(), 1);
+    QVERIFY2(rows.first().contains(QStringLiteral("E2ELINKTARGET")), qPrintable(rows.join(QStringLiteral(" ; "))));
+    QVERIFY2(rows.first().contains(QStringLiteral("当前笔记")), qPrintable(rows.join(QStringLiteral(" ; "))));
+
+    // 点卡面上的双链：宿主收到标题后弹出目标笔记的双链面板
+    QString panelTitle;
+    auto *closer = new QTimer(this);
+    connect(closer, &QTimer::timeout, this, [&panelTitle]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal || modal->objectName() != QStringLiteral("noteLinkDialog")) {
+            return;
+        }
+        panelTitle = modal->windowTitle();
+        modal->close();
+    });
+    closer->start(100);
+    QVERIFY(card->evalJs(QStringLiteral("document.querySelector('.qt-notelink').click()"), &json, &jsError));
+    QElapsedTimer clickWait;
+    clickWait.start();
+    while (panelTitle.isEmpty() && clickWait.elapsed() < 10000) {
+        QTest::qWait(100);
+    }
+    closer->stop();
+    QVERIFY2(!panelTitle.isEmpty(), "clicking the note link did not open the 双链 panel");
+    QVERIFY2(panelTitle.contains(QStringLiteral("双链关系")), qPrintable(panelTitle));
 
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
