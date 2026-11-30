@@ -34,6 +34,14 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B43「V / Shift+V 录音回放」。
+  ① 新增 `VoiceRecorder`：`QAudioSource` 采 44.1kHz 单声道 16 位 PCM，自写 44 字节
+  WAV 头并在停止时回填长度；无麦克风/格式不支持时返回可读错误。
+  ② `AudioPlayer::playFile` 支持绝对路径回放；`Shift+V` 开始/停止录音并在停止后立即回放，
+  `V` 重播最近录音，没有录音时提示「还没有录音」。
+  ③ 门：`audio` 增 2 槽（绝对路径回放+缺失文件、WAV 头布局）、`reviewshortcut` 增
+  `record-voice`/`replay-voice`、`window_e2e` 增 1 槽（无录音时 V 的提示）；全量 CTest 24/24 全绿。
+
 - **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B42「Shift+A 自动前进」。
   ① `deck_config` 增加解码 seconds_to_show_question(41)/seconds_to_show_answer(42)/
   question_action(36)/answer_action(43)；`Shift+A`（页面映射 `'A'`）切换本轮自动前进。
@@ -1155,6 +1163,17 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B43 · 复习器 V / Shift+V 录音回放（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：`Shift+V` 录制本人口述（PCM WAV，停止后立即回放），`V` 重播最近录音；
+  录音器无麦克风时只报错不阻塞复习，临时文件写在系统 temp 并在下次录制前清理。
+- 独占文件：`src/voice_recorder.{h,cpp}`
+- 共享文件（已登记）：`src/audio_player.{h,cpp}`（`playFile`）、`src/reviewer.{h,cpp}`、
+  `src/reviewshortcut.cpp`、`CMakeLists.txt`、`tests/tst_audio.cpp`、
+  `tests/tst_reviewshortcut.cpp`、`tests/tst_window_e2e.cpp`
+- 完成标准：`audio` / `reviewshortcut` / `window_e2e` 门绿 + 全量重链通过。
+- 实测（2026-11-30）：`audio` 全槽通过（含绝对路径回放与 WAV 头）；全量 CTest 24/24。
 
 #### B42 · 复习器 Shift+A 自动前进（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）

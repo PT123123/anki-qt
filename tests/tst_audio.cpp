@@ -10,6 +10,7 @@
 #include "card_host.h"
 #include "proto_wire.h"
 #include "sched_codec.h"
+#include "voice_recorder.h"
 
 namespace {
 
@@ -89,6 +90,8 @@ private slots:
     void playerRunsSoundTagsInOrder();
     void playerReportsMissingFileAndStillFinishes();
     void playerPausesAndResumesWhilePlaying();
+    void playerPlaysAbsoluteFileAndReportsMissing();
+    void voiceWavHeaderHasCanonicalLayout();
 };
 
 void TestAudio::extractAvTagsDecodesSoundAndTts()
@@ -351,6 +354,54 @@ void TestAudio::playerPausesAndResumesWhilePlaying()
     player.seekRelative(5000);
     QVERIFY(player.isPlaying());
     player.stop();
+}
+
+void TestAudio::playerPlaysAbsoluteFileAndReportsMissing()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("voice.wav"));
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(silentWav(200));
+    }
+
+    AudioPlayer player;
+    QSignalSpy started(&player, &AudioPlayer::started);
+    QSignalSpy finished(&player, &AudioPlayer::finished);
+    QSignalSpy failed(&player, &AudioPlayer::failed);
+
+    // B43: `V` 回放最近录音走绝对路径，不走媒体目录。
+    player.playFile(path, QStringLiteral("录音回放"));
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(player.isPlaying(), true);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1 || failed.count() > 0, 10000);
+    if (failed.count() > 0) {
+        QSKIP("no audio device available in this environment");
+    }
+
+    player.playFile(dir.filePath(QStringLiteral("missing.wav")), QStringLiteral("录音回放"));
+    QCOMPARE(failed.count(), 1);
+    QCOMPARE(player.isPlaying(), false);
+}
+
+void TestAudio::voiceWavHeaderHasCanonicalLayout()
+{
+    const QByteArray wav = voice::wavHeader(44100, 1, 16, 882);
+    QCOMPARE(wav.size(), 44);
+    QCOMPARE(wav.mid(0, 4), QByteArray("RIFF"));
+    QCOMPARE(wav.mid(8, 4), QByteArray("WAVE"));
+    QCOMPARE(wav.mid(12, 4), QByteArray("fmt "));
+    QCOMPARE(wav.mid(36, 4), QByteArray("data"));
+    auto le32 = [&wav](int offset) {
+        quint32 value = 0;
+        memcpy(&value, wav.constData() + offset, 4);
+        return value;
+    };
+    QCOMPARE(le32(4), 36u + 882u);
+    QCOMPARE(le32(24), 44100u);
+    QCOMPARE(le32(40), 882u);
 }
 
 QTEST_MAIN(TestAudio)

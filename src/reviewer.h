@@ -18,6 +18,7 @@ class QAction;
 class QLabel;
 class QPushButton;
 class QResizeEvent;
+class VoiceRecorder;
 
 /// Study surface: fetch the deck's due card, show it in the CardHost WebView2,
 /// reveal the answer, rate 1–4, move on. Mirrors the official reviewer loop:
@@ -75,6 +76,9 @@ private:
     void toggleAutoAdvance();
     void scheduleAutoAdvance();
     void onAutoAdvanceTimeout();
+    /// B43: Shift+V 开始/停止录制本人口述，停止后立即回放；V 重播最近录音。
+    void toggleVoiceRecording();
+    void replayLastVoice();
     void replayAudio();
     void playMarkedTag(bool answerSide, int index);
     void onAccelerator(int key);
@@ -114,6 +118,7 @@ private:
 
     AnkiBackend *m_backend;
     AudioPlayer *m_audio = nullptr;
+    VoiceRecorder *m_voiceRecorder = nullptr;
     CardHost *m_card = nullptr;
     QLabel *m_status = nullptr;
     QLabel *m_cardInfo = nullptr;
@@ -153,6 +158,8 @@ private:
     QString m_questionText;
     QString m_answerText;
     QString m_audioError;
+    /// B43: path of the most recent voice capture, replayed by `V`.
+    QString m_lastVoicePath;
     qint64 m_deckId = 0;
     /// B40：本轮最后一张已评分卡；Ctrl+Alt+I 用它打开「上一张卡信息」。
     qint64 m_lastAnsweredCardId = 0;

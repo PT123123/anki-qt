@@ -116,6 +116,22 @@ void AudioPlayer::playTag(const AvTag &tag)
     playTags({tag});
 }
 
+void AudioPlayer::playFile(const QString &path, const QString &label)
+{
+    const QFileInfo info(path);
+    if (!info.isFile() || info.size() == 0) {
+        emit failed(QStringLiteral("录音文件缺失：%1").arg(path));
+        return;
+    }
+    ++m_generation;
+    m_player->stop();
+    m_queue.clear();
+    m_index = 0;
+    m_playing = true;
+    m_itemDone = false;
+    startFile(path, label);
+}
+
 void AudioPlayer::stop()
 {
     ++m_generation;

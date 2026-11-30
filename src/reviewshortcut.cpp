@@ -26,7 +26,9 @@ QString reviewShortcutScript()
     'O': 'deck-options',
     'e': 'edit-note',
     'E': 'edit-note',
-    'A': 'toggle-auto-advance'
+    'A': 'toggle-auto-advance',
+    'v': 'replay-voice',
+    'V': 'record-voice'
   };
   function editing(target) {
     if (!target) {
@@ -128,6 +130,8 @@ bool decodeReviewShortcutMessage(const QString &json, QString *action)
         QStringLiteral("previous-card-info"),
         QStringLiteral("edit-note"),
         QStringLiteral("toggle-auto-advance"),
+        QStringLiteral("record-voice"),
+        QStringLiteral("replay-voice"),
     };
     if (!known.contains(name)) {
         return false;

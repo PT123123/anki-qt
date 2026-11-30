@@ -10,10 +10,13 @@
 #include "flaglabels.h"
 #include "reviewshortcut.h"
 #include "settings.h"
+#include "voice_recorder.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
@@ -358,6 +361,13 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     m_autoTimer.setSingleShot(true);
     connect(&m_autoTimer, &QTimer::timeout, this, &ReviewerView::onAutoAdvanceTimeout);
 
+    m_voiceRecorder = new VoiceRecorder(this);
+    connect(m_voiceRecorder, &VoiceRecorder::finished, this, [this](const QString &path) {
+        m_lastVoicePath = path;
+        m_audioHint->setText(QStringLiteral("录音已保存，正在回放…"));
+        m_audio->playFile(path, QStringLiteral("录音回放"));
+    });
+
     m_card = new CardHost(this);
     connect(m_card, &CardHost::acceleratorKeyPressed, this, &ReviewerView::onAccelerator);
     connect(m_card, &CardHost::webMessageReceived, this, [this](const QString &json) {
@@ -400,6 +410,10 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                 editCurrentNote();
             } else if (shortcut == QStringLiteral("toggle-auto-advance")) {
                 toggleAutoAdvance();
+            } else if (shortcut == QStringLiteral("record-voice")) {
+                toggleVoiceRecording();
+            } else if (shortcut == QStringLiteral("replay-voice")) {
+                replayLastVoice();
             }
             return;
         }
@@ -1092,6 +1106,39 @@ void ReviewerView::onAutoAdvanceTimeout()
         m_audioHint->setText(QStringLiteral("自动前进：提醒动作，保留当前卡片"));
         break;
     }
+}
+
+void ReviewerView::toggleVoiceRecording()
+{
+    if (m_voiceRecorder->isRecording()) {
+        m_audioHint->setText(QStringLiteral("录音已停止，正在回放…"));
+        m_voiceRecorder->stop();
+        return;
+    }
+
+    if (!m_lastVoicePath.isEmpty()) {
+        QFile::remove(m_lastVoicePath);
+        m_lastVoicePath.clear();
+    }
+    const QString path = QDir::tempPath()
+        + QStringLiteral("/anki-qt-voice-%1.wav")
+              .arg(QDateTime::currentMSecsSinceEpoch());
+    QString error;
+    if (!m_voiceRecorder->start(path, &error)) {
+        m_audioHint->setText(error);
+        return;
+    }
+    m_audioHint->setText(QStringLiteral("录音中…再次 Shift+V 停止"));
+}
+
+void ReviewerView::replayLastVoice()
+{
+    if (m_lastVoicePath.isEmpty() || !QFileInfo::exists(m_lastVoicePath)) {
+        m_audioHint->setText(QStringLiteral("还没有录音"));
+        return;
+    }
+    m_audioHint->setText(QStringLiteral("正在回放录音…"));
+    m_audio->playFile(m_lastVoicePath, QStringLiteral("录音回放"));
 }
 
 void ReviewerView::replayAudio()

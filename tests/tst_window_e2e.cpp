@@ -164,6 +164,7 @@ private slots:
     void browserSavedSearchAndHistoryRoundTrip();
     void speedFocusAutoRevealsThenAutoAnswers();
     void reviewerAutoAdvanceFollowsDeckConfig();
+    void reviewerReplayVoiceWithoutRecordingShowsHint();
     void frozenFieldsKeepPinnedValueAcrossAdds();
     void findReplacePreviewsAppliesAndUndoes();
     void editorToolbarWrapsSelectionAndSaves();
@@ -1721,6 +1722,33 @@ void TestWindowE2E::reviewerAutoAdvanceFollowsDeckConfig()
     // 1s reveal, then 1s Good: the only card is answered and the deck finishes.
     QVERIFY2(waitQa(card, QStringLiteral("本次复习完成"), QString(), 30000),
              qPrintable(QStringLiteral("auto-advance did not finish the card: %1").arg(m_failure)));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerReplayVoiceWithoutRecordingShowsHint()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("voice"), QStringLiteral("E2EDeckVoice"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EVOICEFRONT"),
+                     QStringLiteral("E2EVOICEBACK")), qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2EVOICEFRONT"), QStringLiteral("E2EVOICEBACK"), 30000),
+             qPrintable(m_failure));
+
+    // B43: `V` without a prior Shift+V capture must explain itself, not
+    // silently start a player on an empty path.
+    emit card->webMessageReceived(QStringLiteral(
+        R"({"type":"anki-review-shortcut","action":"replay-voice"})"));
+    QTRY_VERIFY_WITH_TIMEOUT(labelWithText(&reviewer, QStringLiteral("还没有录音")) != nullptr, 5000);
     backend.shutdown();
 }
 

@@ -29,6 +29,9 @@ public:
     /// list just stops. A tag that cannot play is reported and skipped.
     void playTags(const QVector<AvTag> &tags);
     void playTag(const AvTag &tag);
+    /// Plays an absolute file path (not a media-folder tag), replacing the
+    /// current queue. B43 uses it to replay the learner's own voice capture.
+    void playFile(const QString &path, const QString &label);
     void stop();
     bool isPlaying() const { return m_playing; }
 

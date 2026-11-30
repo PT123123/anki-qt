@@ -40,6 +40,8 @@ void TestReviewShortcut::decodesEachShortcutAction()
         {QStringLiteral("Ctrl+Alt+I"), QStringLiteral("previous-card-info")},
         {QStringLiteral("E"), QStringLiteral("edit-note")},
         {QStringLiteral("Shift+A"), QStringLiteral("toggle-auto-advance")},
+        {QStringLiteral("V"), QStringLiteral("record-voice")},
+        {QStringLiteral("v"), QStringLiteral("replay-voice")},
     };
     for (const auto &pair : cases) {
         const QString json = QStringLiteral(
@@ -126,6 +128,9 @@ void TestReviewShortcut::scriptMapsAudioTransportAndCardInfo()
     QVERIFY(script.contains(QStringLiteral("'E': 'edit-note'")));
     // Shift+A 切换自动前进（预设驱动的翻面/评分）。
     QVERIFY(script.contains(QStringLiteral("'A': 'toggle-auto-advance'")));
+    // V 重播最近录音，Shift+V 录制/停止并回放。
+    QVERIFY(script.contains(QStringLiteral("'v': 'replay-voice'")));
+    QVERIFY(script.contains(QStringLiteral("'V': 'record-voice'")));
     // 这些键同样必须在输入控件里让位给 type-answer。
     QVERIFY(script.contains(QStringLiteral("isContentEditable")));
 }

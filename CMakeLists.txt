@@ -61,6 +61,7 @@ add_library(anki_core STATIC
     src/deckoptions.cpp
     src/anki_backend.cpp
     src/audio_player.cpp
+    src/voice_recorder.cpp
     src/card_host.cpp
     src/cardlink.cpp
     src/notelink.cpp
