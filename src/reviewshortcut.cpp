@@ -41,6 +41,8 @@ QString reviewShortcutScript()
         combo = 'forget-card';
       } else if (comboKey === 'e') {
         combo = 'copy-note';
+      } else if (comboKey === 'i') {
+        combo = 'previous-card-info';
       }
       if (combo && !editing(event.target)) {
         event.preventDefault();
@@ -120,6 +122,7 @@ bool decodeReviewShortcutMessage(const QString &json, QString *action)
         QStringLiteral("forget-card"),
         QStringLiteral("copy-note"),
         QStringLiteral("delete-note"),
+        QStringLiteral("previous-card-info"),
     };
     if (!known.contains(name)) {
         return false;

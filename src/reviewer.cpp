@@ -392,6 +392,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                 copyCurrentNoteToNewNote();
             } else if (shortcut == QStringLiteral("delete-note")) {
                 deleteCurrentNote();
+            } else if (shortcut == QStringLiteral("previous-card-info")) {
+                showPreviousCardInfo();
             }
             return;
         }
@@ -502,6 +504,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                         &ReviewerView::copyCurrentNoteToNewNote);
     moreMenu->addAction(QStringLiteral("删除笔记…"), this,
                         &ReviewerView::deleteCurrentNote);
+    moreMenu->addAction(QStringLiteral("上一张卡信息…"), this,
+                        &ReviewerView::showPreviousCardInfo);
     moreMenu->addSeparator();
     moreMenu->addAction(QStringLiteral("卡片信息…"), this, &ReviewerView::showCardInfo);
     moreMenu->addAction(QStringLiteral("双链关系…"), this, &ReviewerView::openNoteLinkForCurrentNote);
@@ -788,6 +792,7 @@ void ReviewerView::answer(int rating)
         return;
     }
     ++m_answeredCount;
+    m_lastAnsweredCardId = m_current.cardId;
     // 下一张卡可能来自内存队列（不会重新查后端计数），这里先把已答数刷进状态栏。
     updateCounts(m_lastQueued);
 
@@ -1381,4 +1386,15 @@ void ReviewerView::deleteCurrentNote()
     if (!fetchQueue()) {
         showCongrats();
     }
+}
+
+void ReviewerView::showPreviousCardInfo()
+{
+    if (m_lastAnsweredCardId <= 0) {
+        QMessageBox::information(this, QStringLiteral("上一张卡信息"),
+                                 QStringLiteral("本轮还没有已评分的卡片。"));
+        return;
+    }
+    CardInfoDialog dialog(m_backend, m_lastAnsweredCardId, this);
+    dialog.exec();
 }

@@ -37,6 +37,7 @@ void TestReviewShortcut::decodesEachShortcutAction()
         {QStringLiteral("Ctrl+Alt+N"), QStringLiteral("forget-card")},
         {QStringLiteral("Ctrl+Alt+E"), QStringLiteral("copy-note")},
         {QStringLiteral("Ctrl+Delete"), QStringLiteral("delete-note")},
+        {QStringLiteral("Ctrl+Alt+I"), QStringLiteral("previous-card-info")},
     };
     for (const auto &pair : cases) {
         const QString json = QStringLiteral(
@@ -116,6 +117,8 @@ void TestReviewShortcut::scriptMapsAudioTransportAndCardInfo()
     // Ctrl+Delete 删除当前笔记。
     QVERIFY(script.contains(QStringLiteral("'delete-note'")));
     QVERIFY(script.contains(QStringLiteral("event.key === 'Delete'")));
+    // Ctrl+Alt+I 上一张卡信息。
+    QVERIFY(script.contains(QStringLiteral("'previous-card-info'")));
     // 这些键同样必须在输入控件里让位给 type-answer。
     QVERIFY(script.contains(QStringLiteral("isContentEditable")));
 }

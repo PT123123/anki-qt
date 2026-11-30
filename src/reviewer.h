@@ -98,6 +98,8 @@ private:
     void copyCurrentNoteToNewNote();
     /// B39 · Ctrl+Delete / 菜单：删除当前笔记（连带卡片），保留撤销记录。
     void deleteCurrentNote();
+    /// B40 · Ctrl+Alt+I / 菜单：查看本轮上一张已答卡片的信息。
+    void showPreviousCardInfo();
     void updateTodayString();
     void updateCardInfoLine();
 
@@ -142,6 +144,8 @@ private:
     QString m_answerText;
     QString m_audioError;
     qint64 m_deckId = 0;
+    /// B40：本轮最后一张已评分卡；Ctrl+Alt+I 用它打开「上一张卡信息」。
+    qint64 m_lastAnsweredCardId = 0;
     int m_answeredCount = 0;
     int m_remainingCards = 0;
     bool m_showingAnswer = false;
