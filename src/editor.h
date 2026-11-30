@@ -27,6 +27,10 @@ public:
     /// was closed without accept() (frozen mode keeps it open after saving).
     int addedCount() const { return m_addedCount; }
 
+    /// B38 · 复习器「复制到新笔记」：预选笔记类型并把字段 HTML 转成可编辑
+    /// 纯文本填进来。用户确认后仍走原有 addNote 保存路径。
+    void prefill(qint64 notetypeId, const QStringList &fields);
+
 private slots:
     void rebuildFields();
     void save();

@@ -404,6 +404,16 @@ public:
             DeckOptionsDialog dialog(m_backend, deckId, this);
             dialog.exec();
         });
+        // B38 · 复习中 Ctrl+Alt+E：把当前笔记字段带进新增笔记对话框。
+        connect(m_reviewer, &ReviewerView::copyNoteRequested, this,
+                [this](qint64 notetypeId, const QStringList &fields) {
+                    AddNoteDialog dialog(m_backend, this);
+                    dialog.prefill(notetypeId, fields);
+                    dialog.exec();
+                    if (dialog.addedCount() > 0) {
+                        refresh();
+                    }
+                });
 
         // Long backend jobs (import/export) run off the UI thread; poll the
         // backend's localized progress text while they run.

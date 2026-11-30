@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 namespace {
@@ -76,6 +77,29 @@ void AddNoteDialog::rebuildFields()
         m_fieldPins.push_back(pin);
         m_fieldNames.push_back(name);
         m_fieldsForm->addRow(label, editor);
+    }
+}
+
+void AddNoteDialog::prefill(qint64 notetypeId, const QStringList &fields)
+{
+    const int index = m_notetypeIds.indexOf(notetypeId);
+    if (index < 0) {
+        return;
+    }
+    if (m_notetype->currentIndex() != index) {
+        m_notetype->blockSignals(true);
+        m_notetype->setCurrentIndex(index);
+        m_notetype->blockSignals(false);
+        rebuildFields();
+    }
+    for (int i = 0; i < fields.size() && i < m_fieldEditors.size(); ++i) {
+        // 字段是 HTML（<br>、标签…）；编辑器是纯文本，先转成可见文本再填。
+        QTextDocument document;
+        document.setHtml(fields.at(i));
+        m_fieldEditors.at(i)->setPlainText(document.toPlainText());
+    }
+    if (!m_fieldEditors.isEmpty()) {
+        m_fieldEditors.first()->setFocus();
     }
 }
 

@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QVector>
 #include <QWidget>
@@ -48,6 +49,9 @@ signals:
     /// B36: 用户按 `O` 或点了「牌组选项…」；壳层据此打开当前牌组的
     /// DeckOptionsDialog。复习器自己不弹窗，保持与主窗口一致的入口。
     void deckOptionsRequested(qint64 deckId);
+    /// B38: Ctrl+Alt+E / 菜单「复制到新笔记…」；壳层用字段内容打开
+    /// 预填好的 AddNoteDialog。
+    void copyNoteRequested(qint64 notetypeId, const QStringList &fields);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -90,6 +94,8 @@ private:
     void setDueDateOnCurrent();
     /// B37 · Ctrl+Alt+N / 菜单：把当前卡重置为新卡（scheduler 17/18）。
     void forgetCurrentCard();
+    /// B38 · Ctrl+Alt+E / 菜单：把当前笔记字段带进新增笔记对话框。
+    void copyCurrentNoteToNewNote();
     void updateTodayString();
     void updateCardInfoLine();
 

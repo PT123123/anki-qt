@@ -155,6 +155,8 @@ private slots:
     void reviewerRefusesADeckWithNothingDue();
     void reviewerMoreMenuFlagsAndSuspendsTheCurrentCard();
     void reviewerDeckOptionsActionEmitsDeckId();
+    void reviewerCopyNoteEmitsFields();
+    void addNotePrefillFillsFieldsAndSaves();
     void browserRowClickPreviewsAndFlipShowsBack();
     void browserSearchFiltersRowsAndTintsFlaggedRow();
     void browserSavedSearchAndHistoryRoundTrip();
@@ -753,6 +755,94 @@ void TestWindowE2E::reviewerDeckOptionsActionEmitsDeckId()
 
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toLongLong(), seeded.deckId);
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerCopyNoteEmitsFields()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("copy"), QStringLiteral("E2EDeckCopy"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2ECOPYFRONT"),
+                     QStringLiteral("E2ECOPYBACK")), qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2ECOPYFRONT"), QString(), 30000), qPrintable(m_failure));
+
+    QString error;
+    const QVector<qint64> ids = backend.searchCards(QStringLiteral("E2ECOPYFRONT"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(ids.size(), 1);
+    const CardFullData full = backend.cardFull(ids.first(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const NoteData note = backend.note(full.noteId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    // B38：菜单项把当前笔记的类型和字段原样交给壳层，壳层再用它们预填新增笔记。
+    QSignalSpy spy(&reviewer, &ReviewerView::copyNoteRequested);
+    QPushButton *more = buttonByObjectName(&reviewer, QStringLiteral("reviewMore"));
+    QVERIFY2(more != nullptr, "no more button");
+    QAction *copyAction = actionWithText(more->menu(), QStringLiteral("复制到新笔记…"));
+    QVERIFY2(copyAction != nullptr, "no 复制到新笔记… entry under the more menu");
+    copyAction->trigger();
+
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toLongLong(), note.notetypeId);
+    QCOMPARE(spy.at(0).at(1).toStringList(), note.fields);
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::addNotePrefillFillsFieldsAndSaves()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("prefill"), QStringLiteral("E2EDeckPrefill"), &seeded),
+             qPrintable(m_failure));
+    QString error;
+    const QStringList names = backend.notetypeFieldNames(seeded.notetypeId, &error);
+    QVERIFY2(names.size() >= 2, qPrintable(error));
+
+    AddNoteDialog dialog(&backend);
+    dialog.resize(520, 420);
+    dialog.show();
+    QTest::qWait(200);
+
+    // 字段按 HTML 传入（复习器里就是 HTML），预填后应变成可编辑纯文本。
+    dialog.prefill(seeded.notetypeId,
+                   {QStringLiteral("<b>E2EPREFFRONT</b><br>second"),
+                    QStringLiteral("E2EPREFBACK")});
+    QTest::qWait(50);
+    const auto editors = dialog.findChildren<QPlainTextEdit *>();
+    QCOMPARE(editors.size(), names.size());
+    QVERIFY2(editors.at(0)->toPlainText().contains(QStringLiteral("E2EPREFFRONT")),
+             qPrintable(editors.at(0)->toPlainText()));
+    QVERIFY2(editors.at(0)->toPlainText().contains(QStringLiteral("second")),
+             qPrintable(editors.at(0)->toPlainText()));
+    QVERIFY2(editors.at(1)->toPlainText().contains(QStringLiteral("E2EPREFBACK")),
+             qPrintable(editors.at(1)->toPlainText()));
+
+    QPushButton *save = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            save = button;
+        }
+    }
+    QVERIFY2(save != nullptr, "no 保存 button in the add-note dialog");
+    save->click();
+    QCOMPARE(dialog.addedCount(), 1);
+
+    const QVector<qint64> ids = backend.searchCards(QStringLiteral("E2EPREFFRONT"), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(ids.size() >= 1);
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
 }

@@ -35,6 +35,7 @@ void TestReviewShortcut::decodesEachShortcutAction()
         {QStringLiteral("I"), QStringLiteral("card-info")},
         {QStringLiteral("O"), QStringLiteral("deck-options")},
         {QStringLiteral("Ctrl+Alt+N"), QStringLiteral("forget-card")},
+        {QStringLiteral("Ctrl+Alt+E"), QStringLiteral("copy-note")},
     };
     for (const auto &pair : cases) {
         const QString json = QStringLiteral(
@@ -109,6 +110,8 @@ void TestReviewShortcut::scriptMapsAudioTransportAndCardInfo()
     // Ctrl+Alt+N 忘记当前卡（重置为新卡）。
     QVERIFY(script.contains(QStringLiteral("'forget-card'")));
     QVERIFY(script.contains(QStringLiteral("event.ctrlKey && event.altKey")));
+    // Ctrl+Alt+E 复制当前笔记到新增笔记编辑器。
+    QVERIFY(script.contains(QStringLiteral("'copy-note'")));
     // 这些键同样必须在输入控件里让位给 type-answer。
     QVERIFY(script.contains(QStringLiteral("isContentEditable")));
 }

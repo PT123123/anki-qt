@@ -34,6 +34,14 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B38「Ctrl+Alt+E 复制到新笔记」。
+  ① 复习器「更多 › 复制到新笔记…」与 `Ctrl+Alt+E` 读取当前笔记，发 `copyNoteRequested(类型, 字段)`；
+  壳层打开 `AddNoteDialog` 并新增 `prefill()`：选好笔记类型，把字段 HTML 经 `QTextDocument`
+  转成可编辑纯文本填入，保存仍走原有 `addNote`。
+  ② 页面脚本把 Ctrl+Alt 组合统一成一张小表（N=忘记卡、E=复制笔记），仍只在非输入控件拦截。
+  ③ 门：`reviewshortcut` 增 `copy-note`；`window_e2e` 增 2 槽——菜单信号携带真实类型/字段，
+  以及预填后点「保存」确实建出可搜到的新笔记。
+
 - **2026-11-30:** 继续移植 anki-gpui 复习调度入口，补 B37「忘记当前卡（重置为新卡）」。
   ① `Ctrl+Alt+N` 与「更多 › 忘记这张卡（重置为新卡）」都调用 `scheduleCardsAsNew`：
   先取 `ScheduleCardsAsNewDefaults`（context BROWSER=0），再把 `restore_position`/`reset_counts`
@@ -1117,6 +1125,17 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B38 · 复习器 Ctrl+Alt+E 复制到新笔记（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：当前笔记 → `copyNoteRequested(notetypeId, fields)` → 壳层 `AddNoteDialog::prefill`；
+  字段 HTML 转纯文本填入，保存走原 `addNote`。
+- 独占文件：无
+- 共享文件（已登记）：`src/editor.{h,cpp}`（`prefill`）、`src/reviewer.{h,cpp}`（信号 + 菜单 + 分发）、
+  `src/main.cpp`（信号 → 对话框）、`src/reviewshortcut.cpp`（Ctrl+Alt+E 与白名单）、
+  `tests/tst_reviewshortcut.cpp`、`tests/tst_window_e2e.cpp`
+- 完成标准：`reviewshortcut` 与 `window_e2e` 门绿 + 全量重链通过。
+- 实测（2026-11-30）：`window_e2e` 全槽通过（含 2 个新增槽）；全量 CTest 24/24。
 
 #### B37 · 复习器忘记当前卡（重置为新卡）（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
