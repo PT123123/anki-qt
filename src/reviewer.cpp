@@ -7,6 +7,7 @@
 #include "cardlink.h"
 #include "notelink.h"
 #include "reviewactions.h"
+#include "flaglabels.h"
 #include "reviewshortcut.h"
 #include "settings.h"
 
@@ -484,11 +485,26 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     moreMenu->addAction(QStringLiteral("双链关系…"), this, &ReviewerView::openNoteLinkForCurrentNote);
     moreMenu->addAction(QStringLiteral("复制卡片链接"), this, &ReviewerView::copyCardLink);
     auto *flagMenu = moreMenu->addMenu(QStringLiteral("标记旗帜"));
-    flagMenu->addAction(QStringLiteral("无旗帜"), this, [this]() { setFlagOnCurrent(0); });
-    flagMenu->addAction(QStringLiteral("红"), this, [this]() { setFlagOnCurrent(1); });
-    flagMenu->addAction(QStringLiteral("橙"), this, [this]() { setFlagOnCurrent(2); });
-    flagMenu->addAction(QStringLiteral("绿"), this, [this]() { setFlagOnCurrent(3); });
-    flagMenu->addAction(QStringLiteral("蓝"), this, [this]() { setFlagOnCurrent(4); });
+    QString flagError;
+    QStringList flagLabels = loadFlagLabels(m_backend, &flagError);
+    if (flagLabels.size() != 7) {
+        flagLabels = defaultFlagLabels();
+    }
+    m_flagActions.clear();
+    m_flagActions.push_back(flagMenu->addAction(QStringLiteral("无旗帜"), this,
+                                               [this]() { setFlagOnCurrent(0); }));
+    for (int i = 1; i <= 7; ++i) {
+        const uint32_t flag = static_cast<uint32_t>(i);
+        m_flagActions.push_back(flagMenu->addAction(
+            flagLabels.at(i - 1), this, [this, flag]() { setFlagOnCurrent(flag); }));
+    }
+    flagMenu->addSeparator();
+    flagMenu->addAction(QStringLiteral("重命名旗帜…"), this, [this]() {
+        FlagLabelDialog dialog(m_backend, this);
+        if (dialog.exec() == QDialog::Accepted) {
+            refreshFlagMenuLabels();
+        }
+    });
     m_more->setMenu(moreMenu);
     metaLayout->addWidget(m_more, 0, Qt::AlignVCenter);
 
@@ -1155,6 +1171,18 @@ void ReviewerView::setFlagOnCurrent(uint32_t flag)
     if (!m_backend->setFlag(m_current.cardId, flag, &error)) {
         QMessageBox::warning(this, QStringLiteral("标记旗帜"),
                              error.isEmpty() ? QStringLiteral("操作失败") : error);
+    }
+}
+
+void ReviewerView::refreshFlagMenuLabels()
+{
+    QString error;
+    QStringList labels = loadFlagLabels(m_backend, &error);
+    if (labels.size() != 7) {
+        labels = defaultFlagLabels();
+    }
+    for (int i = 1; i <= 7 && i < m_flagActions.size(); ++i) {
+        m_flagActions.at(i)->setText(labels.at(i - 1));
     }
 }
 

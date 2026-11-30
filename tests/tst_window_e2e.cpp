@@ -689,8 +689,8 @@ void TestWindowE2E::reviewerMoreMenuFlagsAndSuspendsTheCurrentCard()
 
     QPushButton *more = buttonByObjectName(&reviewer, QStringLiteral("reviewMore"));
     QVERIFY2(more != nullptr, "no more button");
-    QAction *red = actionWithText(more->menu(), QStringLiteral("红"));
-    QVERIFY2(red != nullptr, "no 红 entry under the more menu");
+    QAction *red = actionWithText(more->menu(), QStringLiteral("红旗"));
+    QVERIFY2(red != nullptr, "no 红旗 entry under the more menu");
     red->trigger();
     QTest::qWait(200);
     const CardState flagged = backend.cardState(cardId, &error);

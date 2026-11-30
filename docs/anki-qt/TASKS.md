@@ -34,6 +34,17 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 旗帜名称自定义，补 B34「旗帜名称」。
+  ① 读：`flagLabels` 存在集合配置里（{"1":…,"7":…} 对象），缺失/空白回退默认 `红旗…紫旗`；
+  写入用 `set_config_json{key:"flagLabels", undoable:false}`。复习器「更多」菜单的 7 个旗帜项
+  改为按配置显示名称，并加「重命名旗帜…」对话框，保存后即时刷新菜单。
+  ② 读配置用 `get_all_config`（9/4）而非 `get_config_json`（9/0）：**新建集合里该键不存在**，
+  `get_config_json` 会报 `No such value: 'flagLabels'`，但「还没改过」是正常态，不该当读取失败；
+  `get_all_config` 缺键不报错，缺项回退默认。
+  ③ 门：新 CTest `flaglabels`（5 槽：默认名 7 项、新集合读默认、自定义往返、空白回退、拒绝非 7 项）；
+  `just check-flaglabels`；`window_e2e` 的旗帜项断言从「红」改为「红旗」。
+  全量 CTest **24/24** 全绿（含 window_e2e）。
+
 - **2026-11-30:** 继续移植 anki-gpui 复习快捷键，补 B33「符号快捷键」。
   ① `-` 埋卡、`=` 埋笔记、`!` 挂笔记、`@` 挂卡、`*` 标记笔记、`M` 打开「更多」菜单，对齐 gpui。
   卡片在 WebView2 里，桥只转发 1–4/空格/R 等安全键，所以符号键走页面：注入捕获阶段 keydown，
@@ -1082,6 +1093,17 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B34 · 旗帜名称自定义（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：旗帜名存集合配置 `flagLabels`（`{"1":…,"7":…}` JSON 对象）；缺失/空白项回退默认
+  `红旗/橙旗/绿旗/蓝旗/粉旗/青旗/紫旗`。复习器「更多」菜单 7 个旗帜项按配置显示，
+  「重命名旗帜…」对话框保存后即时刷新。
+- 独占文件：`src/flaglabels.{h,cpp}`（新）、`tests/tst_flaglabels.cpp`（新门）
+- 共享文件（已登记）：`src/reviewer.{h,cpp}`（菜单项 + 刷新）、`CMakeLists.txt` / `justfile`（门）、
+  `tests/tst_window_e2e.cpp`（旗帜项断言改用完整默认名）
+- 完成标准：`flaglabels` 门绿 + `window_e2e` 仍绿 + 全量重链通过。
+- 实测（2026-11-30）：`flaglabels` 5/5；`window_e2e` 通过；全量 CTest 24/24。
 
 #### B33 · 复习器符号快捷键（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）

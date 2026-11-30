@@ -68,6 +68,7 @@ add_library(anki_core STATIC
     src/searchbuilder.cpp
     src/reviewactions.cpp
     src/reviewshortcut.cpp
+    src/flaglabels.cpp
     src/addons.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
@@ -379,3 +380,14 @@ add_executable(tst_reviewshortcut tests/tst_reviewshortcut.cpp)
 target_link_libraries(tst_reviewshortcut PRIVATE anki_core Qt6::Test)
 anki_test(reviewshortcut tst_reviewshortcut)
 set_tests_properties(reviewshortcut PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# B34 · Card flag labels ported from anki-gpui: the collection's `flagLabels`
+# config is a {"1":..,"7":..} JSON object; missing/blank entries fall back to
+# the defaults. Real dll against a throwaway collection.
+add_executable(tst_flaglabels tests/tst_flaglabels.cpp)
+target_link_libraries(tst_flaglabels PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_flaglabels PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(flaglabels tst_flaglabels)
+set_tests_properties(flaglabels PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/flaglabels-collection"
+)

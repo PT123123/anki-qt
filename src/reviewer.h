@@ -13,6 +13,7 @@
 class AnkiBackend;
 class AudioPlayer;
 class CardHost;
+class QAction;
 class QLabel;
 class QPushButton;
 class QResizeEvent;
@@ -75,6 +76,8 @@ private:
     void openNoteLinkForCurrentNote();
     void openNoteLinkByTitle(const QString &title);
     void setFlagOnCurrent(uint32_t flag);
+    /// B34：按集合配置的 `flagLabels` 刷新「标记旗帜」里的 7 个名字。
+    void refreshFlagMenuLabels();
     // B32 · 笔记级动作（对齐 gpui 的 `*` / `=` / `!` 与设置到期日）。作用域是
     // 当前笔记而不是当前卡：标记走官方 marked 标签，埋藏/挂起/恢复走 note_ids。
     qint64 currentNoteId(QString *error);
@@ -103,6 +106,8 @@ private:
     QPushButton *m_showAnswer = nullptr;
     QPushButton *m_undo = nullptr;
     QPushButton *m_more = nullptr;
+    /// B34：8 个条目（0=无旗帜，1..7=七种颜色），改名后只换文字不改动作。
+    QVector<QAction *> m_flagActions;
     QPushButton *m_ease[4] = {};
     QPushButton *m_skip = nullptr;
     /// cardId → 本轮已跳过。退出复习（start()）即清空，下一次复习会重新取到它们。

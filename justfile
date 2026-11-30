@@ -117,6 +117,10 @@ check-reviewactions:
 check-reviewshortcut:
     {{devshell}} ctest --test-dir {{BUILD}} -R "^reviewshortcut$" --output-on-failure
 
+# Gate for the card flag labels (B34): collection `flagLabels` config round trip.
+check-flaglabels:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^flaglabels$" --output-on-failure
+
 # Gate for the search builder (B31): conditions → JSON tree (pure) and JSON tree
 # → rslib search string through the real dll. Offscreen.
 check-searchbuilder:
