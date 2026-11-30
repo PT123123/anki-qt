@@ -67,6 +67,7 @@ add_library(anki_core STATIC
     src/savedsearch.cpp
     src/searchbuilder.cpp
     src/reviewactions.cpp
+    src/reviewshortcut.cpp
     src/addons.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
@@ -370,3 +371,11 @@ anki_test(searchbuilder tst_searchbuilder)
 set_tests_properties(searchbuilder PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/searchbuilder-collection"
 )
+
+# B33 · Reviewer symbol shortcuts ported from anki-gpui (- bury card, = bury note,
+# ! suspend note, @ suspend card, * mark note, M actions menu). Pure message
+# decoding + script shape; no dll and no window.
+add_executable(tst_reviewshortcut tests/tst_reviewshortcut.cpp)
+target_link_libraries(tst_reviewshortcut PRIVATE anki_core Qt6::Test)
+anki_test(reviewshortcut tst_reviewshortcut)
+set_tests_properties(reviewshortcut PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

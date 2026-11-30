@@ -160,11 +160,15 @@ void CardHost::registerAcceleratorBridge()
                     return S_OK;
                 }
                 // Shell study shortcuts, claimed before the web content acts on
-                // them: 1–4 (main row + numpad), space, return, escape, r / F5
+                // them: 1�? (main row + numpad), space, return, escape, r / F5
                 // (replay audio), and Ctrl+Z (plain z keeps reaching the web
-                // page for typing).
+                // page for typing). Shifted digits are left to the page: they
+                // carry the gpui symbol shortcuts (! @ * ...), not ratings.
                 const bool ctrlZ = key == 'Z' && (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                const bool consumed = (key >= '1' && key <= '4') || (key >= 0x61 && key <= 0x64)
+                const bool shift = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                const bool rating =
+                    ((key >= '1' && key <= '4') || (key >= 0x61 && key <= 0x64)) && !shift;
+                const bool consumed = rating
                     || key == 0x20 || key == 0x0D || key == 0x1B || key == 'R' || key == VK_F5
                     || ctrlZ;
                 if (consumed) {

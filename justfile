@@ -113,6 +113,10 @@ check-stats:
 check-reviewactions:
     {{devshell}} ctest --test-dir {{BUILD}} -R "^reviewactions$" --output-on-failure
 
+# Gate for the reviewer symbol shortcuts (B33): message decoding for - / = / ! / @ / * / M.
+check-reviewshortcut:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^reviewshortcut$" --output-on-failure
+
 # Gate for the search builder (B31): conditions → JSON tree (pure) and JSON tree
 # → rslib search string through the real dll. Offscreen.
 check-searchbuilder:

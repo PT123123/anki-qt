@@ -34,6 +34,15 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 复习快捷键，补 B33「符号快捷键」。
+  ① `-` 埋卡、`=` 埋笔记、`!` 挂笔记、`@` 挂卡、`*` 标记笔记、`M` 打开「更多」菜单，对齐 gpui。
+  卡片在 WebView2 里，桥只转发 1–4/空格/R 等安全键，所以符号键走页面：注入捕获阶段 keydown，
+  忽略 INPUT/TEXTAREA/contentEditable（type-answer 仍可打字），命中就 `preventDefault` +
+  `postMessage({type:'anki-review-shortcut',action})`；宿主按白名单分发到既有动作。
+  ② 桥的 1–4 评分改为「Shift 未按下」才消费：Shift+1/2/8（`!` `@` `*`）留给页面，不再误判为评分。
+  ③ 门：新 CTest `reviewshortcut`（7 槽：六种 action 解码、拒绝音频/链接/未知/坏 JSON、脚本形状）；
+  全量 CTest **23/23** 全绿（含 `window_e2e`）。
+
 - **2026-11-30:** 接管并补完 anki-gpui 回迁的「搜索构造器」（B31）与「复习器笔记级动作」（B32）；
   B31 同时修好原 WIP 留下的编译错误与一个真 bug。
   ① **B31 搜索构造器**：条件列表 → JSON 搜索树（`searchTreeFromConditions`）→ Rust 侧 `search_dsl`
@@ -1073,6 +1082,17 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B33 · 复习器符号快捷键（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：`-` 埋卡 / `=` 埋笔记 / `!` 挂笔记 / `@` 挂卡 / `*` 标记笔记 / `M` 更多菜单。
+  卡片在 WebView2，安全键走 accelerator 桥；符号键由页面捕获、只在不编辑文本时拦截，
+  回传 `anki-review-shortcut` 消息，宿主白名单分发到既有动作。Shift+1–4 不再被误当评分。
+- 独占文件：`src/reviewshortcut.{h,cpp}`（新）、`tests/tst_reviewshortcut.cpp`（新门）
+- 共享文件（已登记）：`src/card_host.cpp`（Shift 时不消费数字键）、`src/reviewer.cpp`（脚本注入 + 消息分发）、
+  `CMakeLists.txt` / `justfile`（门）
+- 完成标准：`reviewshortcut` 门绿 + `window_e2e` 仍绿 + 全量重链通过。
+- 实测（2026-11-30）：`reviewshortcut` 7/7；`window_e2e` 通过；全量 CTest 23/23。
 
 #### B20 · LAN sync 传输 + 发现 + 自动配对（C++ 桌面端；2026-11-18）
 - 状态：🟢 代码完成·已验证（2026-11-18，ZCode agent。`lansync_transport` 6/6 + `lansync_discovery` 6/6 门绿；B8 协议核心四层只复用不改。目标：桌面产品端点

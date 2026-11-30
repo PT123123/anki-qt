@@ -7,6 +7,7 @@
 #include "cardlink.h"
 #include "notelink.h"
 #include "reviewactions.h"
+#include "reviewshortcut.h"
 #include "settings.h"
 
 #include <QApplication>
@@ -357,6 +358,26 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     m_card = new CardHost(this);
     connect(m_card, &CardHost::acceleratorKeyPressed, this, &ReviewerView::onAccelerator);
     connect(m_card, &CardHost::webMessageReceived, this, [this](const QString &json) {
+        QString shortcut;
+        if (decodeReviewShortcutMessage(json, &shortcut)) {
+            // anki-gpui 复习符号快捷键：- 埋卡、= 埋笔记、! 挂笔记、@ 挂卡、
+            // * 标记笔记、M 打开更多菜单。页面只在非输入控件上拦截，所以
+            // type-answer 之类仍然能正常打字。
+            if (shortcut == QStringLiteral("bury-card")) {
+                buryCurrent();
+            } else if (shortcut == QStringLiteral("bury-note")) {
+                buryCurrentNote();
+            } else if (shortcut == QStringLiteral("suspend-card")) {
+                toggleSuspend();
+            } else if (shortcut == QStringLiteral("suspend-note")) {
+                toggleSuspendCurrentNote();
+            } else if (shortcut == QStringLiteral("mark-note")) {
+                toggleMarkCurrentNote();
+            } else if (shortcut == QStringLiteral("more")) {
+                m_more->showMenu();
+            }
+            return;
+        }
         bool answerSide = false;
         int index = -1;
         if (decodeCardAudioMessage(json, &answerSide, &index)) {
@@ -806,7 +827,8 @@ void ReviewerView::setCardDocument(const QString &bodyHtml, const QString &css, 
                 + QStringLiteral("</script>");
     }
     html += QStringLiteral("<script>") + cardAudioMarkersScript() + cardLinkMarkersScript()
-        + noteLinkMarkersScript() + QStringLiteral("</script></body></html>");
+        + noteLinkMarkersScript() + reviewShortcutScript()
+        + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }
 
