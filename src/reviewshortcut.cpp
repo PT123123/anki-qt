@@ -21,7 +21,9 @@ QString reviewShortcutScript()
     '6': 'seek-back',
     '7': 'seek-forward',
     'i': 'card-info',
-    'I': 'card-info'
+    'I': 'card-info',
+    'o': 'deck-options',
+    'O': 'deck-options'
   };
   function editing(target) {
     if (!target) {
@@ -80,6 +82,7 @@ bool decodeReviewShortcutMessage(const QString &json, QString *action)
         QStringLiteral("seek-back"),
         QStringLiteral("seek-forward"),
         QStringLiteral("card-info"),
+        QStringLiteral("deck-options"),
     };
     if (!known.contains(name)) {
         return false;

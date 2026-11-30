@@ -396,6 +396,14 @@ public:
             // 用户主动点的标签，算一次搜索，进「最近搜索」。
             m_browser->search(query);
         });
+        // B36 · 复习中按 `O`：打开当前牌组的选项面板（与牌组页同一入口）。
+        connect(m_reviewer, &ReviewerView::deckOptionsRequested, this, [this](qint64 deckId) {
+            if (deckId <= 0) {
+                return;
+            }
+            DeckOptionsDialog dialog(m_backend, deckId, this);
+            dialog.exec();
+        });
 
         // Long backend jobs (import/export) run off the UI thread; poll the
         // backend's localized progress text while they run.

@@ -33,6 +33,7 @@ void TestReviewShortcut::decodesEachShortcutAction()
         {QStringLiteral("6"), QStringLiteral("seek-back")},
         {QStringLiteral("7"), QStringLiteral("seek-forward")},
         {QStringLiteral("I"), QStringLiteral("card-info")},
+        {QStringLiteral("O"), QStringLiteral("deck-options")},
     };
     for (const auto &pair : cases) {
         const QString json = QStringLiteral(
@@ -101,6 +102,9 @@ void TestReviewShortcut::scriptMapsAudioTransportAndCardInfo()
     QVERIFY(script.contains(QStringLiteral("'7': 'seek-forward'")));
     QVERIFY(script.contains(QStringLiteral("'i': 'card-info'")));
     QVERIFY(script.contains(QStringLiteral("'I': 'card-info'")));
+    // O 打开当前牌组的选项面板。
+    QVERIFY(script.contains(QStringLiteral("'o': 'deck-options'")));
+    QVERIFY(script.contains(QStringLiteral("'O': 'deck-options'")));
     // 这些键同样必须在输入控件里让位给 type-answer。
     QVERIFY(script.contains(QStringLiteral("isContentEditable")));
 }

@@ -34,6 +34,14 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B36「O 打开牌组选项」。
+  ① 复习器「更多」菜单新增「牌组选项…」，页面快捷键层新增 `O`/`o` → `deck-options`
+  （仍走非输入控件才拦截的通道，type-answer 不受影响）。
+  ② 复习器只发 `deckOptionsRequested(deckId)` 信号，由主窗口打开既有 `DeckOptionsDialog`，
+  与牌组页同一入口、同一份保存逻辑。
+  ③ 门：`reviewshortcut` 增 `deck-options` 解码/脚本槽；`window_e2e` 增 1 槽，触发菜单项并断言
+  信号携带当前牌组 id、无错误弹窗。
+
 - **2026-11-30:** 继续移植 anki-gpui 复习快捷键，补 B35「音频传输 + 卡片信息」。
   ① `5` 暂停/继续当前音轨、`6`/`7` 后退/前进 5 秒、`I` 打开卡片信息面板；
   都走 B33 建立的页面捕获通道（非输入控件才拦截），type-answer 打字不受影响。
@@ -1101,6 +1109,17 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B36 · 复习器 O 打开牌组选项（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：`O`/`o` 与「更多 › 牌组选项…」都发 `deckOptionsRequested(deckId)`；壳层打开既有
+  `DeckOptionsDialog`，复用牌组页同一份读写逻辑。键位走页面捕获，输入控件内不拦截。
+- 独占文件：无
+- 共享文件（已登记）：`src/reviewshortcut.cpp`（脚本 + 白名单）、`src/reviewer.{h,cpp}`
+  （信号 + 菜单项 + 分发）、`src/main.cpp`（信号 → 对话框）、`tests/tst_reviewshortcut.cpp`、
+  `tests/tst_window_e2e.cpp`
+- 完成标准：`reviewshortcut` 与 `window_e2e` 门绿 + 全量重链通过。
+- 实测（2026-11-30）：`reviewshortcut` 6/6；`window_e2e` 全槽通过（含新增 deck options 槽）。
 
 #### B35 · 复习器音频传输与卡片信息快捷键（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）

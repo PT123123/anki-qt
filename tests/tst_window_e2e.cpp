@@ -154,6 +154,7 @@ private slots:
     void reviewerRendersSoundTagsAndNightModeClasses();
     void reviewerRefusesADeckWithNothingDue();
     void reviewerMoreMenuFlagsAndSuspendsTheCurrentCard();
+    void reviewerDeckOptionsActionEmitsDeckId();
     void browserRowClickPreviewsAndFlipShowsBack();
     void browserSearchFiltersRowsAndTintsFlaggedRow();
     void browserSavedSearchAndHistoryRoundTrip();
@@ -719,6 +720,39 @@ void TestWindowE2E::reviewerMoreMenuFlagsAndSuspendsTheCurrentCard()
     QVERIFY2(restored.queue != -1, "card stayed suspended after the second trigger");
     QCOMPARE(restored.flags, 1u);
 
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerDeckOptionsActionEmitsDeckId()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("deckopts"), QStringLiteral("E2EDeckOpts"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EDECKOPTSFRONT"),
+                     QStringLiteral("E2EDECKOPTSBACK")), qPrintable(m_failure));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2EDECKOPTSFRONT"), QString(), 30000), qPrintable(m_failure));
+
+    // B36：复习器不自己弹选项面板，只发信号给壳层；这里钉住菜单项真的带着
+    // 当前牌组 id 走了这条信号（主窗口的连接再把它交给 DeckOptionsDialog）。
+    QSignalSpy spy(&reviewer, &ReviewerView::deckOptionsRequested);
+    QPushButton *more = buttonByObjectName(&reviewer, QStringLiteral("reviewMore"));
+    QVERIFY2(more != nullptr, "no more button");
+    QAction *options = actionWithText(more->menu(), QStringLiteral("牌组选项…"));
+    QVERIFY2(options != nullptr, "no 牌组选项… entry under the more menu");
+    options->trigger();
+
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toLongLong(), seeded.deckId);
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
 }

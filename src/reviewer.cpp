@@ -384,6 +384,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                 m_audio->seekRelative(5000);
             } else if (shortcut == QStringLiteral("card-info")) {
                 showCardInfo();
+            } else if (shortcut == QStringLiteral("deck-options")) {
+                emit deckOptionsRequested(m_deckId);
             }
             return;
         }
@@ -492,6 +494,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     moreMenu->addAction(QStringLiteral("卡片信息…"), this, &ReviewerView::showCardInfo);
     moreMenu->addAction(QStringLiteral("双链关系…"), this, &ReviewerView::openNoteLinkForCurrentNote);
     moreMenu->addAction(QStringLiteral("复制卡片链接"), this, &ReviewerView::copyCardLink);
+    moreMenu->addAction(QStringLiteral("牌组选项…"), this,
+                        [this]() { emit deckOptionsRequested(m_deckId); });
     auto *flagMenu = moreMenu->addMenu(QStringLiteral("标记旗帜"));
     QString flagError;
     QStringList flagLabels = loadFlagLabels(m_backend, &flagError);

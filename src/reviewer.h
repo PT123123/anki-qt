@@ -45,6 +45,9 @@ signals:
     /// B28: a tag chip in the meta row was clicked; the shell opens the
     /// browser with this search query.
     void tagClicked(const QString &searchQuery);
+    /// B36: 用户按 `O` 或点了「牌组选项…」；壳层据此打开当前牌组的
+    /// DeckOptionsDialog。复习器自己不弹窗，保持与主窗口一致的入口。
+    void deckOptionsRequested(qint64 deckId);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
