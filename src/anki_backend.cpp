@@ -2,6 +2,8 @@
 #include "api.h"
 #include "proto_wire.h"
 
+#include <QJsonDocument>
+
 bool AnkiBackend::load(const QString &dllPath, QString *error)
 {
     m_library.setFileName(dllPath);
@@ -16,12 +18,22 @@ bool AnkiBackend::load(const QString &dllPath, QString *error)
     m_run = reinterpret_cast<RunFn>(m_library.resolve("anki_backend_run"));
     m_close = reinterpret_cast<CloseFn>(m_library.resolve("anki_backend_close"));
     m_buildhashFn = reinterpret_cast<BuildhashFn>(m_library.resolve("anki_buildhash"));
+    m_buildSearchStringJson = reinterpret_cast<BuildSearchStringJsonFn>(
+        m_library.resolve("anki_build_search_string_json"));
     m_freeBytes = reinterpret_cast<FreeBytesFn>(m_library.resolve("anki_free_bytes"));
     m_freeString = reinterpret_cast<FreeStringFn>(m_library.resolve("anki_free_string"));
 
     if (!m_init || !m_run || !m_close || !m_buildhashFn || !m_freeBytes || !m_freeString) {
         if (error) {
             *error = QStringLiteral("%1 缺少 anki_* 导出符号").arg(dllPath);
+        }
+        return false;
+    }
+    if (!m_buildSearchStringJson) {
+        if (error) {
+            *error = QStringLiteral(
+                "%1 缺少 anki_build_search_string_json —— 这是搜索构造器用的入口，"
+                "dll 比代码旧，先在 backend/ 里 cargo build 再重编").arg(dllPath);
         }
         return false;
     }
@@ -405,6 +417,63 @@ QVector<qint64> AnkiBackend::searchNotes(const QString &query, QString *error)
         return {};
     }
     return ankodec::decodeSearchIds(reply, error);
+}
+
+QString AnkiBackend::buildSearchString(const QJsonObject &node, QString *error)
+{
+    if (error) {
+        error->clear();
+    }
+    if (!m_buildSearchStringJson) {
+        if (error) {
+            *error = QStringLiteral("backend 缺少搜索构造入口");
+        }
+        return {};
+    }
+
+    const QByteArray payload = QJsonDocument(node).toJson(QJsonDocument::Compact);
+    uint8_t *out = nullptr;
+    uint32_t outLen = 0;
+    char *outErr = nullptr;
+    const int code = m_buildSearchStringJson(m_handle,
+                                             reinterpret_cast<const uint8_t *>(payload.constData()),
+                                             static_cast<uint32_t>(payload.size()),
+                                             &out, &outLen, &outErr);
+    if (code != 0) {
+        if (error) {
+            *error = outErr ? QString::fromUtf8(outErr) : QStringLiteral("搜索构造失败（无消息）");
+        }
+        m_freeString(outErr);
+        return {};
+    }
+
+    QByteArray reply;
+    if (out) {
+        reply = QByteArray(reinterpret_cast<const char *>(out), static_cast<int>(outLen));
+        m_freeBytes(out, outLen);
+    }
+    if (error) {
+        error->clear();
+    }
+    // generic.String { string val = 1; }
+    QString result;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            break;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            if (const auto text = reader.readLengthDelimited()) {
+                result = QString::fromUtf8(*text);
+            }
+            break;
+        }
+        if (!reader.skip(tag->second)) {
+            break;
+        }
+    }
+    return result;
 }
 
 QStringList AnkiBackend::allTags(QString *error)

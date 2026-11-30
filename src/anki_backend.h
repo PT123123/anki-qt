@@ -2,6 +2,7 @@
 
 #include <QLibrary>
 #include <QByteArray>
+#include <QJsonObject>
 #include <QString>
 #include <QVector>
 
@@ -22,6 +23,9 @@ public:
     using BuildhashFn = int (*)(char **);
     using FreeBytesFn = void (*)(uint8_t *, uint32_t);
     using FreeStringFn = void (*)(char *);
+    /// B31 · the Rust side turns the shell's JSON search tree into the
+    /// official SearchNode and runs rslib's build_search_string on it.
+    using BuildSearchStringJsonFn = int (*)(uint64_t, const uint8_t *, uint32_t, uint8_t **, uint32_t *, char **);
 
     bool load(const QString &dllPath, QString *error);
     ~AnkiBackend();
@@ -85,6 +89,12 @@ public:
     /// B20: full-note round trip through update_notes; undoable (skip_undo_entry=false).
     bool updateNotes(const QVector<NoteData> &notes, QString *error);
     QVector<qint64> searchNotes(const QString &query, QString *error);
+    /// B31 · builds an Anki search string from the shell's JSON search tree
+    /// (docs/anki-qt/SEARCH-BUILDER.md). The tree is turned into the official
+    /// SearchNode on the Rust side and handed to rslib's build_search_string,
+    /// so the wildcard escaping and the normalisation rules stay in one place
+    /// instead of being re-implemented on this side.
+    QString buildSearchString(const QJsonObject &node, QString *error);
     QStringList allTags(QString *error);
     bool addNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error);
     bool removeNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error);
@@ -137,6 +147,7 @@ private:
     RunFn m_run = nullptr;
     CloseFn m_close = nullptr;
     BuildhashFn m_buildhashFn = nullptr;
+    BuildSearchStringJsonFn m_buildSearchStringJson = nullptr;
     FreeBytesFn m_freeBytes = nullptr;
     FreeStringFn m_freeString = nullptr;
     QString m_buildhash;

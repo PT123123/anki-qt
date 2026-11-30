@@ -22,8 +22,10 @@ pub const IMPORT_EXPORT_EXPORT_APKG: u32 = 4;
 
 /// anki.search.BackendSearchService
 pub const SVC_SEARCH: u32 = 29;
+pub const SEARCH_BUILD_SEARCH_STRING: u32 = 0;
 pub const SEARCH_CARDS: u32 = 1;
 pub const SEARCH_NOTES: u32 = 2;
+pub const SEARCH_JOIN_SEARCH_NODES: u32 = 3;
 pub const BROWSER_ROW_FOR_ID: u32 = 7;
 pub const SET_ACTIVE_BROWSER_COLUMNS: u32 = 8;
 

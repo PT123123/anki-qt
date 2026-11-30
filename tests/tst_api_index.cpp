@@ -146,6 +146,8 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"get_config_json", "SVC_CONFIG", "CONFIG_GET_CONFIG_JSON", ankiapi::kServiceConfig, ankiapi::kConfigGetConfigJson},
         {"set_config_json", "SVC_CONFIG", "CONFIG_SET_CONFIG_JSON", ankiapi::kServiceConfig, ankiapi::kConfigSetConfigJson},
         {"get_all_config", "SVC_CONFIG", "CONFIG_GET_ALL_CONFIG", ankiapi::kServiceConfig, ankiapi::kConfigGetAllConfig},
+        {"build_search_string", "SVC_SEARCH", "SEARCH_BUILD_SEARCH_STRING", ankiapi::kServiceSearch, ankiapi::kSearchBuildSearchString},
+        {"join_search_nodes", "SVC_SEARCH", "SEARCH_JOIN_SEARCH_NODES", ankiapi::kServiceSearch, ankiapi::kSearchJoinSearchNodes},
     };
 
     for (const auto &want : expectations) {

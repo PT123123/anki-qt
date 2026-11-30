@@ -144,6 +144,7 @@ dependencies = [
  "anki",
  "anki_proto",
  "prost",
+ "serde_json",
 ]
 
 [[package]]

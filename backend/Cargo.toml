@@ -19,3 +19,4 @@ path = "src/bin/anki_probe.rs"
 anki = { path = "../../anki-desktop/rslib", features = ["native-tls"] }
 anki_proto = { path = "../../anki-desktop/rslib/proto" }
 prost = "0.13"
+serde_json = "1"

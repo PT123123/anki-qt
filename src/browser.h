@@ -18,6 +18,7 @@ class QTableWidget;
 class QToolButton;
 class SavedSearchStore;
 class SearchHistory;
+class SearchBuilderDialog;
 
 /// Card browser (B6): search box -> native QTableWidget whose rows come from
 /// the backend's browser_row_for_id (preformatted cells + row tint), with a
@@ -60,6 +61,7 @@ private:
     void openFindReplace();
     void refreshSavedSearchMenu();
     void refreshHistoryMenu();
+    void openSearchBuilder();
     void saveCurrentSearch();
     void deleteSavedSearch(const QString &name);
     void applySavedSearch(const QString &name);
@@ -73,6 +75,7 @@ private:
     QPushButton *m_back = nullptr;
     QPushButton *m_searchButton = nullptr;
     QPushButton *m_replace = nullptr;
+    QPushButton *m_builder = nullptr;
     QPushButton *m_flip = nullptr;
     QPushButton *m_info = nullptr;
     QPushButton *m_copyLink = nullptr;

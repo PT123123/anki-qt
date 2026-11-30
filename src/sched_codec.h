@@ -231,6 +231,11 @@ QByteArray encodeBuryCard(qint64 cardId);
 QByteArray encodeCardIdList(const QVector<qint64> &cardIds);
 QByteArray encodeBuryCardList(const QVector<qint64> &cardIds);
 
+// B32 · BuryOrSuspendCardsRequest, note scope: repeated int64 note_ids = 2; Mode mode = 3.
+// The note arm lets one request act on the whole note (rslib expands note_ids into
+// its full card set). mode 0 = SUSPEND (elided), 1 = BURY_SCHED, 2 = BURY_USER.
+QByteArray encodeBuryOrSuspendNote(qint64 noteId, int mode);
+
 // anki.scheduler.SetDueDateRequest { repeated int64 card_ids = 1; string days = 2;
 //   config.OptionalStringConfigKey config_key = 3; } — `days` is an ABSOLUTE day
 //   spec ("N", "N-M", "N!") per rslib parse_due_date_str; relative "+3d" is

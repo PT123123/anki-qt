@@ -75,6 +75,13 @@ private:
     void openNoteLinkForCurrentNote();
     void openNoteLinkByTitle(const QString &title);
     void setFlagOnCurrent(uint32_t flag);
+    // B32 · 笔记级动作（对齐 gpui 的 `*` / `=` / `!` 与设置到期日）。作用域是
+    // 当前笔记而不是当前卡：标记走官方 marked 标签，埋藏/挂起/恢复走 note_ids。
+    qint64 currentNoteId(QString *error);
+    void buryCurrentNote();
+    void toggleSuspendCurrentNote();
+    void toggleMarkCurrentNote();
+    void setDueDateOnCurrent();
     void updateTodayString();
     void updateCardInfoLine();
 

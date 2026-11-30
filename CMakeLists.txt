@@ -65,6 +65,8 @@ add_library(anki_core STATIC
     src/cardlink.cpp
     src/notelink.cpp
     src/savedsearch.cpp
+    src/searchbuilder.cpp
+    src/reviewactions.cpp
     src/addons.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
@@ -344,3 +346,27 @@ set_tests_properties(lansync_round PROPERTIES
 add_executable(lansync-probe tools/lansync_probe_main.cpp)
 target_link_libraries(lansync-probe PRIVATE anki_lantransport anki_core)
 target_compile_definitions(lansync-probe PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+
+# B32 · Reviewer note-level actions ported from anki-gpui (mark / bury / suspend the
+# whole note, plus set due date). Real dll against a throwaway collection: the hand
+# written protobuf must make rslib actually bury/suspend every card of the note.
+# Offscreen: no window is involved.
+add_executable(tst_reviewactions tests/tst_reviewactions.cpp)
+target_link_libraries(tst_reviewactions PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_reviewactions PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(reviewactions tst_reviewactions)
+set_tests_properties(reviewactions PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/reviewactions-collection"
+)
+
+# B31 · Search builder ported from anki-gpui. Conditions → JSON tree is pure; the
+# JSON tree → search string leg goes through the real dll so the hand written tree
+# must become the official SearchNode and be rendered by rslib's build_search_string.
+# Offscreen: the dialog itself is not shown here.
+add_executable(tst_searchbuilder tests/tst_searchbuilder.cpp)
+target_link_libraries(tst_searchbuilder PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_searchbuilder PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(searchbuilder tst_searchbuilder)
+set_tests_properties(searchbuilder PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/searchbuilder-collection"
+)

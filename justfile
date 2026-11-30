@@ -108,6 +108,16 @@ check-lansync-pairing:
 check-stats:
     {{devshell}} ctest --test-dir {{BUILD}} -R "^stats$" --output-on-failure
 
+# Gate for the reviewer note-level actions (B32): mark/bury/suspend the whole note
+# plus set due date, real dll against a throwaway collection. Offscreen.
+check-reviewactions:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^reviewactions$" --output-on-failure
+
+# Gate for the search builder (B31): conditions → JSON tree (pure) and JSON tree
+# → rslib search string through the real dll. Offscreen.
+check-searchbuilder:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^searchbuilder$" --output-on-failure
+
 # Gate for the AnkiConnect local API (B15): real backend + real socket round-trips
 # over the JSON protocol (action subset, malformed input, legacy-version refusal).
 check-ankiconnect:

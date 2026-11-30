@@ -34,6 +34,23 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 接管并补完 anki-gpui 回迁的「搜索构造器」（B31）与「复习器笔记级动作」（B32）；
+  B31 同时修好原 WIP 留下的编译错误与一个真 bug。
+  ① **B31 搜索构造器**：条件列表 → JSON 搜索树（`searchTreeFromConditions`）→ Rust 侧 `search_dsl`
+  转成官方 `SearchNode` → rslib `build_search_string` → 搜索串；浏览器「搜索构造器」按钮开对话框、
+  实时预览。**真 bug**：`buildSearchString()` 原先把整段回复当 UTF-8，实际是 `generic.String`
+  protobuf（带 `0x0A`/长度前缀，预览显示 `\n\u0006is:due`）；改读 field 1 后正常。另修
+  `QJsonArray::fromList`（Qt6 无此 API）导致 `searchbuilder.cpp` 编不过。
+  ② **B32 笔记级动作**：复习器「更多」菜单加「标记笔记 / 埋藏笔记 / 暂停笔记（可恢复）/ 设置到期日」，
+  对齐 gpui 的 `*` / `=` / `!` / Ctrl+Shift+D；标记走集合 `marked` 标签，埋藏/暂停走
+  `bury_or_suspend_cards` 的 `note_ids` 臂（整条笔记的所有卡），恢复走 13/12，到期日走 45/7。
+  ③ **门**：新 CTest `searchbuilder`（13 槽，纯 JSON 形状 + 真 dll 渲染）与 `reviewactions`
+  （8 槽，真 dll 建一次性集合、读回队列状态）；`just check-searchbuilder` / `check-reviewactions`。
+  实测两门全绿（13/13、8/8），全量 CTest **22/22** 全绿（含 window_e2e / card_host /
+  cardlink / notelink / audio / lansync_*），`anki-qt.exe` 全量重链通过。
+  ④ **踩坑**：本机交付 shell 的 `$env:ProgramFiles` 为空，`just` 的 DevShell 起不来；
+  `cmd /c vcvars64.bat && cmake --build` 直连即可。
+
 - **2026-11-30:** WorkBuddy agent 把 anki-gpui 的「保存搜索 + 搜索历史」搬进 anki-qt（B30），
   补上浏览器的两个下拉；gpui 的「搜索构造器」留到下一批（要改 Rust 后端的 C ABI）。
   ① **保存搜索**：存集合的 config 表，键名用官方的 `savedFilters`，所以桌面客户端 / 安卓版 /
@@ -1026,6 +1043,36 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 坑：`unique_ptr<QSettings>` 放在头文件里而 QSettings 只有前向声明 → MSVC 报
   C2338 "can't delete an incomplete type"。`QSettings` 不可拷贝，所以不能按值传参，
   构造时直接 `make_unique<QSettings>(org, app)`。
+
+#### B31 · 搜索构造器（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁；收尾由接管 agent 补完）
+- 设计：C++ 只编 JSON 搜索树，`SearchNode` 与最终搜索串都由 rslib 生成，转义/旗标归一化只有一处实现。
+  浏览器「搜索构造器」对话框：挑条件类型与连接方式（并且/或者）、可否定，实时预览搜索串。
+  协议：`anki_build_search_string_json`（JSON 树 → `generic.String`），返回体读 field 1。
+- 独占文件：`src/searchbuilder.{h,cpp}`（新）、`tests/tst_searchbuilder.cpp`（新门）、
+  `docs/anki-qt/SEARCH-BUILDER.md`（JSON 形状协议）
+- 共享文件（已登记）：`src/anki_backend.{h,cpp}`（dlsym + `generic.String` 解码）、
+  `src/api.h` + `backend/src/api.rs`（`SVC_SEARCH` / `SEARCH_BUILD_SEARCH_STRING`）、
+  `backend/src/search_dsl.rs` / `lib.rs`、`src/browser.{h,cpp}`（入口 + 菜单按钮）、
+  `tests/tst_api_index.cpp`（三方对账条目）、`CMakeLists.txt` / `justfile`（门）
+- 完成标准：`searchbuilder` 门绿 + `tst_api_index` 对账绿 + 全量重链通过 + docs 同步。
+- 实测（2026-11-30）：`searchbuilder` 门 **13/13**（纯 JSON 形状 + 真 dll：`deck:Default`、
+  `tag:todo`、`is:due`、字段 `*` 转义为 `a\*b`、否定 `-deck:Default`）；`api_index` 通过。
+- 坑：① `QJsonArray::fromList` 在 Qt6 不存在（原 WIP 编译失败）→ 手建 `QJsonArray` 逐项 append；
+  ② `buildSearchString()` 把 protobuf 回复当 UTF-8，预览带出 `0x0A`/长度前缀 → 用 `ankiwire::Reader`
+  读 field 1。
+
+#### B32 · 复习器笔记级动作（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：整条笔记的动作——标记（集合 `marked` 标签）、埋藏、暂停（可恢复）、设置到期日。
+  对齐 gpui 的 `*` / `=` / `!` / Ctrl+Shift+D；埋藏/暂停用 `bury_or_suspend_cards` 的 `note_ids`
+  臂（作用于该笔记所有卡），恢复用 13/12，到期日用 45/7。
+- 独占文件：`src/reviewactions.{h,cpp}`（新）、`tests/tst_reviewactions.cpp`（新门）
+- 共享文件（已登记）：`src/reviewer.{h,cpp}`（「更多」菜单项 + 实现）、
+  `src/sched_codec.{h,cpp}`（`encodeBuryOrSuspendNote`）、`CMakeLists.txt` / `justfile`（门）
+- 完成标准：`reviewactions` 门绿 + 全量重链通过。
+- 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
+  子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
 
 #### B20 · LAN sync 传输 + 发现 + 自动配对（C++ 桌面端；2026-11-18）
 - 状态：🟢 代码完成·已验证（2026-11-18，ZCode agent。`lansync_transport` 6/6 + `lansync_discovery` 6/6 门绿；B8 协议核心四层只复用不改。目标：桌面产品端点

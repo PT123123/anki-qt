@@ -6,6 +6,7 @@
 #include "cardinfo.h"
 #include "cardlink.h"
 #include "notelink.h"
+#include "reviewactions.h"
 #include "settings.h"
 
 #include <QApplication>
@@ -15,7 +16,9 @@
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMetaObject>
 #include <QMessageBox>
@@ -450,6 +453,11 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     auto *moreMenu = new QMenu(m_more);
     moreMenu->addAction(QStringLiteral("暂停/恢复当前卡"), this, &ReviewerView::toggleSuspend);
     moreMenu->addAction(QStringLiteral("埋卡（明天再见）"), this, &ReviewerView::buryCurrent);
+    moreMenu->addSeparator();
+    moreMenu->addAction(QStringLiteral("埋藏笔记（明天再见）"), this, &ReviewerView::buryCurrentNote);
+    moreMenu->addAction(QStringLiteral("挂起/恢复笔记"), this, &ReviewerView::toggleSuspendCurrentNote);
+    moreMenu->addAction(QStringLiteral("标记/取消标记笔记"), this, &ReviewerView::toggleMarkCurrentNote);
+    moreMenu->addAction(QStringLiteral("设置到期日…"), this, &ReviewerView::setDueDateOnCurrent);
     moreMenu->addSeparator();
     moreMenu->addAction(QStringLiteral("卡片信息…"), this, &ReviewerView::showCardInfo);
     moreMenu->addAction(QStringLiteral("双链关系…"), this, &ReviewerView::openNoteLinkForCurrentNote);
@@ -1125,5 +1133,120 @@ void ReviewerView::setFlagOnCurrent(uint32_t flag)
     if (!m_backend->setFlag(m_current.cardId, flag, &error)) {
         QMessageBox::warning(this, QStringLiteral("标记旗帜"),
                              error.isEmpty() ? QStringLiteral("操作失败") : error);
+    }
+}
+
+// B32 · 笔记级动作。作用域是「整条笔记」，语义对齐 anki-gpui：标记走官方
+// marked 标签，埋藏/挂起/恢复走 bury_or_suspend_cards 的 note_ids 臂。
+qint64 ReviewerView::currentNoteId(QString *error)
+{
+    if (m_current.cardId <= 0) {
+        if (error) {
+            *error = QStringLiteral("当前没有正在复习的卡片");
+        }
+        return 0;
+    }
+    const CardFullData full = m_backend->cardFull(m_current.cardId, error);
+    return full.noteId;
+}
+
+void ReviewerView::buryCurrentNote()
+{
+    QString error;
+    const qint64 noteId = currentNoteId(&error);
+    if (noteId <= 0) {
+        QMessageBox::warning(this, QStringLiteral("埋藏笔记"),
+                             error.isEmpty() ? QStringLiteral("读取当前笔记失败") : error);
+        return;
+    }
+    if (!reviewactions::buryNote(m_backend, noteId, &error)) {
+        QMessageBox::warning(this, QStringLiteral("埋藏笔记"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+    m_pendingCards.clear();
+    if (!fetchQueue()) {
+        showCongrats();
+    }
+}
+
+void ReviewerView::toggleSuspendCurrentNote()
+{
+    QString error;
+    const qint64 noteId = currentNoteId(&error);
+    if (noteId <= 0) {
+        QMessageBox::warning(this, QStringLiteral("暂停/恢复笔记"),
+                             error.isEmpty() ? QStringLiteral("读取当前笔记失败") : error);
+        return;
+    }
+
+    bool suspended = false;
+    if (!reviewactions::noteIsSuspended(m_backend, noteId, &suspended, &error)) {
+        QMessageBox::warning(this, QStringLiteral("暂停/恢复笔记"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+
+    const bool ok = suspended
+        ? reviewactions::unsuspendNote(m_backend, noteId, &error)
+        : reviewactions::suspendNote(m_backend, noteId, &error);
+    if (!ok) {
+        QMessageBox::warning(this, QStringLiteral("暂停/恢复笔记"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+    m_pendingCards.clear();
+    if (!fetchQueue()) {
+        showCongrats();
+    }
+}
+
+void ReviewerView::toggleMarkCurrentNote()
+{
+    QString error;
+    const qint64 noteId = currentNoteId(&error);
+    if (noteId <= 0) {
+        QMessageBox::warning(this, QStringLiteral("标记笔记"),
+                             error.isEmpty() ? QStringLiteral("读取当前笔记失败") : error);
+        return;
+    }
+
+    bool nowMarked = false;
+    if (!reviewactions::toggleNoteMarked(m_backend, noteId, &nowMarked, &error)) {
+        QMessageBox::warning(this, QStringLiteral("标记笔记"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+    if (m_audioHint) {
+        m_audioHint->setText(nowMarked ? QStringLiteral("已标记笔记")
+                                       : QStringLiteral("已取消标记"));
+    }
+    refreshUndoAction();
+}
+
+void ReviewerView::setDueDateOnCurrent()
+{
+    if (m_current.cardId <= 0) {
+        return;
+    }
+    bool accepted = false;
+    const QString spec = QInputDialog::getText(
+                             this, QStringLiteral("设置到期日"),
+                             QStringLiteral("到期日/间隔（Anki 语法：3、3-7、+2d、1w）："),
+                             QLineEdit::Normal, QString(), &accepted)
+                             .trimmed();
+    if (!accepted || spec.isEmpty()) {
+        return;
+    }
+
+    QString error;
+    if (!m_backend->setDueDate(QVector<qint64>{m_current.cardId}, spec, &error)) {
+        QMessageBox::warning(this, QStringLiteral("设置到期日"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+    m_pendingCards.clear();
+    if (!fetchQueue()) {
+        showCongrats();
     }
 }

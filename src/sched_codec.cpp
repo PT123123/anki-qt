@@ -573,6 +573,19 @@ QByteArray encodeBuryCardList(const QVector<qint64> &cardIds)
     return out;
 }
 
+QByteArray encodeBuryOrSuspendNote(qint64 noteId, int mode)
+{
+    // BuryOrSuspendCardsRequest: note_ids(2) + mode(3). mode SUSPEND(0) stays
+    // elided; BURY_SCHED(1) / BURY_USER(2) are written explicitly.
+    QByteArray out;
+    ankiwire::appendInt64(out, 2, noteId);
+    if (mode != 0) {
+        ankiwire::appendTag(out, 3, 0);
+        ankiwire::appendVarint(out, static_cast<quint64>(mode));
+    }
+    return out;
+}
+
 QByteArray encodeNoteIdsAndTags(const QVector<qint64> &noteIds, const QString &tags)
 {
     QByteArray out;

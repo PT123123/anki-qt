@@ -14,6 +14,7 @@ use anki_proto::backend::BackendError;
 use prost::Message;
 
 pub mod api;
+pub mod search_dsl;
 
 pub const ANKI_OK: i32 = 0;
 pub const ANKI_ERR: i32 = 1;
@@ -58,6 +59,20 @@ unsafe fn set_bytes(out: *mut *mut u8, out_len: *mut u32, bytes: Vec<u8>) {
     }
     if !out.is_null() {
         *out = Box::into_raw(boxed) as *mut u8;
+    }
+}
+
+fn backend_for(handle: u64) -> Option<Backend> {
+    let guard = backends().lock().unwrap();
+    guard.get(&handle).cloned()
+}
+
+/// Turn the backend's encoded error into a message the shell can show.
+fn decode_backend_error(encoded: Vec<u8>) -> String {
+    match BackendError::decode(encoded.as_slice()) {
+        Ok(error) if !error.message.is_empty() => error.message,
+        Ok(error) => format!("backend error, kind {}", error.kind),
+        Err(_) => format!("backend error ({} bytes, undecodable)", encoded.len()),
     }
 }
 
@@ -107,14 +122,54 @@ pub unsafe extern "C" fn anki_backend_run(
             set_bytes(out, out_len, bytes);
             ANKI_OK
         }
-        Err(encoded) => {
-            let message = match BackendError::decode(encoded.as_slice()) {
-                Ok(error) if !error.message.is_empty() => error.message,
-                Ok(error) => format!("backend error, kind {}", error.kind),
-                Err(_) => format!("backend error ({} bytes, undecodable)", encoded.len()),
-            };
-            set_error(out_err, message)
+        Err(encoded) => set_error(out_err, decode_backend_error(encoded)),
+    }
+}
+
+/// Build an Anki search string from the shell's JSON search tree.
+///
+/// The JSON shape is the one documented in docs/anki-qt/SEARCH-BUILDER.md.
+/// The tree is turned into the official SearchNode and handed to the very
+/// same `build_search_string` service the Python bridge uses, so the escaping
+/// and the normalisation rules stay in rslib.
+#[no_mangle]
+pub unsafe extern "C" fn anki_build_search_string_json(
+    handle: u64,
+    json: *const u8,
+    json_len: u32,
+    out: *mut *mut u8,
+    out_len: *mut u32,
+    out_err: *mut *mut c_char,
+) -> i32 {
+    let backend = match backend_for(handle) {
+        Some(backend) => backend,
+        None => return set_error(out_err, format!("unknown backend handle: {handle}")),
+    };
+
+    let text = match std::str::from_utf8(read_slice(json, json_len)) {
+        Ok(text) => text,
+        Err(_) => return set_error(out_err, "search tree is not valid UTF-8"),
+    };
+    let value: serde_json::Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(error) => return set_error(out_err, format!("invalid search tree: {error}")),
+    };
+    let node = match search_dsl::node_from_json(&value) {
+        Ok(node) => node,
+        Err(error) => return set_error(out_err, error),
+    };
+
+    let encoded = node.encode_to_vec();
+    match backend.run_service_method(
+        api::SVC_SEARCH,
+        api::SEARCH_BUILD_SEARCH_STRING,
+        encoded.as_slice(),
+    ) {
+        Ok(bytes) => {
+            set_bytes(out, out_len, bytes);
+            ANKI_OK
         }
+        Err(encoded) => set_error(out_err, decode_backend_error(encoded)),
     }
 }
 

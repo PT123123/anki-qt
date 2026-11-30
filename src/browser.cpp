@@ -9,6 +9,7 @@
 #include "cardlink.h"
 #include "notelink.h"
 #include "savedsearch.h"
+#include "searchbuilder.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -275,6 +276,12 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     m_replace = new QPushButton(QStringLiteral("查找替换…"), top);
     m_replace->setObjectName(QStringLiteral("browserReplace"));
 
+    // B31 · 搜索构造器：挑条件 → rslib 生成搜索串 → 直接搜。
+    m_builder = new QPushButton(QStringLiteral("搜索构造器…"), top);
+    m_builder->setObjectName(QStringLiteral("browserSearchBuilder"));
+    m_builder->setToolTip(QStringLiteral(
+        "按条件拼搜索（状态、旗标、评分、字段…），搜索串由 Anki 自己的引擎生成。"));
+
     // B30 · 已保存搜索（存集合里，与官方客户端互通）+ 最近搜索（只存本机）。
     m_savedStore = new SavedSearchStore(backend);
     m_history = new SearchHistory();
@@ -302,6 +309,7 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     topLayout->addWidget(m_searchButton);
     topLayout->addWidget(m_savedButton);
     topLayout->addWidget(m_historyButton);
+    topLayout->addWidget(m_builder);
     topLayout->addWidget(m_replace);
     topLayout->addWidget(m_status);
     layout->addWidget(top);
@@ -404,6 +412,7 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     connect(m_searchButton, &QPushButton::clicked, this, [this]() { search(m_search->text()); });
     connect(m_search, &QLineEdit::returnPressed, this, [this]() { search(m_search->text()); });
     connect(m_replace, &QPushButton::clicked, this, &BrowserView::openFindReplace);
+    connect(m_builder, &QPushButton::clicked, this, &BrowserView::openSearchBuilder);
 
     refreshSavedSearchMenu();
     refreshHistoryMenu();
@@ -561,6 +570,19 @@ void BrowserView::openFindReplace()
     dialog.setObjectName(QStringLiteral("findReplace"));
     connect(&dialog, &FindReplaceDialog::applied, this, [this]() { runSearch(); });
     dialog.exec();
+}
+
+void BrowserView::openSearchBuilder()
+{
+    SearchBuilderDialog dialog(m_backend, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QString query = dialog.searchQuery().trimmed();
+    if (query.isEmpty()) {
+        return;
+    }
+    search(query);
 }
 
 void BrowserView::setMediaDirectory(const QString &dir)
