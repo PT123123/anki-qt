@@ -432,6 +432,16 @@ bool AnkiBackend::updateNotes(const QVector<NoteData> &notes, QString *error)
     return run(ankiapi::kServiceNotes, ankiapi::kNotesUpdateNotes, request, &ignored, error);
 }
 
+bool AnkiBackend::removeNotes(const QVector<qint64> &noteIds, QString *error)
+{
+    if (noteIds.isEmpty()) {
+        return true;
+    }
+    const QByteArray request = ankodec::encodeRemoveNotes(noteIds);
+    QByteArray ignored;
+    return run(ankiapi::kServiceNotes, ankiapi::kNotesRemoveNotes, request, &ignored, error);
+}
+
 QVector<qint64> AnkiBackend::searchNotes(const QString &query, QString *error)
 {
     const QByteArray request = ankodec::encodeSearchRequest(query);

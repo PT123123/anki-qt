@@ -54,6 +54,20 @@ QString reviewShortcutScript()
       }
       return;
     }
+    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey
+        && event.key === 'Delete') {
+      if (!editing(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage(JSON.stringify({
+            type: 'anki-review-shortcut',
+            action: 'delete-note'
+          }));
+        }
+      }
+      return;
+    }
     if (event.ctrlKey || event.altKey || event.metaKey) {
       return;
     }
@@ -105,6 +119,7 @@ bool decodeReviewShortcutMessage(const QString &json, QString *action)
         QStringLiteral("deck-options"),
         QStringLiteral("forget-card"),
         QStringLiteral("copy-note"),
+        QStringLiteral("delete-note"),
     };
     if (!known.contains(name)) {
         return false;

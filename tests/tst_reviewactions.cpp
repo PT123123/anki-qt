@@ -84,6 +84,7 @@ private slots:
     void suspendingAndRestoringNoteTogglesAllCards();
     void invalidNoteIsAnErrorNotASilentNoOp();
     void resetsAnsweredCardToNew();
+    void removingNoteDeletesItsCards();
 };
 
 void TestReviewActions::markedTagMatchesOfficialAnki()
@@ -249,6 +250,34 @@ void TestReviewActions::resetsAnsweredCardToNew()
     const CardState undone = backend.cardState(cardId, &error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QVERIFY(undone.queue != 0);
+
+    backend.shutdown();
+}
+
+void TestReviewActions::removingNoteDeletesItsCards()
+{
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(openFresh(backend, error), qPrintable(error));
+
+    const qint64 noteId = addProbeNote(backend, error);
+    QVERIFY2(noteId > 0, qPrintable(error));
+    const QString query = QStringLiteral("nid:%1").arg(noteId);
+    const QVector<qint64> before = backend.searchCards(query, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(before.size(), 1);
+
+    // B39：删除笔记连带删卡，且是官方可撤销操作。
+    QVERIFY2(backend.removeNotes(QVector<qint64>{noteId}, &error), qPrintable(error));
+    const QVector<qint64> gone = backend.searchCards(query, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(gone.isEmpty());
+    QVERIFY2(!backend.undoStatus(&error).isEmpty(), qPrintable(error));
+
+    QVERIFY2(backend.undo(&error), qPrintable(error));
+    const QVector<qint64> restored = backend.searchCards(query, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(restored.size(), 1);
 
     backend.shutdown();
 }

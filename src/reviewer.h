@@ -96,6 +96,8 @@ private:
     void forgetCurrentCard();
     /// B38 · Ctrl+Alt+E / 菜单：把当前笔记字段带进新增笔记对话框。
     void copyCurrentNoteToNewNote();
+    /// B39 · Ctrl+Delete / 菜单：删除当前笔记（连带卡片），保留撤销记录。
+    void deleteCurrentNote();
     void updateTodayString();
     void updateCardInfoLine();
 

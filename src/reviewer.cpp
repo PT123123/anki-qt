@@ -390,6 +390,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                 forgetCurrentCard();
             } else if (shortcut == QStringLiteral("copy-note")) {
                 copyCurrentNoteToNewNote();
+            } else if (shortcut == QStringLiteral("delete-note")) {
+                deleteCurrentNote();
             }
             return;
         }
@@ -498,6 +500,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                         &ReviewerView::forgetCurrentCard);
     moreMenu->addAction(QStringLiteral("复制到新笔记…"), this,
                         &ReviewerView::copyCurrentNoteToNewNote);
+    moreMenu->addAction(QStringLiteral("删除笔记…"), this,
+                        &ReviewerView::deleteCurrentNote);
     moreMenu->addSeparator();
     moreMenu->addAction(QStringLiteral("卡片信息…"), this, &ReviewerView::showCardInfo);
     moreMenu->addAction(QStringLiteral("双链关系…"), this, &ReviewerView::openNoteLinkForCurrentNote);
@@ -1355,4 +1359,26 @@ void ReviewerView::copyCurrentNoteToNewNote()
         return;
     }
     emit copyNoteRequested(note.notetypeId, note.fields);
+}
+
+void ReviewerView::deleteCurrentNote()
+{
+    QString error;
+    const qint64 noteId = currentNoteId(&error);
+    if (noteId <= 0) {
+        QMessageBox::warning(this, QStringLiteral("删除笔记"),
+                             error.isEmpty() ? QStringLiteral("当前没有笔记") : error);
+        return;
+    }
+    if (!m_backend->removeNotes(QVector<qint64>{noteId}, &error)) {
+        QMessageBox::warning(this, QStringLiteral("删除笔记"),
+                             error.isEmpty() ? QStringLiteral("操作失败") : error);
+        return;
+    }
+    // 删除会改动队列与撤销栈；能撤销是官方行为，刷新按钮让用户看得见。
+    refreshUndoAction();
+    m_pendingCards.clear();
+    if (!fetchQueue()) {
+        showCongrats();
+    }
 }

@@ -34,6 +34,13 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B39「Ctrl+Delete 删除当前笔记」。
+  ① `Ctrl+Delete` 与「更多 › 删除笔记…」走 `notes.remove_notes`（25/7），连带删卡、保留撤销记录；
+  删除后刷新撤销按钮与队列（清空内存队列，必要时进完成页）。
+  ② 编码器新增 `RemoveNotesRequest`；页面脚本在 Ctrl（无 Alt/Shift）下识别 Delete。
+  ③ 门：`reviewshortcut` 增 `delete-note`；`reviewactions` 增真 dll 槽——删笔记后按 nid 搜不到卡、
+  撤销记录非空、撤销后卡片回来。
+
 - **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B38「Ctrl+Alt+E 复制到新笔记」。
   ① 复习器「更多 › 复制到新笔记…」与 `Ctrl+Alt+E` 读取当前笔记，发 `copyNoteRequested(类型, 字段)`；
   壳层打开 `AddNoteDialog` 并新增 `prefill()`：选好笔记类型，把字段 HTML 经 `QTextDocument`
@@ -1125,6 +1132,17 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B39 · 复习器 Ctrl+Delete 删除当前笔记（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：当前笔记 → `notes.remove_notes`（25/7），连带卡片；保留撤销记录并刷新队列。
+- 独占文件：无
+- 共享文件（已登记）：`src/sched_codec.{h,cpp}`（`encodeRemoveNotes`）、`src/api.h`（25/7）、
+  `src/anki_backend.{h,cpp}`（`removeNotes`）、`src/reviewer.{h,cpp}`（动作 + 菜单 + 分发）、
+  `src/reviewshortcut.cpp`（Ctrl+Delete 与白名单）、`tests/tst_reviewactions.cpp`、
+  `tests/tst_reviewshortcut.cpp`
+- 完成标准：`reviewactions` 与 `reviewshortcut` 门绿 + 全量重链通过。
+- 实测（2026-11-30）：`reviewactions` 10/10；全量 CTest 24/24。
 
 #### B38 · 复习器 Ctrl+Alt+E 复制到新笔记（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）

@@ -662,6 +662,16 @@ QByteArray encodeNoteId(qint64 noteId)
     return out;
 }
 
+QByteArray encodeRemoveNotes(const QVector<qint64> &noteIds)
+{
+    // anki.notes.RemoveNotesRequest { repeated int64 note_ids = 1; }
+    QByteArray out;
+    for (const qint64 id : noteIds) {
+        ankiwire::appendInt64(out, 1, id);
+    }
+    return out;
+}
+
 QStringList decodeStringList(const QByteArray &reply, QString *error)
 {
     QStringList out;

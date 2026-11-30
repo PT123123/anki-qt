@@ -270,6 +270,8 @@ QStringList decodeStringList(const QByteArray &reply, QString *error);
 
 // anki.notes.NoteId { int64 nid = 1; } — request for notes get_note.
 QByteArray encodeNoteId(qint64 noteId);
+// anki.notes.RemoveNotesRequest { repeated int64 note_ids = 1; }（B39）。
+QByteArray encodeRemoveNotes(const QVector<qint64> &noteIds);
 // anki.cards.Card { sint32 queue = 8; uint32 flags = 17; }
 CardState decodeCardState(const QByteArray &reply, QString *error);
 // Full cards.Card decode for the AnkiConnect bridge (same reply as above).

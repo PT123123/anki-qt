@@ -90,6 +90,8 @@ public:
     NoteData note(qint64 noteId, QString *error);
     /// B20: full-note round trip through update_notes; undoable (skip_undo_entry=false).
     bool updateNotes(const QVector<NoteData> &notes, QString *error);
+    /// B39 · 删除笔记（连带其卡片），保留撤销记录。
+    bool removeNotes(const QVector<qint64> &noteIds, QString *error);
     QVector<qint64> searchNotes(const QString &query, QString *error);
     /// B31 · builds an Anki search string from the shell's JSON search tree
     /// (docs/anki-qt/SEARCH-BUILDER.md). The tree is turned into the official
