@@ -32,6 +32,13 @@ public:
     void stop();
     bool isPlaying() const { return m_playing; }
 
+    /// 暂停/继续当前正在播放的音轨（复习器 `5` 快捷键）。
+    void togglePause();
+    /// 相对当前播放位置跳转（负数为后退），越界会夹到 0..duration-1
+    /// （复习器 `6`/`7` 快捷键，±5s）。没有在播时是空操作。
+    void seekRelative(int milliseconds);
+    bool isPaused() const;
+
 signals:
     void started(const QString &label);
     void finished();

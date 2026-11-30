@@ -16,7 +16,12 @@ QString reviewShortcutScript()
     '-': 'bury-card',
     '*': 'mark-note',
     'm': 'more',
-    'M': 'more'
+    'M': 'more',
+    '5': 'pause-audio',
+    '6': 'seek-back',
+    '7': 'seek-forward',
+    'i': 'card-info',
+    'I': 'card-info'
   };
   function editing(target) {
     if (!target) {
@@ -71,6 +76,10 @@ bool decodeReviewShortcutMessage(const QString &json, QString *action)
         QStringLiteral("suspend-note"),
         QStringLiteral("mark-note"),
         QStringLiteral("more"),
+        QStringLiteral("pause-audio"),
+        QStringLiteral("seek-back"),
+        QStringLiteral("seek-forward"),
+        QStringLiteral("card-info"),
     };
     if (!known.contains(name)) {
         return false;

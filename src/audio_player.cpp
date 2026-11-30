@@ -126,6 +126,39 @@ void AudioPlayer::stop()
     m_itemDone = true;
 }
 
+void AudioPlayer::togglePause()
+{
+    switch (m_player->playbackState()) {
+    case QMediaPlayer::PlayingState:
+        m_player->pause();
+        break;
+    case QMediaPlayer::PausedState:
+        m_player->play();
+        break;
+    default:
+        break;
+    }
+}
+
+void AudioPlayer::seekRelative(int milliseconds)
+{
+    if (m_player->playbackState() == QMediaPlayer::StoppedState) {
+        return;
+    }
+    const qint64 duration = m_player->duration();
+    if (duration <= 0) {
+        return;
+    }
+    const qint64 target = std::clamp<qint64>(m_player->position() + milliseconds,
+                                            0, duration - 1);
+    m_player->setPosition(target);
+}
+
+bool AudioPlayer::isPaused() const
+{
+    return m_player->playbackState() == QMediaPlayer::PausedState;
+}
+
 void AudioPlayer::advance()
 {
     if (m_itemDone) {

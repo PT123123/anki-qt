@@ -17,6 +17,7 @@ private slots:
     void rejectsUnknownAction();
     void rejectsMalformedJson();
     void scriptCarriesTheSixKeysAndSkipsEditors();
+    void scriptMapsAudioTransportAndCardInfo();
 };
 
 void TestReviewShortcut::decodesEachShortcutAction()
@@ -28,6 +29,10 @@ void TestReviewShortcut::decodesEachShortcutAction()
         {QStringLiteral("@"), QStringLiteral("suspend-card")},
         {QStringLiteral("*"), QStringLiteral("mark-note")},
         {QStringLiteral("M"), QStringLiteral("more")},
+        {QStringLiteral("5"), QStringLiteral("pause-audio")},
+        {QStringLiteral("6"), QStringLiteral("seek-back")},
+        {QStringLiteral("7"), QStringLiteral("seek-forward")},
+        {QStringLiteral("I"), QStringLiteral("card-info")},
     };
     for (const auto &pair : cases) {
         const QString json = QStringLiteral(
@@ -85,6 +90,19 @@ void TestReviewShortcut::scriptCarriesTheSixKeysAndSkipsEditors()
     QVERIFY(script.contains(QStringLiteral("TEXTAREA")));
     // 必须走 WebView2 的 postMessage 回宿主
     QVERIFY(script.contains(QStringLiteral("window.chrome.webview.postMessage")));
+}
+
+void TestReviewShortcut::scriptMapsAudioTransportAndCardInfo()
+{
+    const QString script = reviewShortcutScript();
+    // 5 暂停/继续音频，6/7 后退/前进 5 秒，I 卡片信息。
+    QVERIFY(script.contains(QStringLiteral("'5': 'pause-audio'")));
+    QVERIFY(script.contains(QStringLiteral("'6': 'seek-back'")));
+    QVERIFY(script.contains(QStringLiteral("'7': 'seek-forward'")));
+    QVERIFY(script.contains(QStringLiteral("'i': 'card-info'")));
+    QVERIFY(script.contains(QStringLiteral("'I': 'card-info'")));
+    // 这些键同样必须在输入控件里让位给 type-answer。
+    QVERIFY(script.contains(QStringLiteral("isContentEditable")));
 }
 
 QTEST_GUILESS_MAIN(TestReviewShortcut)

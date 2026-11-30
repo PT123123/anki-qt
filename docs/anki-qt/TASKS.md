@@ -34,6 +34,14 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 复习快捷键，补 B35「音频传输 + 卡片信息」。
+  ① `5` 暂停/继续当前音轨、`6`/`7` 后退/前进 5 秒、`I` 打开卡片信息面板；
+  都走 B33 建立的页面捕获通道（非输入控件才拦截），type-answer 打字不受影响。
+  ② `AudioPlayer` 新增 `togglePause` / `seekRelative` / `isPaused`，`seekRelative` 把
+  位置夹到 `0..duration-1`；`reviewshortcut` 脚本与新 action 白名单同步扩展。
+  ③ 门：`reviewshortcut` 增 1 槽（新键位映射与解码）、`audio` 增 1 槽（30s WAV 真实播放中
+  暂停→继续→seek 不打断）；全量 CTest **24/24** 全绿（含 window_e2e）。
+
 - **2026-11-30:** 继续移植 anki-gpui 旗帜名称自定义，补 B34「旗帜名称」。
   ① 读：`flagLabels` 存在集合配置里（{"1":…,"7":…} 对象），缺失/空白回退默认 `红旗…紫旗`；
   写入用 `set_config_json{key:"flagLabels", undoable:false}`。复习器「更多」菜单的 7 个旗帜项
@@ -1093,6 +1101,17 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B35 · 复习器音频传输与卡片信息快捷键（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：`5` 暂停/继续音轨、`6`/`7` 后退/前进 5 秒、`I` 卡片信息；复用 B33 页面捕获通道
+  （输入控件内不拦截），宿主白名单分发到 `AudioPlayer` 与 `showCardInfo`。
+- 独占文件：无（延续 B33 的 `reviewshortcut` 模块）
+- 共享文件（已登记）：`src/reviewshortcut.cpp`（脚本 + action 白名单）、
+  `src/audio_player.{h,cpp}`（`togglePause`/`seekRelative`/`isPaused`）、
+  `src/reviewer.cpp`（消息分发）、`tests/tst_reviewshortcut.cpp`、`tests/tst_audio.cpp`
+- 完成标准：`reviewshortcut` 与 `audio` 门绿 + 全量重链通过。
+- 实测（2026-11-30）：`reviewshortcut` 6/6；`audio` 9/9（含真实 30s WAV 暂停/继续）；全量 CTest 24/24。
 
 #### B34 · 旗帜名称自定义（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）

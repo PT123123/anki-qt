@@ -88,6 +88,7 @@ private slots:
     void messageContractAcceptsOnlyAudioMessages();
     void playerRunsSoundTagsInOrder();
     void playerReportsMissingFileAndStillFinishes();
+    void playerPausesAndResumesWhilePlaying();
 };
 
 void TestAudio::extractAvTagsDecodesSoundAndTts()
@@ -313,6 +314,43 @@ void TestAudio::playerReportsMissingFileAndStillFinishes()
     QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
     QCOMPARE(started.count(), 0);
     QVERIFY(!player.isPlaying());
+}
+
+void TestAudio::playerPausesAndResumesWhilePlaying()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    {
+        QFile file(dir.filePath(QStringLiteral("long.wav")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(silentWav(30000));
+    }
+
+    AudioPlayer player;
+    player.setMediaDirectory(dir.path());
+    QSignalSpy started(&player, &AudioPlayer::started);
+    QSignalSpy failed(&player, &AudioPlayer::failed);
+
+    AvTag tag;
+    tag.filename = QStringLiteral("long.wav");
+    player.playTags({tag});
+    QTRY_COMPARE_WITH_TIMEOUT(started.count(), 1, 5000);
+    QTest::qWait(300);
+    if (failed.count() > 0) {
+        QSKIP("no audio device available in this environment");
+    }
+
+    player.togglePause();
+    QTRY_VERIFY_WITH_TIMEOUT(player.isPaused(), 5000);
+    player.togglePause();
+    QTRY_VERIFY_WITH_TIMEOUT(!player.isPaused(), 5000);
+    QVERIFY(player.isPlaying());
+
+    // 6/7 走 seekRelative：短跳不应打断播放。
+    player.seekRelative(-1000);
+    player.seekRelative(5000);
+    QVERIFY(player.isPlaying());
+    player.stop();
 }
 
 QTEST_MAIN(TestAudio)

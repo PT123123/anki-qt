@@ -376,6 +376,14 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                 toggleMarkCurrentNote();
             } else if (shortcut == QStringLiteral("more")) {
                 m_more->showMenu();
+            } else if (shortcut == QStringLiteral("pause-audio")) {
+                m_audio->togglePause();
+            } else if (shortcut == QStringLiteral("seek-back")) {
+                m_audio->seekRelative(-5000);
+            } else if (shortcut == QStringLiteral("seek-forward")) {
+                m_audio->seekRelative(5000);
+            } else if (shortcut == QStringLiteral("card-info")) {
+                showCardInfo();
             }
             return;
         }
