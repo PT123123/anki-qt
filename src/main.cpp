@@ -393,7 +393,8 @@ public:
         // B28 · a tag chip opens the browser filtered by that tag.
         connect(m_reviewer, &ReviewerView::tagClicked, this, [this](const QString &query) {
             m_stack->setCurrentWidget(m_browser);
-            m_browser->browse(query);
+            // 用户主动点的标签，算一次搜索，进「最近搜索」。
+            m_browser->search(query);
         });
 
         // Long backend jobs (import/export) run off the UI thread; poll the

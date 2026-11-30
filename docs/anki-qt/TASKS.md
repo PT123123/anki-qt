@@ -34,6 +34,23 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** WorkBuddy agent 把 anki-gpui 的「保存搜索 + 搜索历史」搬进 anki-qt（B30），
+  补上浏览器的两个下拉；gpui 的「搜索构造器」留到下一批（要改 Rust 后端的 C ABI）。
+  ① **保存搜索**：存集合的 config 表，键名用官方的 `savedFilters`，所以桌面客户端 / 安卓版 /
+  anki-qt 看到的是同一批，同步时也一起走。读走 `get_all_config`（9/4）而不是
+  `get_config_json`（9/0）——后者在键不存在时报错，「还没保存过」是正常状态不该算失败；
+  写走 `set_config_json`（9/1），`undoable=false`。覆盖同名要先问一句。
+  ② **搜索历史**：只存本机偏好，不进集合、不参与同步；最近使用优先、最多 30 条、
+  重复的移到最前、去重忽略大小写。浏览器顶栏加「已保存搜索」（每条一个子菜单：应用/删除
+  +「保存当前搜索…」）与「最近搜索」（+「清空搜索历史」）。
+  ③ **门**：新 CTest `savedsearch`（`tests/tst_savedsearch.cpp`，7 槽，真 dll 往集合 config
+  写进去再读回来）+ `window_e2e` 新槽（真实窗口里搜索进历史、走真实模态对话框保存、
+  从菜单应用、从菜单删除）。协议常量按规则 8 三处同步（api.rs / api.h / tst_api_index.cpp）。
+  ④ **踩坑**：`unique_ptr<QSettings>` + 只前向声明 → MSVC C2338；
+  `QSettings` 不可拷贝，构造时直接 `make_unique`。
+  ⑤ **注意**：搜索历史写的是用户偏好目录，所以门里必须把存储换成临时 ini
+  （`BrowserView::setSearchHistoryFile`），否则测试会往用户真实偏好里塞历史。
+
 - **2026-11-30:** WorkBuddy agent 把 anki-gpui 的「双链」搬进 anki-qt（B16 的姊妹功能 B16b），
   同批还回迁了 gpui 的「跳过本轮」「LAN 免配对直连」「UDP 端口回退」「单实例互斥」「exe 内嵌图标」。
   ① **双链（[[笔记名]]）**：字段里写 `[[笔记首字段]]` 或 `[[笔记首字段|显示文字]]` 就是一条笔记级
@@ -982,6 +999,33 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`notelink` 门绿 + `window_e2e` 新槽绿 + `just verify` 全绿 + docs 同步。
 - 实测（2026-11-30）：`notelink` 门 **7/7**（真 dll 出链/回链、真 WebView2 DOM→点击→postMessage→
   解码全链路）；`window_e2e` **18/18**；`just check-all` **19/19** 门全绿。
+
+#### B30 · 保存搜索 + 搜索历史（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，WorkBuddy agent，从 anki-gpui 回迁）
+- 认领者：WorkBuddy agent
+- 认领时间：2026-11-30（UTC+8）
+- 设计：**保存搜索**存在集合的 config 表里，键名就是官方的 `savedFilters`——桌面客户端、安卓版和
+  anki-qt 看到的是同一批，同步时也一起走。读走 `get_all_config`（9/4）而不是
+  `get_config_json`（9/0）：后者在键不存在时报错，而「还没保存过」是正常状态。
+  写走 `set_config_json`（9/1），`undoable=false`（保存搜索不进撤销栈）。
+  覆盖同名要先问一句（官方也是这个规矩，直接覆盖会让用户丢搜索）。
+  **搜索历史**只留在本机偏好里，不进集合、不参与同步：最近使用优先，最多 30 条，
+  同一查询再次搜索会移到最前，去重忽略大小写（Anki 搜索本身不区分大小写）。
+  浏览器顶栏加两个下拉：「已保存搜索」（每条一个子菜单：应用 / 删除 + 「保存当前搜索…」）
+  与「最近搜索」（+「清空搜索历史」）。
+- 独占文件：`src/savedsearch.{h,cpp}`（新）、`tests/tst_savedsearch.cpp`（新门）
+- 共享文件（改前已在此登记）：`src/api.h` + `backend/src/api.rs`（config 服务常量，三处同步）、
+  `src/proto_wire.h`（加 `appendBytes`，bytes 字段不能走 UTF-8 转换）、
+  `src/browser.{h,cpp}`（两个菜单 + 保存对话框 + `search()` 入口）、
+  `src/main.cpp`（标签 chip 触发的搜索改走 `search()`，进历史）、
+  `tests/tst_api_index.cpp`（加 config 三方对账条目）、`CMakeLists.txt`（新门）
+- 完成标准：`savedsearch` 门绿 + `window_e2e` 新槽绿 + `just verify` 全绿 + docs 同步。
+- 实测（2026-11-30）：`savedsearch` 门 **7/7**（真 dll 往集合 config 写进去再读回来、同名覆盖、
+  删除、空名/空查询拒绝、删不存在的键不算错、历史 30 条上限 + MRU + 大小写去重 + 空查询不记）；
+  `window_e2e` **19/19**；`just check-all` **20/20** 门全绿。
+- 坑：`unique_ptr<QSettings>` 放在头文件里而 QSettings 只有前向声明 → MSVC 报
+  C2338 "can't delete an incomplete type"。`QSettings` 不可拷贝，所以不能按值传参，
+  构造时直接 `make_unique<QSettings>(org, app)`。
 
 #### B20 · LAN sync 传输 + 发现 + 自动配对（C++ 桌面端；2026-11-18）
 - 状态：🟢 代码完成·已验证（2026-11-18，ZCode agent。`lansync_transport` 6/6 + `lansync_discovery` 6/6 门绿；B8 协议核心四层只复用不改。目标：桌面产品端点

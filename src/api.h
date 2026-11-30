@@ -80,4 +80,9 @@ inline constexpr uint32_t kStatsCardStats = 0;
 inline constexpr uint32_t kStatsGetReviewLogs = 1;
 inline constexpr uint32_t kStatsGraphs = 2;
 
+inline constexpr uint32_t kServiceConfig = 9;
+inline constexpr uint32_t kConfigGetConfigJson = 0;
+inline constexpr uint32_t kConfigSetConfigJson = 1;
+inline constexpr uint32_t kConfigGetAllConfig = 4;
+
 } // namespace ankiapi

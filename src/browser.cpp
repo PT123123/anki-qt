@@ -8,22 +8,26 @@
 #include "cardinfo.h"
 #include "cardlink.h"
 #include "notelink.h"
+#include "savedsearch.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QColor>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSplitter>
 #include <QTableWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <utility>
@@ -221,6 +225,37 @@ private:
     QPushButton *m_apply = nullptr;
 };
 
+// B30 · 给当前搜索起个名字并存进集合。名字重了由调用方先问一句，
+// 官方客户端也是这个规矩（直接覆盖会让用户丢搜索）。
+class SaveSearchDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit SaveSearchDialog(QWidget *parent)
+        : QDialog(parent)
+    {
+        setWindowTitle(QStringLiteral("保存搜索"));
+        setObjectName(QStringLiteral("saveSearchDialog"));
+        auto *layout = new QVBoxLayout(this);
+        auto *label = new QLabel(QStringLiteral("给这组搜索起个名字："), this);
+        layout->addWidget(label);
+        m_name = new QLineEdit(this);
+        m_name->setObjectName(QStringLiteral("saveSearchName"));
+        m_name->setPlaceholderText(QStringLiteral("搜索名称"));
+        layout->addWidget(m_name);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        connect(m_name, &QLineEdit::returnPressed, this, &QDialog::accept);
+    }
+
+    QString name() const { return m_name->text().trimmed(); }
+
+private:
+    QLineEdit *m_name = nullptr;
+};
+
 } // namespace
 
 BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
@@ -239,10 +274,34 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     m_searchButton = new QPushButton(QStringLiteral("搜索"), top);
     m_replace = new QPushButton(QStringLiteral("查找替换…"), top);
     m_replace->setObjectName(QStringLiteral("browserReplace"));
+
+    // B30 · 已保存搜索（存集合里，与官方客户端互通）+ 最近搜索（只存本机）。
+    m_savedStore = new SavedSearchStore(backend);
+    m_history = new SearchHistory();
+    m_savedMenu = new QMenu(top);
+    m_savedButton = new QToolButton(top);
+    m_savedButton->setObjectName(QStringLiteral("browserSavedSearches"));
+    m_savedButton->setText(QStringLiteral("已保存搜索"));
+    m_savedButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_savedButton->setPopupMode(QToolButton::InstantPopup);
+    m_savedButton->setMenu(m_savedMenu);
+    m_savedButton->setToolTip(QStringLiteral(
+        "保存的搜索存在集合里，用的是官方 Anki 的 savedFilters 键，桌面版和安卓版看到的是同一批。"));
+    m_historyMenu = new QMenu(top);
+    m_historyButton = new QToolButton(top);
+    m_historyButton->setObjectName(QStringLiteral("browserSearchHistory"));
+    m_historyButton->setText(QStringLiteral("最近搜索"));
+    m_historyButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_historyButton->setPopupMode(QToolButton::InstantPopup);
+    m_historyButton->setMenu(m_historyMenu);
+    m_historyButton->setToolTip(QStringLiteral("最近用过的搜索，只存在本机，最多 30 条。"));
+
     m_status = new QLabel(top);
     topLayout->addWidget(m_back);
     topLayout->addWidget(m_search, 1);
     topLayout->addWidget(m_searchButton);
+    topLayout->addWidget(m_savedButton);
+    topLayout->addWidget(m_historyButton);
     topLayout->addWidget(m_replace);
     topLayout->addWidget(m_status);
     layout->addWidget(top);
@@ -342,9 +401,146 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     layout->addWidget(split, 1);
 
     connect(m_back, &QPushButton::clicked, this, &BrowserView::finished);
-    connect(m_searchButton, &QPushButton::clicked, this, [this]() { browse(m_search->text()); });
-    connect(m_search, &QLineEdit::returnPressed, this, [this]() { browse(m_search->text()); });
+    connect(m_searchButton, &QPushButton::clicked, this, [this]() { search(m_search->text()); });
+    connect(m_search, &QLineEdit::returnPressed, this, [this]() { search(m_search->text()); });
     connect(m_replace, &QPushButton::clicked, this, &BrowserView::openFindReplace);
+
+    refreshSavedSearchMenu();
+    refreshHistoryMenu();
+}
+
+void BrowserView::refreshSavedSearchMenu()
+{
+    m_savedMenu->clear();
+
+    QString error;
+    const QMap<QString, QString> saved = m_savedStore->load(&error);
+    if (!error.isEmpty()) {
+        QAction *failed = m_savedMenu->addAction(QStringLiteral("读取失败：%1").arg(error));
+        failed->setEnabled(false);
+    } else if (saved.isEmpty()) {
+        QAction *empty = m_savedMenu->addAction(QStringLiteral("（还没有保存的搜索）"));
+        empty->setEnabled(false);
+    } else {
+        for (auto it = saved.constBegin(); it != saved.constEnd(); ++it) {
+            const QString name = it.key();
+            QMenu *entry = m_savedMenu->addMenu(name);
+            entry->setObjectName(QStringLiteral("savedSearchEntry"));
+            QAction *apply = entry->addAction(QStringLiteral("应用"));
+            apply->setObjectName(QStringLiteral("savedSearchApply"));
+            connect(apply, &QAction::triggered, this, [this, name]() { applySavedSearch(name); });
+            QAction *remove = entry->addAction(QStringLiteral("删除"));
+            remove->setObjectName(QStringLiteral("savedSearchDelete"));
+            connect(remove, &QAction::triggered, this, [this, name]() { deleteSavedSearch(name); });
+        }
+    }
+
+    m_savedMenu->addSeparator();
+    QAction *save = m_savedMenu->addAction(QStringLiteral("保存当前搜索…"));
+    save->setObjectName(QStringLiteral("savedSearchSaveCurrent"));
+    connect(save, &QAction::triggered, this, &BrowserView::saveCurrentSearch);
+}
+
+void BrowserView::refreshHistoryMenu()
+{
+    m_historyMenu->clear();
+
+    const QStringList entries = m_history->load();
+    if (entries.isEmpty()) {
+        QAction *empty = m_historyMenu->addAction(QStringLiteral("（还没有搜索记录）"));
+        empty->setEnabled(false);
+    } else {
+        for (const QString &query : entries) {
+            QAction *action = m_historyMenu->addAction(query);
+            action->setObjectName(QStringLiteral("historySearch"));
+            connect(action, &QAction::triggered, this, [this, query]() { applyHistorySearch(query); });
+        }
+    }
+
+    m_historyMenu->addSeparator();
+    QAction *clear = m_historyMenu->addAction(QStringLiteral("清空搜索历史"));
+    clear->setObjectName(QStringLiteral("historyClear"));
+    clear->setEnabled(!entries.isEmpty());
+    connect(clear, &QAction::triggered, this, [this]() {
+        m_history->clear();
+        refreshHistoryMenu();
+    });
+}
+
+void BrowserView::saveCurrentSearch()
+{
+    const QString query = m_search->text().trimmed();
+    if (query.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("保存搜索"),
+                                 QStringLiteral("当前没有搜索内容。"));
+        return;
+    }
+
+    SaveSearchDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QString name = dialog.name();
+    if (name.isEmpty()) {
+        return;
+    }
+
+    QString error;
+    const QMap<QString, QString> existing = m_savedStore->load(&error);
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("保存搜索"), error);
+        return;
+    }
+    if (existing.contains(name)) {
+        const auto answer = QMessageBox::question(
+            this, QStringLiteral("保存搜索"),
+            QStringLiteral("已经有同名的保存搜索「%1」，要覆盖吗？").arg(name),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) {
+            return;
+        }
+    }
+
+    if (!m_savedStore->save(name, query, &error)) {
+        QMessageBox::warning(this, QStringLiteral("保存搜索"),
+                             error.isEmpty() ? QStringLiteral("保存失败。") : error);
+        return;
+    }
+    refreshSavedSearchMenu();
+    m_status->setText(QStringLiteral("已保存搜索：%1").arg(name));
+}
+
+void BrowserView::deleteSavedSearch(const QString &name)
+{
+    QString error;
+    if (!m_savedStore->remove(name, &error)) {
+        QMessageBox::warning(this, QStringLiteral("删除保存搜索"),
+                             error.isEmpty() ? QStringLiteral("删除失败。") : error);
+        return;
+    }
+    refreshSavedSearchMenu();
+    m_status->setText(QStringLiteral("已删除保存搜索：%1").arg(name));
+}
+
+void BrowserView::applySavedSearch(const QString &name)
+{
+    QString error;
+    const QMap<QString, QString> saved = m_savedStore->load(&error);
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("保存搜索"), error);
+        return;
+    }
+    const auto it = saved.constFind(name);
+    if (it == saved.constEnd()) {
+        refreshSavedSearchMenu();
+        return;
+    }
+    search(it.value());
+}
+
+void BrowserView::applyHistorySearch(const QString &query)
+{
+    search(query);
 }
 
 void BrowserView::openFindReplace()
@@ -377,6 +573,21 @@ void BrowserView::browse(const QString &query)
 {
     m_search->setText(query);
     runSearch();
+}
+
+void BrowserView::search(const QString &query)
+{
+    // 用户主动发起的搜索要进历史；打开浏览器时的默认查询不走这条路。
+    m_history->push(query);
+    refreshHistoryMenu();
+    browse(query);
+}
+
+void BrowserView::setSearchHistoryFile(const QString &iniPath)
+{
+    delete m_history;
+    m_history = new SearchHistory(iniPath);
+    refreshHistoryMenu();
 }
 
 void BrowserView::runSearch()

@@ -57,6 +57,18 @@ inline void appendString(QByteArray &out, int field, const QString &value)
     out.append(utf8);
 }
 
+/// proto `bytes` has the same wire shape as `string`, but the payload is not
+/// text and must not go through a UTF-8 conversion. Unlike appendString this
+/// always writes the field, so an empty payload stays distinguishable from
+/// "not set" — the backend rejects an empty JSON body but accepts an empty
+/// bytes field.
+inline void appendBytes(QByteArray &out, int field, const QByteArray &value)
+{
+    appendTag(out, field, 2);
+    appendVarint(out, static_cast<quint64>(value.size()));
+    out.append(value);
+}
+
 /// Proto `float` is little-endian fixed32 (wire type 5, no length prefix).
 /// Unlike the integer helpers this always writes: 0.0 is a meaningful speed.
 inline void appendFloat(QByteArray &out, int field, float value)

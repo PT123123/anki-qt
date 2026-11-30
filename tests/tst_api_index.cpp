@@ -143,6 +143,9 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"add_media_file", "SVC_MEDIA", "MEDIA_ADD_FILE", ankiapi::kServiceMedia, ankiapi::kMediaAddFile},
         {"set_due_date", "SVC_SCHEDULER", "SCHED_SET_DUE_DATE", ankiapi::kServiceScheduler, ankiapi::kSchedulerSetDueDate},
         {"set_load_balancer_enabled", "SVC_COLLECTION", "COL_SET_LOAD_BALANCER_ENABLED", ankiapi::kServiceCollection, ankiapi::kCollectionSetLoadBalancerEnabled},
+        {"get_config_json", "SVC_CONFIG", "CONFIG_GET_CONFIG_JSON", ankiapi::kServiceConfig, ankiapi::kConfigGetConfigJson},
+        {"set_config_json", "SVC_CONFIG", "CONFIG_SET_CONFIG_JSON", ankiapi::kServiceConfig, ankiapi::kConfigSetConfigJson},
+        {"get_all_config", "SVC_CONFIG", "CONFIG_GET_ALL_CONFIG", ankiapi::kServiceConfig, ankiapi::kConfigGetAllConfig},
     };
 
     for (const auto &want : expectations) {

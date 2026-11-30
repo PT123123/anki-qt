@@ -88,3 +88,9 @@ pub const SVC_STATS: u32 = 43;
 pub const STATS_CARD_STATS: u32 = 0;
 pub const STATS_GET_REVIEW_LOGS: u32 = 1;
 pub const STATS_GRAPHS: u32 = 2;
+
+/// anki.config.BackendConfigService
+pub const SVC_CONFIG: u32 = 9;
+pub const CONFIG_GET_CONFIG_JSON: u32 = 0;
+pub const CONFIG_SET_CONFIG_JSON: u32 = 1;
+pub const CONFIG_GET_ALL_CONFIG: u32 = 4;

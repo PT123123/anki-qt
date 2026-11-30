@@ -64,6 +64,7 @@ add_library(anki_core STATIC
     src/card_host.cpp
     src/cardlink.cpp
     src/notelink.cpp
+    src/savedsearch.cpp
     src/addons.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
@@ -301,6 +302,17 @@ add_executable(tst_addons tests/tst_addons.cpp)
 target_link_libraries(tst_addons PRIVATE anki_core Qt6::Test)
 anki_test(addons tst_addons)
 set_tests_properties(addons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# B30 · 保存搜索 + 搜索历史：保存搜索走集合 config 表的官方 savedFilters 键，
+# 手写 protobuf 必须让真后端真的写进去再读回来；搜索历史落在临时 ini 文件里，
+# 不碰用户偏好。offscreen：这两层都不需要窗口。
+add_executable(tst_savedsearch tests/tst_savedsearch.cpp)
+target_link_libraries(tst_savedsearch PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_savedsearch PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(savedsearch tst_savedsearch)
+set_tests_properties(savedsearch PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/savedsearch-collection"
+)
 
 # B20 · 传输门：同进程两个真 LanSyncNode——免码自动配对收敛、错码 401、/info 票据、
 # 未知 kid 403。offscreen；不经真实广播（发现包编解码单独有门）。

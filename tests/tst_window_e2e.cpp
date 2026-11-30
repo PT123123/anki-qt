@@ -6,6 +6,7 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -22,6 +23,8 @@
 #include <QTableWidget>
 #include <QTextCursor>
 #include <QTimer>
+#include <QToolButton>
+#include <QTemporaryDir>
 
 #include "addons.h"
 #include "anki_backend.h"
@@ -30,6 +33,7 @@
 #include "deckoptions.h"
 #include "editor.h"
 #include "reviewer.h"
+#include "savedsearch.h"
 
 // B4 / B6 shell drive, inside a real window.
 //
@@ -152,6 +156,7 @@ private slots:
     void reviewerMoreMenuFlagsAndSuspendsTheCurrentCard();
     void browserRowClickPreviewsAndFlipShowsBack();
     void browserSearchFiltersRowsAndTintsFlaggedRow();
+    void browserSavedSearchAndHistoryRoundTrip();
     void speedFocusAutoRevealsThenAutoAnswers();
     void frozenFieldsKeepPinnedValueAcrossAdds();
     void findReplacePreviewsAppliesAndUndoes();
@@ -197,9 +202,11 @@ void TestWindowE2E::initTestCase()
             return;
         }
         // The find&replace dialog is driven by the gate itself, not an error.
-        // The same goes for the 双链 panel the gate opens on purpose.
+        // The same goes for the 双链 panel and the 保存搜索 dialog the gate
+        // opens on purpose.
         if (modal->objectName() == QStringLiteral("findReplace")
-            || modal->objectName() == QStringLiteral("noteLinkDialog")) {
+            || modal->objectName() == QStringLiteral("noteLinkDialog")
+            || modal->objectName() == QStringLiteral("saveSearchDialog")) {
             return;
         }
         if (auto *box = qobject_cast<QMessageBox *>(modal)) {
@@ -854,6 +861,114 @@ void TestWindowE2E::browserSearchFiltersRowsAndTintsFlaggedRow()
     search->setText(QStringLiteral("deck:*"));
     QTest::keyClick(search, Qt::Key_Return);
     QCOMPARE(table->rowCount(), 2);
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+// B30 · 保存搜索 + 搜索历史，真实窗口：搜索要落进「最近搜索」，保存的搜索要
+// 真的写进集合的 config 表（官方那个 savedFilters 键），并能从菜单里应用和删除。
+void TestWindowE2E::browserSavedSearchAndHistoryRoundTrip()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("savedsearch"), QStringLiteral("E2EDeckSavedSearch"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2ESAVEDALPHA"), QStringLiteral("E2ESAVEDBACK")),
+             qPrintable(m_failure));
+
+    // 历史写到临时 ini，绝不碰用户自己的偏好。
+    QTemporaryDir historyDir;
+    QVERIFY(historyDir.isValid());
+
+    BrowserView browser(&backend);
+    browser.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    browser.setSearchHistoryFile(historyDir.filePath(QStringLiteral("history.ini")));
+    browser.resize(900, 600);
+    browser.show();
+    browser.browse(QStringLiteral("deck:*"));
+
+    auto *table = browser.findChild<QTableWidget *>();
+    QVERIFY2(table != nullptr, "no QTableWidget in the browser view");
+
+    auto *historyButton = browser.findChild<QToolButton *>(QStringLiteral("browserSearchHistory"));
+    QVERIFY2(historyButton != nullptr, "no search history button");
+    QVERIFY2(historyButton->menu() != nullptr, "the history button has no menu");
+
+    // 搜索一次，查询要进「最近搜索」
+    auto *search = browser.findChild<QLineEdit *>();
+    QVERIFY2(search != nullptr, "no search field");
+    search->setText(QStringLiteral("E2ESAVEDALPHA"));
+    QPushButton *go = visibleButtonWithText(&browser, QStringLiteral("搜索"));
+    QVERIFY2(go != nullptr, "no search button");
+    QTest::mouseClick(go, Qt::LeftButton);
+    QCOMPARE(table->rowCount(), 1);
+
+    bool historyHasQuery = false;
+    for (QAction *action : historyButton->menu()->actions()) {
+        if (action->text() == QStringLiteral("E2ESAVEDALPHA")) {
+            historyHasQuery = true;
+        }
+    }
+    QVERIFY2(historyHasQuery, "the search did not reach the history menu");
+
+    // 保存当前搜索：走真实的模态对话框
+    auto *savedButton = browser.findChild<QToolButton *>(QStringLiteral("browserSavedSearches"));
+    QVERIFY2(savedButton != nullptr, "no saved searches button");
+    QVERIFY2(savedButton->menu() != nullptr, "the saved searches button has no menu");
+    QAction *saveAction = actionWithText(savedButton->menu(), QStringLiteral("保存当前搜索…"));
+    QVERIFY2(saveAction != nullptr, "no 保存当前搜索 entry");
+
+    const QString savedName = QStringLiteral("E2E 保存的搜索");
+    QTimer::singleShot(300, this, [this, savedName]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal) {
+            return;
+        }
+        auto *name = modal->findChild<QLineEdit *>(QStringLiteral("saveSearchName"));
+        if (name) {
+            name->setText(savedName);
+        }
+        auto *box = modal->findChild<QDialogButtonBox *>();
+        if (box) {
+            box->button(QDialogButtonBox::Save)->click();
+        }
+    });
+    saveAction->trigger();
+
+    // 保存搜索进了集合的 config 表，用的是官方那个键
+    SavedSearchStore store(&backend);
+    QString error;
+    const QMap<QString, QString> saved = store.load(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(saved.value(savedName), QStringLiteral("E2ESAVEDALPHA"));
+
+    // 菜单里能看到这条保存搜索，并能从子菜单里应用
+    QAction *entryAction = actionWithText(savedButton->menu(), savedName);
+    QVERIFY2(entryAction != nullptr, "the saved search is not listed");
+    QMenu *entry = entryAction->menu();
+    QVERIFY2(entry != nullptr, "the saved search has no submenu");
+    QAction *apply = actionWithText(entry, QStringLiteral("应用"));
+    QVERIFY2(apply != nullptr, "no 应用 entry under the saved search");
+
+    search->setText(QStringLiteral("deck:*"));
+    QTest::keyClick(search, Qt::Key_Return);
+    QCOMPARE(table->rowCount(), 1);
+
+    apply->trigger();
+    QCOMPARE(search->text(), QStringLiteral("E2ESAVEDALPHA"));
+    QCOMPARE(table->rowCount(), 1);
+
+    // 删除：菜单里的子项和集合里的记录都要跟着没
+    QAction *entryAgain = actionWithText(savedButton->menu(), savedName);
+    QVERIFY2(entryAgain != nullptr, "the saved search vanished from the menu");
+    QAction *remove = actionWithText(entryAgain->menu(), QStringLiteral("删除"));
+    QVERIFY2(remove != nullptr, "no 删除 entry under the saved search");
+    remove->trigger();
+
+    const QMap<QString, QString> afterRemove = store.load(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(!afterRemove.contains(savedName), "the saved search is still in the collection config");
 
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
