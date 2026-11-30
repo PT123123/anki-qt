@@ -32,6 +32,7 @@
 #include "card_host.h"
 #include "deckoptions.h"
 #include "editor.h"
+#include "proto_wire.h"
 #include "reviewer.h"
 #include "savedsearch.h"
 
@@ -162,6 +163,7 @@ private slots:
     void browserSearchFiltersRowsAndTintsFlaggedRow();
     void browserSavedSearchAndHistoryRoundTrip();
     void speedFocusAutoRevealsThenAutoAnswers();
+    void reviewerAutoAdvanceFollowsDeckConfig();
     void frozenFieldsKeepPinnedValueAcrossAdds();
     void findReplacePreviewsAppliesAndUndoes();
     void editorToolbarWrapsSelectionAndSaves();
@@ -1667,6 +1669,58 @@ void TestWindowE2E::fsrsAndExamPlanBackendRoundTrip()
     QCOMPARE(afterExam.current()->easyDaysPercentages.size(), 7);
     QCOMPARE(afterExam.current()->easyDaysPercentages.at(0), 0.5f);
 
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerAutoAdvanceFollowsDeckConfig()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("autoadv"), QStringLiteral("E2EDeckAuto"), &seeded),
+             qPrintable(m_failure));
+    QVERIFY2(addCard(backend, seeded, QStringLiteral("E2EAUTOFRONT"),
+                     QStringLiteral("E2EAUTOBACK")), qPrintable(m_failure));
+
+    // B42: the presets carry seconds_to_show_question/answer (fields 41/42) and
+    // answer_action (43). Append them to the config body; every other sub-field
+    // is kept byte-for-byte by wrapDeckConfig.
+    QString error;
+    const DeckConfigsForUpdateData configs = backend.getDeckConfigsForUpdate(seeded.deckId, &error);
+    QVERIFY2(error.isEmpty() && configs.current() != nullptr, qPrintable(error));
+    QByteArray config = configs.current()->configRaw;
+    ankiwire::appendFloat(config, 41, 1.0f);
+    ankiwire::appendFloat(config, 42, 1.0f);
+    ankiwire::appendInt64(config, 43, DeckAnswerAnswerGood);
+    const QByteArray deckRaw = ankodec::wrapDeckConfig(configs.current()->raw, config);
+    QVERIFY2(backend.updateDeckConfigs(seeded.deckId, deckRaw, &error), qPrintable(error));
+
+    const DeckConfigsForUpdateData after = backend.getDeckConfigsForUpdate(seeded.deckId, &error);
+    QVERIFY2(error.isEmpty() && after.current() != nullptr, qPrintable(error));
+    QCOMPARE(after.current()->secondsToShowQuestion, 1.0f);
+    QCOMPARE(after.current()->secondsToShowAnswer, 1.0f);
+    QCOMPARE(after.current()->answerAction, static_cast<int>(DeckAnswerAnswerGood));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+    QVERIFY2(waitQa(card, QStringLiteral("E2EAUTOFRONT"), QStringLiteral("E2EAUTOBACK"), 30000),
+             qPrintable(m_failure));
+
+    // Control: auto-advance is off until Shift+A, so the question face stays
+    // up well past the configured one-second delay.
+    QTest::qWait(1800);
+    QVERIFY2(!visibleButtonWithText(&reviewer, QStringLiteral("(3)")),
+             "auto-revealed before Shift+A was pressed");
+
+    emit card->webMessageReceived(QStringLiteral(
+        R"({"type":"anki-review-shortcut","action":"toggle-auto-advance"})"));
+    // 1s reveal, then 1s Good: the only card is answered and the deck finishes.
+    QVERIFY2(waitQa(card, QStringLiteral("本次复习完成"), QString(), 30000),
+             qPrintable(QStringLiteral("auto-advance did not finish the card: %1").arg(m_failure)));
     backend.shutdown();
 }
 

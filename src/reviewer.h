@@ -70,6 +70,11 @@ private:
     void updateCounts(const QueuedCards &queued);
     void updateTimerLabel();
     void loadAudioPolicy();
+    /// B42: Shift+A 切换“自动前进”。开启后按当前牌组预设的
+    /// seconds_to_show_question/answer 与问题/答案动作自动翻面或评分。
+    void toggleAutoAdvance();
+    void scheduleAutoAdvance();
+    void onAutoAdvanceTimeout();
     void replayAudio();
     void playMarkedTag(bool answerSide, int index);
     void onAccelerator(int key);
@@ -137,6 +142,7 @@ private:
     QString m_todayString;
 
     QTimer m_timer;
+    QTimer m_autoTimer;
     QElapsedTimer m_questionTime;
     QElapsedTimer m_answerTime;
     addons::SpeedFocusPolicy m_speedFocus;
@@ -155,4 +161,10 @@ private:
     bool m_showingAnswer = false;
     bool m_autoplay = true;
     bool m_replayQuestionOnAnswer = true;
+    /// B42: auto-advance is off by default and only lives for this session.
+    bool m_autoAdvance = false;
+    float m_autoQuestionSeconds = 0;
+    float m_autoAnswerSeconds = 0;
+    int m_autoQuestionAction = 0; // deck_config QuestionAction, 0=show answer
+    int m_autoAnswerAction = 0;   // deck_config AnswerAction, 0=bury
 };

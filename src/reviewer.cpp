@@ -355,6 +355,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
     connect(m_audio, &AudioPlayer::finished, this, [this]() {
         m_audioHint->setText(m_audioError);
     });
+    m_autoTimer.setSingleShot(true);
+    connect(&m_autoTimer, &QTimer::timeout, this, &ReviewerView::onAutoAdvanceTimeout);
 
     m_card = new CardHost(this);
     connect(m_card, &CardHost::acceleratorKeyPressed, this, &ReviewerView::onAccelerator);
@@ -396,6 +398,8 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
                 showPreviousCardInfo();
             } else if (shortcut == QStringLiteral("edit-note")) {
                 editCurrentNote();
+            } else if (shortcut == QStringLiteral("toggle-auto-advance")) {
+                toggleAutoAdvance();
             }
             return;
         }
@@ -696,6 +700,7 @@ bool ReviewerView::fetchQueue()
 
 void ReviewerView::showQuestion()
 {
+    m_autoTimer.stop();
     m_questionAv = {};
     m_answerAv = {};
 
@@ -741,6 +746,7 @@ void ReviewerView::showQuestion()
     m_answerTime.invalidate();
     m_timer.start();
     updateTimerLabel();
+    scheduleAutoAdvance();
 }
 
 void ReviewerView::showAnswer()
@@ -775,6 +781,7 @@ void ReviewerView::showAnswer()
         m_ease[rating]->setVisible(true);
     }
     if (m_skip) m_skip->setVisible(true);
+    scheduleAutoAdvance();
 }
 
 void ReviewerView::answer(int rating)
@@ -782,6 +789,7 @@ void ReviewerView::answer(int rating)
     if (!m_showingAnswer || rating < 0 || rating > 3) {
         return;
     }
+    m_autoTimer.stop();
     m_showingAnswer = false;
     m_timer.stop();
 
@@ -813,6 +821,7 @@ void ReviewerView::skipCurrent()
     // 只动本轮内存状态：绝不调用 backend->answerCard，因此 due / interval /
     // ease / 撤销历史全部不变。退出复习后下一次 reload 会重新取到这张卡。
     m_skippedCardIds.insert(m_current.cardId);
+    m_autoTimer.stop();
     m_showingAnswer = false;
     m_timer.stop();
     m_audio->stop();
@@ -823,6 +832,7 @@ void ReviewerView::skipCurrent()
 
 void ReviewerView::showCongrats()
 {
+    m_autoTimer.stop();
     m_audio->stop();
     m_showAnswerRow->setVisible(false);
     m_ratingRow->setVisible(false);
@@ -1016,6 +1026,71 @@ void ReviewerView::loadAudioPolicy()
     if (const DeckConfigEntry *current = configs.current()) {
         m_autoplay = !current->disableAutoplay;
         m_replayQuestionOnAnswer = !current->skipQuestionWhenReplayingAnswer;
+        m_autoQuestionSeconds = current->secondsToShowQuestion;
+        m_autoAnswerSeconds = current->secondsToShowAnswer;
+        m_autoQuestionAction = current->questionAction;
+        m_autoAnswerAction = current->answerAction;
+    }
+}
+
+void ReviewerView::toggleAutoAdvance()
+{
+    m_autoAdvance = !m_autoAdvance;
+    if (!m_autoAdvance) {
+        m_autoTimer.stop();
+        m_audioHint->setText(QStringLiteral("自动前进：已关闭"));
+        return;
+    }
+    const float seconds = m_showingAnswer ? m_autoAnswerSeconds : m_autoQuestionSeconds;
+    m_audioHint->setText(seconds > 0
+        ? QStringLiteral("自动前进：已开启")
+        : QStringLiteral("自动前进：已开启（当前预设未设置延迟）"));
+    scheduleAutoAdvance();
+}
+
+void ReviewerView::scheduleAutoAdvance()
+{
+    m_autoTimer.stop();
+    if (!m_autoAdvance || !m_questionTime.isValid()) {
+        return;
+    }
+    const float seconds = m_showingAnswer ? m_autoAnswerSeconds : m_autoQuestionSeconds;
+    if (seconds <= 0) {
+        return;
+    }
+    m_autoTimer.start(static_cast<int>(seconds * 1000.0f));
+}
+
+void ReviewerView::onAutoAdvanceTimeout()
+{
+    if (!m_autoAdvance) {
+        return;
+    }
+    if (!m_showingAnswer) {
+        if (m_autoQuestionAction == DeckQuestionShowReminder) {
+            m_audioHint->setText(QStringLiteral("自动前进：提醒动作，保留当前卡片"));
+            return;
+        }
+        showAnswer();
+        return;
+    }
+    switch (m_autoAnswerAction) {
+    case DeckAnswerAnswerAgain:
+        answer(0);
+        break;
+    case DeckAnswerAnswerGood:
+        answer(2);
+        break;
+    case DeckAnswerAnswerHard:
+        answer(1);
+        break;
+    case DeckAnswerBuryCard:
+        buryCurrent();
+        break;
+    case DeckAnswerShowReminder:
+    default:
+        m_audioHint->setText(QStringLiteral("自动前进：提醒动作，保留当前卡片"));
+        break;
     }
 }
 

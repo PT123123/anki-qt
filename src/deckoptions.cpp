@@ -259,6 +259,34 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                                 return {};
                             }
                             entry.skipQuestionWhenReplayingAnswer = *value != 0;
+                        } else if (field->first == 36 && field->second == 0) {
+                            const auto value = bodyReader.readVarint();
+                            if (!value) {
+                                fail(error, bodyReader.error());
+                                return {};
+                            }
+                            entry.questionAction = static_cast<int>(*value);
+                        } else if (field->first == 41 && field->second == 5) {
+                            const auto bytes = bodyReader.readFixedBytes(4);
+                            if (!bytes) {
+                                fail(error, bodyReader.error());
+                                return {};
+                            }
+                            entry.secondsToShowQuestion = readFixed32(bytes->constData());
+                        } else if (field->first == 42 && field->second == 5) {
+                            const auto bytes = bodyReader.readFixedBytes(4);
+                            if (!bytes) {
+                                fail(error, bodyReader.error());
+                                return {};
+                            }
+                            entry.secondsToShowAnswer = readFixed32(bytes->constData());
+                        } else if (field->first == 43 && field->second == 0) {
+                            const auto value = bodyReader.readVarint();
+                            if (!value) {
+                                fail(error, bodyReader.error());
+                                return {};
+                            }
+                            entry.answerAction = static_cast<int>(*value);
                         } else if (!bodyReader.skip(field->second)) {
                             fail(error, bodyReader.error());
                             return {};

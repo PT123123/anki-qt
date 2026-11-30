@@ -25,7 +25,8 @@ QString reviewShortcutScript()
     'o': 'deck-options',
     'O': 'deck-options',
     'e': 'edit-note',
-    'E': 'edit-note'
+    'E': 'edit-note',
+    'A': 'toggle-auto-advance'
   };
   function editing(target) {
     if (!target) {
@@ -126,6 +127,7 @@ bool decodeReviewShortcutMessage(const QString &json, QString *action)
         QStringLiteral("delete-note"),
         QStringLiteral("previous-card-info"),
         QStringLiteral("edit-note"),
+        QStringLiteral("toggle-auto-advance"),
     };
     if (!known.contains(name)) {
         return false;

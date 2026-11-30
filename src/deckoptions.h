@@ -31,6 +31,28 @@ struct DeckConfigEntry
     // proto3 defaults (false) mean autoplay on and replay-question on.
     bool disableAutoplay = false;
     bool skipQuestionWhenReplayingAnswer = false;
+    // Auto-advance / secondary timer. Seconds 0 (proto3 default) means the
+    // face is never advanced automatically. questionAction: 0=show answer,
+    // 1=show reminder. answerAction: 0=bury, 1=again, 2=good, 3=hard,
+    // 4=show reminder.
+    float secondsToShowQuestion = 0;
+    float secondsToShowAnswer = 0;
+    int questionAction = 0;
+    int answerAction = 0;
+};
+
+/// Config.QuestionAction / Config.AnswerAction enum values, mirrored so the
+/// reviewer can switch on names instead of magic numbers.
+enum DeckQuestionAction {
+    DeckQuestionShowAnswer = 0,
+    DeckQuestionShowReminder = 1,
+};
+enum DeckAnswerAction {
+    DeckAnswerBuryCard = 0,
+    DeckAnswerAnswerAgain = 1,
+    DeckAnswerAnswerGood = 2,
+    DeckAnswerAnswerHard = 3,
+    DeckAnswerShowReminder = 4,
 };
 
 struct DeckConfigsForUpdateData

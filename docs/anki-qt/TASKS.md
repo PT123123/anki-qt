@@ -34,6 +34,15 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B42「Shift+A 自动前进」。
+  ① `deck_config` 增加解码 seconds_to_show_question(41)/seconds_to_show_answer(42)/
+  question_action(36)/answer_action(43)；`Shift+A`（页面映射 `'A'`）切换本轮自动前进。
+  ② 开启后按预设延迟自动翻面；答案面按预设动作（埋卡/Again/Good/Hard/提醒），
+  提醒动作保留当前卡并在提示栏说明；关闭或答题/跳过时定时器立即停。
+  ③ 门：`reviewshortcut` 增 `toggle-auto-advance`；`window_e2e` 增 1 槽
+  （写入 1s/1s/Good 预设 → 未按 Shift+A 不前进 → 按后自动翻面并评分完成），
+  全量 CTest 24/24 全绿。
+
 - **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B41「E 编辑当前笔记」。
   ① 新增 `EditNoteDialog`：按笔记类型显示字段名，把字段 HTML 转成纯文本编辑，
   保存走 `notes.update_notes`（沿用加载到的 mtime/tags），保留撤销记录。
@@ -1146,6 +1155,18 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 完成标准：`reviewactions` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`reviewactions` 门 **8/8**（真 dll 一次性集合：标记读写、`marked` 标签大小写与
   子串边界、笔记级埋藏 → 队列 -2、暂停/恢复整条笔记所有卡、非法笔记报错不静默）。
+
+#### B42 · 复习器 Shift+A 自动前进（2026-11-30）
+- 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
+- 设计：按当前牌组预设的 `seconds_to_show_question` / `seconds_to_show_answer` 与
+  `question_action` / `answer_action` 自动翻面或评分；默认关闭，`Shift+A` 仅在本轮复习生效。
+  动作映射：0 埋卡、1 Again、2 Good、3 Hard、4 提醒（保留当前卡），问题面 1 = 提醒。
+- 独占文件：无
+- 共享文件（已登记）：`src/deckoptions.{h,cpp}`（四个字段解码 + 动作枚举）、
+  `src/reviewer.{h,cpp}`（定时器 + 切换 + 超时动作 + 分发）、`src/reviewshortcut.cpp`
+  （`'A'` 与白名单）、`tests/tst_reviewshortcut.cpp`、`tests/tst_window_e2e.cpp`
+- 完成标准：`reviewshortcut` 与 `window_e2e` 门绿 + 全量重链通过。
+- 实测（2026-11-30）：`window_e2e` 全槽通过；全量 CTest 24/24。
 
 #### B41 · 复习器 E 编辑当前笔记（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）

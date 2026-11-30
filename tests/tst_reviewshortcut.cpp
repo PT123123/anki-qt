@@ -39,6 +39,7 @@ void TestReviewShortcut::decodesEachShortcutAction()
         {QStringLiteral("Ctrl+Delete"), QStringLiteral("delete-note")},
         {QStringLiteral("Ctrl+Alt+I"), QStringLiteral("previous-card-info")},
         {QStringLiteral("E"), QStringLiteral("edit-note")},
+        {QStringLiteral("Shift+A"), QStringLiteral("toggle-auto-advance")},
     };
     for (const auto &pair : cases) {
         const QString json = QStringLiteral(
@@ -123,6 +124,8 @@ void TestReviewShortcut::scriptMapsAudioTransportAndCardInfo()
     // E 编辑当前笔记。
     QVERIFY(script.contains(QStringLiteral("'e': 'edit-note'")));
     QVERIFY(script.contains(QStringLiteral("'E': 'edit-note'")));
+    // Shift+A 切换自动前进（预设驱动的翻面/评分）。
+    QVERIFY(script.contains(QStringLiteral("'A': 'toggle-auto-advance'")));
     // 这些键同样必须在输入控件里让位给 type-answer。
     QVERIFY(script.contains(QStringLiteral("isContentEditable")));
 }
