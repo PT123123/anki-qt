@@ -82,6 +82,8 @@ pub const SCHED_SCHEDULE_CARDS_AS_NEW_DEFAULTS: u32 = 18;
 pub const SCHED_SET_DUE_DATE: u32 = 19;
 pub const SCHED_GRADE_NOW: u32 = 20;
 pub const SCHED_SORT_CARDS: u32 = 21;
+pub const SCHED_CUSTOM_STUDY: u32 = 27;
+pub const SCHED_CUSTOM_STUDY_DEFAULTS: u32 = 28;
 pub const SCHED_REPOSITION_DEFAULTS: u32 = 29;
 
 /// anki.cards.BackendCardsService

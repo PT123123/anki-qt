@@ -49,6 +49,10 @@ public:
     bool unburyDeck(qint64 deckId, QString *error);
     qint64 rebuildFilteredDeck(qint64 deckId, QString *error);
     bool emptyFilteredDeck(qint64 deckId, QString *error);
+    /// B56 · 自定义学习。额度模式延长当前牌组今日上限；其余模式创建/复用
+    /// 「自定义学习进程」筛选牌组。Defaults 给出可增加量与常用标签。
+    bool customStudy(const CustomStudyRequestData &request, QString *error);
+    CustomStudyDefaults customStudyDefaults(qint64 deckId, QString *error);
     /// Exports one deck (with its children) as .apkg; returns the note count.
     qint64 exportDeckApkg(const QString &outPath, qint64 deckId, QString *error);
 

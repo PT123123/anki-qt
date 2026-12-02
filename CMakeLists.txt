@@ -77,7 +77,7 @@ target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
     "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp src/addon_tools.cpp src/corner_review.cpp src/notetypes.cpp src/icons.qrc ${ANKI_APP_RESOURCE})
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp src/addon_tools.cpp src/corner_review.cpp src/notetypes.cpp src/customstudy.cpp src/icons.qrc ${ANKI_APP_RESOURCE})
 target_link_libraries(anki-qt PRIVATE anki_core anki_lantransport Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 
@@ -499,4 +499,15 @@ target_compile_definitions(tst_typeanswer PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_C
 anki_test(typeanswer tst_typeanswer)
 set_tests_properties(typeanswer PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/typeanswer-collection"
+)
+
+# B56 · custom study: request/defaults wire round trip, then the real dll must
+# extend today's limits and create a filtered deck. Also renders the dialog once
+# offscreen so a broken layout fails the gate instead of shipping.
+add_executable(tst_customstudy tests/tst_customstudy.cpp src/customstudy.cpp)
+target_link_libraries(tst_customstudy PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_customstudy PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(customstudy tst_customstudy)
+set_tests_properties(customstudy PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/customstudy-collection"
 )

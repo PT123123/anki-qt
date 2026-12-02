@@ -79,6 +79,8 @@ inline constexpr uint32_t kSchedulerScheduleCardsAsNewDefaults = 18;
 inline constexpr uint32_t kSchedulerSetDueDate = 19;
 inline constexpr uint32_t kSchedulerGradeNow = 20;
 inline constexpr uint32_t kSchedulerSortCards = 21;
+inline constexpr uint32_t kSchedulerCustomStudy = 27;
+inline constexpr uint32_t kSchedulerCustomStudyDefaults = 28;
 inline constexpr uint32_t kSchedulerRepositionDefaults = 29;
 
 inline constexpr uint32_t kServiceCards = 5;

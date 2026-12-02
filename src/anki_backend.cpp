@@ -212,6 +212,23 @@ bool AnkiBackend::emptyFilteredDeck(qint64 deckId, QString *error)
                error);
 }
 
+bool AnkiBackend::customStudy(const CustomStudyRequestData &request, QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerCustomStudy,
+               ankodec::encodeCustomStudyRequest(request), &ignored, error);
+}
+
+CustomStudyDefaults AnkiBackend::customStudyDefaults(qint64 deckId, QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerCustomStudyDefaults,
+             ankodec::encodeDeckId(deckId), &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeCustomStudyDefaults(reply, error);
+}
+
 qint64 AnkiBackend::exportDeckApkg(const QString &outPath, qint64 deckId, QString *error)
 {
     const QByteArray request =

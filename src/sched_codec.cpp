@@ -1,6 +1,7 @@
 #include "sched_codec.h"
 #include "proto_wire.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace ankodec {
@@ -205,6 +206,120 @@ QByteArray encodeGetQueuedCards(uint32_t fetchLimit, bool intradayLearningOnly)
     ankiwire::appendInt64(out, 1, static_cast<qint64>(fetchLimit));
     ankiwire::appendBool(out, 2, intradayLearningOnly);
     return out;
+}
+
+QByteArray encodeCustomStudyRequest(const CustomStudyRequestData &request)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, request.deckId);
+    const qint64 amount = std::max<qint64>(0, request.amount);
+    switch (request.mode) {
+    case CustomStudyRequestData::Mode::NewLimitDelta:
+        ankiwire::appendInt64(out, 2, amount);
+        break;
+    case CustomStudyRequestData::Mode::ReviewLimitDelta:
+        ankiwire::appendInt64(out, 3, amount);
+        break;
+    case CustomStudyRequestData::Mode::ForgotDays:
+        ankiwire::appendInt64(out, 4, amount);
+        break;
+    case CustomStudyRequestData::Mode::ReviewAheadDays:
+        ankiwire::appendInt64(out, 5, amount);
+        break;
+    case CustomStudyRequestData::Mode::PreviewDays:
+        ankiwire::appendInt64(out, 6, amount);
+        break;
+    case CustomStudyRequestData::Mode::Cram: {
+        QByteArray cram;
+        ankiwire::appendInt64(cram, 1, request.cramKind);
+        ankiwire::appendInt64(cram, 2, amount);
+        for (const QString &tag : request.includeTags) {
+            ankiwire::appendString(cram, 3, tag);
+        }
+        for (const QString &tag : request.excludeTags) {
+            ankiwire::appendString(cram, 4, tag);
+        }
+        ankiwire::appendMessage(out, 7, cram);
+        break;
+    }
+    }
+    return out;
+}
+
+CustomStudyDefaults decodeCustomStudyDefaults(const QByteArray &reply, QString *error)
+{
+    CustomStudyDefaults defaults;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            if (error) {
+                *error = reader.error();
+            }
+            return {};
+        }
+        switch (tag->first) {
+        case 1: {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                break;
+            }
+            CustomStudyDefaults::Tag entry;
+            ankiwire::Reader tagReader(*body);
+            while (!tagReader.atEnd()) {
+                const auto inner = tagReader.nextTag();
+                if (!inner) {
+                    break;
+                }
+                if (inner->first == 1 && inner->second == 2) {
+                    const auto name = tagReader.readLengthDelimited();
+                    if (name) {
+                        entry.name = QString::fromUtf8(*name);
+                    }
+                } else if (inner->first == 2 && inner->second == 0) {
+                    const auto value = tagReader.readVarint();
+                    entry.include = value && *value != 0;
+                } else if (inner->first == 3 && inner->second == 0) {
+                    const auto value = tagReader.readVarint();
+                    entry.exclude = value && *value != 0;
+                } else if (!tagReader.skip(inner->second)) {
+                    break;
+                }
+            }
+            defaults.tags.push_back(entry);
+            break;
+        }
+        case 2:
+        case 3:
+        case 4:
+        case 5:
+        case 6:
+        case 7: {
+            const auto value = reader.readVarint();
+            if (!value) {
+                break;
+            }
+            switch (tag->first) {
+            case 2: defaults.extendNew = static_cast<uint32_t>(*value); break;
+            case 3: defaults.extendReview = static_cast<uint32_t>(*value); break;
+            case 4: defaults.availableNew = static_cast<uint32_t>(*value); break;
+            case 5: defaults.availableReview = static_cast<uint32_t>(*value); break;
+            case 6: defaults.availableNewInChildren = static_cast<uint32_t>(*value); break;
+            case 7: defaults.availableReviewInChildren = static_cast<uint32_t>(*value); break;
+            }
+            break;
+        }
+        default:
+            if (!reader.skip(tag->second)) {
+                if (error) {
+                    *error = reader.error();
+                }
+                return {};
+            }
+            break;
+        }
+    }
+    return defaults;
 }
 
 QByteArray encodeSetCurrentDeck(qint64 deckId)

@@ -288,6 +288,47 @@ struct NoteTemplate
     QStringList tags;
 };
 
+/// B56 · 自定义学习（scheduler 13/27）。一个请求只带一个 oneof 分支；宽限模式
+/// 直接延长当前牌组的今日额度（不新建牌组），其余模式创建/复用「自定义学习
+/// 进程」筛选牌组。
+struct CustomStudyRequestData
+{
+    enum class Mode {
+        NewLimitDelta,    // new_limit_delta = 2
+        ReviewLimitDelta, // review_limit_delta = 3
+        ForgotDays,       // forgot_days = 4
+        ReviewAheadDays,  // review_ahead_days = 5
+        PreviewDays,      // preview_days = 6
+        Cram,             // cram = 7
+    };
+    qint64 deckId = 0;
+    Mode mode = Mode::NewLimitDelta;
+    /// limits: 增加张数；days 模式：天数；cram：卡片上限。
+    int amount = 0;
+    /// cram.kind: 0 到期 / 1 新卡 / 2 复习 / 3 全部。
+    int cramKind = 0;
+    QStringList includeTags;
+    QStringList excludeTags;
+};
+
+/// anki.scheduler.CustomStudyDefaultsResponse
+struct CustomStudyDefaults
+{
+    struct Tag
+    {
+        QString name;
+        bool include = false;
+        bool exclude = false;
+    };
+    QVector<Tag> tags;
+    uint32_t extendNew = 0;
+    uint32_t extendReview = 0;
+    uint32_t availableNew = 0;
+    uint32_t availableReview = 0;
+    uint32_t availableNewInChildren = 0;
+    uint32_t availableReviewInChildren = 0;
+};
+
 namespace ankodec {
 
 QByteArray encodeEmpty();
@@ -300,6 +341,10 @@ NoteTemplate decodeNoteTemplate(const QByteArray &reply, QString *error);
 
 // anki.scheduler.GetQueuedCardsRequest { uint32 fetch_limit = 1; bool intraday_learning_only = 2; }
 QByteArray encodeGetQueuedCards(uint32_t fetchLimit, bool intradayLearningOnly);
+
+QByteArray encodeCustomStudyRequest(const CustomStudyRequestData &request);
+CustomStudyDefaults decodeCustomStudyDefaults(const QByteArray &reply, QString *error);
+
 
 // anki.decks.DeckId { int64 did = 1; }
 QByteArray encodeSetCurrentDeck(qint64 deckId);

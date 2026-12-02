@@ -159,6 +159,11 @@ check-searchbuilder:
 check-typeanswer:
     {{devshell}} ctest --test-dir {{BUILD}} -R "^typeanswer$" --output-on-failure
 
+# Gate for custom study (B56): request/defaults wire round trip, real dll limit
+# extension + filtered-deck creation, and one offscreen dialog render.
+check-customstudy:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^customstudy$" --output-on-failure
+
 # Gate for the AnkiConnect local API (B15): real backend + real socket round-trips
 # over the JSON protocol (action subset, malformed input, legacy-version refusal).
 check-ankiconnect:

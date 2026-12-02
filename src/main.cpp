@@ -32,6 +32,7 @@
 #include "lansync_ui.h"
 #include "browser.h"
 #include "corner_review.h"
+#include "customstudy.h"
 #include "deckoptions.h"
 #include "editor.h"
 #include "notetypes.h"
@@ -291,6 +292,10 @@ public:
         m_startReview = new QPushButton(QStringLiteral("开始复习"), detailPanel);
         m_startReview->setObjectName(QStringLiteral("primary"));
         m_startReview->setCursor(Qt::PointingHandCursor);
+        m_customStudy = new QPushButton(QStringLiteral("自定义学习…"), detailPanel);
+        m_customStudy->setObjectName(QStringLiteral("secondary"));
+        m_customStudy->setCursor(Qt::PointingHandCursor);
+        m_customStudy->setToolTip(QStringLiteral("临时加量、复习遗忘卡、提前复习或按标签突击"));
         m_addNote = new QPushButton(QStringLiteral("添加卡片"), detailPanel);
         m_addNote->setObjectName(QStringLiteral("secondary"));
         m_addNote->setCursor(Qt::PointingHandCursor);
@@ -318,6 +323,7 @@ public:
         m_delete->setObjectName(QStringLiteral("danger"));
         m_delete->setCursor(Qt::PointingHandCursor);
         actions->addWidget(m_startReview);
+        actions->addWidget(m_customStudy);
         actions->addWidget(m_addNote);
         actions->addWidget(m_browse);
         actions->addWidget(m_deckOptions);
@@ -358,6 +364,8 @@ public:
             }
         });
         connect(m_startReview, &QPushButton::clicked, this, &MainWindow::startSelectedDeck);
+        connect(m_customStudy, &QPushButton::clicked, this,
+                [this]() { openCustomStudyFor(m_decks->currentItem()); });
         connect(m_deckOptions, &QPushButton::clicked, this, &MainWindow::showDeckOptions);
         connect(m_notetypes, &QPushButton::clicked, this, [this]() {
             NotetypeManagerDialog dialog(m_backend, this);
@@ -547,6 +555,7 @@ private:
         m_countReview->setText(countsKnown ? QString::number(queued.reviewCount) : QStringLiteral("—"));
 
         m_startReview->setEnabled(hasDeck);
+        m_customStudy->setEnabled(hasDeck);
         m_addNote->setEnabled(hasDeck);
         m_browse->setEnabled(hasDeck);
         m_deckOptions->setEnabled(hasDeck);
@@ -609,6 +618,40 @@ private:
         startDeck(m_decks->currentItem());
     }
 
+    /// B56 · 自定义学习。额度模式只刷新计数；筛选牌组模式创建后直接进入学习。
+    void openCustomStudyFor(QListWidgetItem *item)
+    {
+        if (!item) {
+            return;
+        }
+        const qint64 deckId = item->data(Qt::UserRole).toLongLong();
+        QString error;
+        if (m_backend->deckIsFiltered(deckId, &error)) {
+            QMessageBox::information(
+                this, QStringLiteral("自定义学习"),
+                QStringLiteral("自定义学习只能在普通牌组上使用。\n"
+                               "筛选牌组请在右键菜单里重建或清空。"));
+            return;
+        }
+        CustomStudyDialog dialog(m_backend, deckId, item->text(), this);
+        if (dialog.exec() != QDialog::Accepted) {
+            return;
+        }
+        refresh();
+        const qint64 created = dialog.createdDeckId();
+        if (created <= 0) {
+            statusBar()->showMessage(QStringLiteral("已调整今日学习额度"), 4000);
+            return;
+        }
+        for (int row = 0; row < m_decks->count(); ++row) {
+            if (m_decks->item(row)->data(Qt::UserRole).toLongLong() == created) {
+                m_decks->setCurrentRow(row);
+                startDeck(m_decks->item(row));
+                break;
+            }
+        }
+    }
+
     void showDeckOptions()
     {
         QListWidgetItem *item = m_decks->currentItem();
@@ -656,6 +699,10 @@ private:
 
         QMenu menu(this);
         QAction *studyAction = menu.addAction(QStringLiteral("开始复习"));
+        QAction *customAction = nullptr;
+        if (!filtered) {
+            customAction = menu.addAction(QStringLiteral("自定义学习…"));
+        }
         menu.addSeparator();
         QAction *renameAction = menu.addAction(QStringLiteral("重命名牌组…"));
         QAction *moveAction = menu.addAction(QStringLiteral("移动到…"));
@@ -674,6 +721,8 @@ private:
         QAction *chosen = menu.exec(m_decks->viewport()->mapToGlobal(pos));
         if (chosen == studyAction) {
             startDeck(item);
+        } else if (chosen == customAction) {
+            openCustomStudyFor(item);
         } else if (chosen == renameAction) {
             renameDeck(item);
         } else if (chosen == moveAction) {
@@ -1074,6 +1123,7 @@ private:
     QPushButton *m_tools = nullptr;
     QPushButton *m_settings = nullptr;
     QPushButton *m_startReview = nullptr;
+    QPushButton *m_customStudy = nullptr;
     QPushButton *m_deckOptions = nullptr;
     QPushButton *m_notetypes = nullptr;
     QPushButton *m_stats = nullptr;

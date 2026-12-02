@@ -34,6 +34,17 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 迁移 gpui 的「自定义学习」并加强为六种模式（B56）。
+  ① `src/customstudy.{h,cpp}`：左侧模式导航 + 右侧自适应面板（深/浅色同源 QSS，圆角卡片、
+  主按钮强调色），额度页显示「今日还可增加 X 张 / 已额外增加 Y 张」。
+  ② 协议：`scheduler` 13/27 `custom_study`、13/28 `custom_study_defaults`；请求 oneof
+  （新卡/复习额度、遗忘天数、提前天数、预览天数），以及 7 号 cram 子消息（kind / card_limit /
+  include / exclude）。cram 是本移植相对 gpui 的增量。
+  ③ 额度模式只延长当前牌组今日上限；其余模式创建/复用「自定义学习进程」筛选牌组，
+  对话框记住新筛选牌组 id，主窗口刷新后直接进入学习。
+  ④ 入口：牌组详情「自定义学习…」按钮 + 牌组右键菜单；筛选牌组上禁用并提示。
+  门：新 CTest `customstudy` 4 条（六种请求编码、defaults 解码、真 dll 延长额度并建筛选牌组、
+  对话框六页离屏渲染 + 额度提交）；深色截图人工核对布局。
 - **2026-12-03:** 继续对齐 gpui 的复习输入交互，补 B55「输入答案 / 挖空点按揭示 /
   Ctrl+0–7 旗帜」。
   ① `typeanswer`（新模块）：解析 rslib 留下的 `[[type:…]]`（普通 / `cloze:` / `nc:`），
@@ -1466,6 +1477,25 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
+
+#### B56 · 自定义学习（六种模式，2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui `run_custom_study` 并扩展。对话框左侧六个模式，右侧随模式切换：
+  增加今日新卡 / 增加今日复习（只延长当前牌组今日上限，展示可增加与已增加数量）；
+  复习最近遗忘 / 提前复习 / 预览新卡 / 按标签突击（创建或复用「自定义学习进程」筛选牌组）。
+  按标签突击可限定到期 / 新卡 / 复习 / 全部，并填写包含 / 排除标签（空格分隔）。
+  创建成功后主窗口刷新牌组列表并直接进入该筛选牌组；在筛选牌组上入口会提示不可用。
+- 独占文件：`src/customstudy.{h,cpp}`（新）、`tests/tst_customstudy.cpp`（新门）
+- 共享文件（已登记）：`src/api.h` + `backend/src/api.rs`（13/27、13/28）、
+  `src/sched_codec.{h,cpp}`（request 编码 + defaults 解码）、
+  `src/anki_backend.{h,cpp}`（`customStudy` / `customStudyDefaults`）、
+  `src/main.cpp`（按钮/右键入口 + 创建后进入筛选牌组）、`CMakeLists.txt`、
+  `justfile`（`check-customstudy`）
+- 视觉：面板/导航/QSpinBox 箭头都有独立 QSS；深色截图核对（`out/snaps/customstudy-dialog*.png`）。
+  注意成员函数 `QWidget::styleSheet()` 会遮蔽同名自由函数，样式构造函数需换名调用。
+- 实测（2026-12-03）：`customstudy` 4/4——六种请求线格式（含 cram 子消息与重复标签）、
+  defaults 解码、真 dll 上额度追加（`extendNew == 5`）与 cram 建出「自定义学习进程」筛选牌组、
+  六页离屏渲染与额度提交；全量 `just verify` 通过。
 
 #### B42 · 复习器 Shift+A 自动前进（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）
