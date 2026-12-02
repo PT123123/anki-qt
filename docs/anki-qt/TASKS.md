@@ -44,8 +44,12 @@
   ③ 修复页面→宿主消息的真实缺陷：`JSON.stringify` 后 `postMessage` 会被 WebView2 再包一层
   字符串，宿主的对象解码器全部拒收（B33 符号键实际也受影响）；改为直接 post 对象。
   ④ Ctrl+0–7 由 `CardHost` 的 AcceleratorKeyPressed 桥认领（0 清除），与 gpui 一致。
-  门：新 CTest `typeanswer` 6 条用例；`window_e2e` 增 2 槽（输入答案+旗帜、挖空点按）；
-  `reviewshortcut` 增脚本回归；`api_index` 通过。
+  ⑤ 加固：Enter 在输入法组词（`isComposing` / keyCode 229）时不提交；Escape 让输入框失焦，
+  把快捷键交回壳层；输入框聚焦期间暂停自动前进，失焦再恢复；小键盘 Ctrl+0–7 与主键盘等价
+  （抽成 `flagShortcutForKey` 纯函数便于测试）；新增填空输入答案端到端槽（只含 c2 的笔记，
+  验证按 `ord+1` 取期望值）。
+  门：新 CTest `typeanswer` 7 条用例；`window_e2e` 增 3 槽（输入答案+旗帜、挖空点按、
+  填空输入答案）；`reviewshortcut` 增脚本回归；`api_index` 通过。
 
 - **2026-12-01:** 继续对齐 gpui 的笔记类型管理，补 B54「模板与笔记类型管理」。
   ① `notetypes`（服务 23）编码器/解码器：完整 `Notetype`（字段/模板/配置/未知 `other`
@@ -1454,10 +1458,13 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
 - 关键点：`provided` 为空是合法输入（用户什么都没打），线编码必须显式写 field 2，
   不能按 proto3 空字符串省略；`postMessage(JSON.stringify(obj))` 到宿主的
   `get_WebMessageAsJson` 是带引号的 JSON 字符串，宿主对象解码器会拒收——直接 post 对象。
+  Enter 在输入法组词（`isComposing` / 229）时属于确认候选，不能提交答案；Escape 先让输入框
+  失焦把快捷键交回壳层，再按一次才退出复习；聚焦期间自动前进暂停，避免打字时卡片翻面。
 - 完成标准：`typeanswer` / `reviewshortcut` / `api_index` / `window_e2e` 绿 + 全量重链通过。
-- 实测（2026-12-03）：`typeanswer` 6/6（标记解析、正/背替换、`hr id=answer` 规则、消息契约、
-  空 expected 线格式；真 dll 的 `compare_answer` diff、挖空提取）；`window_e2e` 两条新槽
-  （输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5；挖空 `[...]` 点按显示文本）；
+- 实测（2026-12-03）：`typeanswer` 7/7（标记解析、正/背替换、`hr id=answer` 规则、消息契约、
+  输入法/Escape 脚本守卫、小键盘旗帜映射、空 expected 线格式；真 dll 的 `compare_answer` diff、
+  挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
+  Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
 
 #### B42 · 复习器 Shift+A 自动前进（2026-11-30）

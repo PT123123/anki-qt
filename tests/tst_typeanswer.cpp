@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 
 #include "anki_backend.h"
+#include "card_host.h"
 #include "proto_wire.h"
 #include "sched_codec.h"
 #include "typeanswer.h"
@@ -103,6 +104,7 @@ class TestTypeAnswer : public QObject
 private slots:
     void markerParsingAndMessageContract();
     void questionAndAnswerSubstitution();
+    void flagShortcutKeysAndScriptGuards();
     void wireEncodesCompareAndCloze();
     void backendComparesAnswerAndExtractsCloze();
 };
@@ -191,6 +193,37 @@ void TestTypeAnswer::questionAndAnswerSubstitution()
     const QString frontSideOnly = QStringLiteral("front<hr id=answer>back");
     QCOMPARE(typeAnswerAnswerHtml(frontSideOnly, comparison, QStringLiteral("Arial"), 20),
              frontSideOnly);
+}
+
+void TestTypeAnswer::flagShortcutKeysAndScriptGuards()
+{
+    // Ctrl+digit sets a flag; 0 clears it. The numpad must behave like the
+    // main row — the bridge is the only place that can see those key codes.
+    for (int digit = 0; digit <= 7; ++digit) {
+        QCOMPARE(flagShortcutForKey('0' + digit, true, false, false), digit);
+        QCOMPARE(flagShortcutForKey(0x60 + digit, true, false, false), digit);
+    }
+    QCOMPARE(flagShortcutForKey('8', true, false, false), -1);
+    QCOMPARE(flagShortcutForKey('1', false, false, false), -1);
+    // Ctrl+Shift+digit is browser zoom; Ctrl+Alt+digit belongs to the shell.
+    QCOMPARE(flagShortcutForKey('1', true, false, true), -1);
+    QCOMPARE(flagShortcutForKey('1', true, true, false), -1);
+    QCOMPARE(flagShortcutForKey(0x74, true, false, false), -1); // F5
+
+    const QString script = typeAnswerScript();
+    // IME: Enter that confirms a candidate (isComposing / legacy keyCode 229)
+    // must not be treated as "submit the answer".
+    QVERIFY(script.contains(QStringLiteral("isComposing")));
+    QVERIFY(script.contains(QStringLiteral("229")));
+    // Escape blurs the field so focusout re-enables the shell shortcuts.
+    QVERIFY(script.contains(QStringLiteral("Escape")));
+    QVERIFY(script.contains(QStringLiteral("blur")));
+
+    // Every marker on the face is replaced, not only the first occurrence.
+    const QString twice = typeAnswerQuestionHtml(
+        QStringLiteral("[[type:Front]] and [[type:Front]]"), QString(), 0);
+    QVERIFY(!twice.contains(QStringLiteral("[[type:")));
+    QCOMPARE(twice.count(QStringLiteral("id=\"typeans\"")), 2);
 }
 
 void TestTypeAnswer::wireEncodesCompareAndCloze()

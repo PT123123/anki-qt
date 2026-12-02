@@ -34,6 +34,22 @@ QString hresultMessage(HRESULT hr)
 
 } // namespace
 
+int flagShortcutForKey(int virtualKey, bool ctrl, bool alt, bool shift)
+{
+    // Ctrl+Shift+digit is browser zoom and Ctrl+Alt+digit belongs to the
+    // shell's own menus; only a bare Ctrl chord sets/clears a flag.
+    if (!ctrl || alt || shift) {
+        return -1;
+    }
+    if (virtualKey >= '0' && virtualKey <= '7') {
+        return virtualKey - '0';
+    }
+    if (virtualKey >= VK_NUMPAD0 && virtualKey <= VK_NUMPAD7) {
+        return virtualKey - VK_NUMPAD0;
+    }
+    return -1;
+}
+
 struct CardHost::Private
 {
     ComPtr<ICoreWebView2Controller> controller;
@@ -167,15 +183,16 @@ void CardHost::registerAcceleratorBridge()
                 // Shell study shortcuts, claimed before the web content acts on
                 // them: 1–4 (main row + numpad), space, return, escape, r / F5
                 // (replay audio), Ctrl+Z (plain z keeps reaching the web page
-                // for typing), and Ctrl+0–7 for card flags. Shifted digits are
+                // for typing), and Ctrl+0–7 / Ctrl+numpad 0–7 for card flags. Shifted digits are
                 // left to the page: they carry the gpui symbol shortcuts
                 // (! @ * ...), not ratings.
                 const bool ctrl = (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                 const bool alt = (::GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
                 const bool shift = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                if (ctrl && !alt && !shift && key >= '0' && key <= '7') {
+                const int flag = flagShortcutForKey(static_cast<int>(key), ctrl, alt, shift);
+                if (flag >= 0) {
                     args->put_Handled(TRUE);
-                    emit flagShortcutPressed(static_cast<int>(key - '0'));
+                    emit flagShortcutPressed(flag);
                     return S_OK;
                 }
                 const bool ctrlZ = key == 'Z' && ctrl;

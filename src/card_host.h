@@ -23,6 +23,12 @@ QString cardAudioMarkersScript();
 /// Decodes that message. False for anything else the page may post.
 bool decodeCardAudioMessage(const QString &json, bool *answerSide, int *index);
 
+/// Maps an accelerator key-down to a card-flag shortcut: 0 clears the flag and
+/// 1–7 set one. Returns -1 for any other chord. Kept free-standing so the
+/// typeanswer gate can pin the numpad/main-row mapping without a live WebView2
+/// controller (which offscreen sessions cannot create).
+int flagShortcutForKey(int virtualKey, bool ctrl, bool alt, bool shift);
+
 // Renders one card face. The shell stays Qt Widgets; only the card content area
 // is a system WebView2, because user templates are arbitrary HTML/CSS/JS.
 class CardHost : public QWidget

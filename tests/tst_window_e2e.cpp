@@ -152,6 +152,7 @@ private slots:
     void reviewerRevealsAnswerWithSpaceAndExitsWithEscape();
     void reviewerTypeAnswerComparesAndFlags();
     void reviewerClozeClickRevealsText();
+    void reviewerClozeTypeAnswerCompares();
     void reviewerEaseButtonAnswersAndCtrlZUndoes();
     void reviewerSkipMovesOnWithoutChangingProgress();
     void reviewerDoubleLinkPanelListsLinks();
@@ -471,6 +472,13 @@ void TestWindowE2E::reviewerTypeAnswerComparesAndFlags()
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QCOMPARE(quint32(full.flags), quint32(5));
 
+    // Ctrl+0 clears through the same path.
+    emit card->flagShortcutPressed(0);
+    QTest::qWait(200);
+    const CardFullData cleared = backend.cardFull(cards.first(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(quint32(cleared.flags), quint32(0));
+
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
 }
@@ -520,6 +528,88 @@ void TestWindowE2E::reviewerClozeClickRevealsText()
                           &json, &error),
              qPrintable(error));
     QVERIFY2(json.contains(QStringLiteral("E2ECLOZE")), qPrintable(json));
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerClozeTypeAnswerCompares()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("clozetype"), QStringLiteral("E2EDeckClozeType"),
+                  &seeded),
+             qPrintable(m_failure));
+
+    QString error;
+    const qint64 clozeNotetype = backend.addStockNotetype(4, &error);
+    QVERIFY2(clozeNotetype > 0, qPrintable(error));
+    NotetypeData notetype = backend.notetype(clozeNotetype, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(!notetype.fields.isEmpty() && !notetype.templates.isEmpty(),
+             "stock cloze type is missing fields/templates");
+    // The stock cloze card only prints {{cloze:Text}}. Ask for the typed answer
+    // on the question face and make the answer face carry {{FrontSide}} so the
+    // marker (and therefore the diff) survives into the answer HTML.
+    const QString field = notetype.fields.at(0).name;
+    notetype.templates[0].qFormat = QStringLiteral("{{type:cloze:%1}}").arg(field);
+    notetype.templates[0].aFormat =
+        QStringLiteral("{{FrontSide}}<hr id=answer>{{cloze:%1}}").arg(field);
+    QVERIFY2(backend.updateNotetype(notetype, &error), qPrintable(error));
+
+    // Only c2 exists, so this note's single card has ord 1: the expected text
+    // must come from extract_cloze_for_typing(..., ord + 1), not from c1.
+    QVERIFY2(backend.addNote(clozeNotetype, seeded.deckId,
+                             {QStringLiteral("{{c2::E2ECLOZETWO}}"),
+                              QStringLiteral("extra")},
+                             &error),
+             qPrintable(error));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+
+    auto eval = [&](const QString &script, QString *json) {
+        return card->evalJs(script, json, &error);
+    };
+
+    bool inputReady = false;
+    for (int waited = 0; waited <= 30000; waited += 100) {
+        QString json;
+        if (eval(QStringLiteral("document.getElementById('typeans') ? 'yes' : 'no'"), &json)
+            && json.contains(QStringLiteral("yes"))) {
+            inputReady = true;
+            break;
+        }
+        QTest::qWait(100);
+    }
+    QVERIFY2(inputReady, qPrintable(QStringLiteral("no typeans input: %1").arg(m_failure)));
+
+    QString json;
+    QVERIFY2(eval(QStringLiteral(
+                      "var el=document.getElementById('typeans');"
+                      "el.focus();"
+                      "el.value='E2ECLOZETWO';"
+                      "el.dispatchEvent(new Event('input',{bubbles:true}));"),
+                  &json),
+             qPrintable(error));
+    QTest::qWait(300);
+    QVERIFY2(eval(QStringLiteral(
+                      "document.getElementById('typeans')"
+                      ".dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));"),
+                  &json),
+             qPrintable(error));
+    QVERIFY2(waitQa(card, QStringLiteral("E2ECLOZETWO"), QString(), 30000),
+             qPrintable(QStringLiteral("Enter did not reveal the cloze comparison: %1")
+                            .arg(m_failure)));
+    QVERIFY2(eval(QStringLiteral("document.querySelector('.typeGood') ? 'good' : 'none'"),
+                  &json)
+                 && json.contains(QStringLiteral("good")),
+             qPrintable(QStringLiteral("ord+1 cloze comparison did not match: %1").arg(json)));
+
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
 }

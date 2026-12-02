@@ -919,11 +919,17 @@ void ReviewerView::onTypeAnswerMessage(const QString &action, const QString &val
     }
     if (action == QStringLiteral("focus")) {
         m_typeAnswerFocused = true;
+        // Never flip the card out from under someone who is typing: the
+        // auto-advance countdown pauses until the input loses focus.
+        m_autoTimer.stop();
         // Digits / space / r belong to the text field while it is focused.
         m_card->setStudyShortcutsEnabled(false);
     } else if (action == QStringLiteral("blur")) {
         m_typeAnswerFocused = false;
         m_card->setStudyShortcutsEnabled(true);
+        if (!m_showingAnswer) {
+            scheduleAutoAdvance();
+        }
     } else if (action == QStringLiteral("input")) {
         m_typeAnswerTyped = value;
     } else if (action == QStringLiteral("submit")) {

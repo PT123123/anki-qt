@@ -119,10 +119,25 @@ QString typeAnswerScript()
     }
   }, true);
   document.addEventListener('keydown', function (event) {
-    if (isTypeAns(event.target) && event.key === 'Enter') {
+    if (!isTypeAns(event.target)) {
+      return;
+    }
+    if (event.key === 'Enter') {
+      // While an IME is composing, Enter confirms the candidate (or ends the
+      // composition) instead of submitting the answer. keyCode 229 is the
+      // legacy signal browsers use for exactly that state.
+      if (event.isComposing || event.keyCode === 229) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       post({ type: 'anki-type-answer', action: 'submit', value: event.target.value });
+    } else if (event.key === 'Escape') {
+      // Hand the keyboard back to the shell: focusout re-enables the
+      // accelerator bridge, so a second Escape leaves the reviewer.
+      event.preventDefault();
+      event.stopPropagation();
+      event.target.blur();
     }
   }, true);
 })();
