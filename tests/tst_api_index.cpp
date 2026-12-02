@@ -33,8 +33,11 @@ QMap<QString, QPair<int, int>> parseGeneratedPython(const QString &path, int *to
         return out;
     }
 
-    const QRegularExpression re(
-        QStringLiteral(R"(def (\w+)_raw\(self, message: bytes\) -> bytes:\s*return self\._run_command\((\d+), (\d+), message\))"));
+    // Some generated raw methods carry a docstring between the signature and
+    // the return statement, so allow arbitrary text in between (DOTALL).
+    QRegularExpression re(
+        QStringLiteral(R"(def (\w+)_raw\(self, message: bytes\) -> bytes:.*?return self\._run_command\((\d+), (\d+), message)"));
+    re.setPatternOptions(QRegularExpression::DotMatchesEverythingOption);
     auto it = re.globalMatch(text);
     while (it.hasNext()) {
         const QRegularExpressionMatch match = it.next();
@@ -124,6 +127,10 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"import_anki_package", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_IMPORT_APKG", ankiapi::kServiceImportExport, ankiapi::kImportExportImportApkg},
         {"get_import_anki_package_presets", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_PRESETS", ankiapi::kServiceImportExport, ankiapi::kImportExportPresets},
         {"export_anki_package", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_EXPORT_APKG", ankiapi::kServiceImportExport, ankiapi::kImportExportExportApkg},
+        {"get_csv_metadata", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_GET_CSV_METADATA", ankiapi::kServiceImportExport, ankiapi::kImportExportGetCsvMetadata},
+        {"import_csv", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_IMPORT_CSV", ankiapi::kServiceImportExport, ankiapi::kImportExportImportCsv},
+        {"export_note_csv", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_EXPORT_NOTE_CSV", ankiapi::kServiceImportExport, ankiapi::kImportExportExportNoteCsv},
+        {"export_card_csv", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_EXPORT_CARD_CSV", ankiapi::kServiceImportExport, ankiapi::kImportExportExportCardCsv},
         {"search_cards", "SVC_SEARCH", "SEARCH_CARDS", ankiapi::kServiceSearch, ankiapi::kSearchCards},
         {"browser_row_for_id", "SVC_SEARCH", "BROWSER_ROW_FOR_ID", ankiapi::kServiceSearch, ankiapi::kBrowserRowForId},
         {"set_active_browser_columns", "SVC_SEARCH", "SET_ACTIVE_BROWSER_COLUMNS", ankiapi::kServiceSearch, ankiapi::kSetActiveBrowserColumns},
@@ -141,6 +148,9 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"add_note_tags", "SVC_TAGS", "TAGS_ADD_NOTE", ankiapi::kServiceTags, ankiapi::kTagsAddNote},
         {"remove_note_tags", "SVC_TAGS", "TAGS_REMOVE_NOTE", ankiapi::kServiceTags, ankiapi::kTagsRemoveNote},
         {"add_media_file", "SVC_MEDIA", "MEDIA_ADD_FILE", ankiapi::kServiceMedia, ankiapi::kMediaAddFile},
+        {"add_media_from_path", "SVC_MEDIA", "MEDIA_ADD_FROM_PATH", ankiapi::kServiceMedia, ankiapi::kMediaAddFromPath},
+        {"note_fields_check", "SVC_NOTES", "NOTES_FIELDS_CHECK", ankiapi::kServiceNotes, ankiapi::kNotesFieldsCheck},
+        {"complete_tag", "SVC_TAGS", "TAGS_COMPLETE_TAG", ankiapi::kServiceTags, ankiapi::kTagsCompleteTag},
         {"set_due_date", "SVC_SCHEDULER", "SCHED_SET_DUE_DATE", ankiapi::kServiceScheduler, ankiapi::kSchedulerSetDueDate},
         {"set_load_balancer_enabled", "SVC_COLLECTION", "COL_SET_LOAD_BALANCER_ENABLED", ankiapi::kServiceCollection, ankiapi::kCollectionSetLoadBalancerEnabled},
         {"get_config_json", "SVC_CONFIG", "CONFIG_GET_CONFIG_JSON", ankiapi::kServiceConfig, ankiapi::kConfigGetConfigJson},
@@ -148,6 +158,38 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"get_all_config", "SVC_CONFIG", "CONFIG_GET_ALL_CONFIG", ankiapi::kServiceConfig, ankiapi::kConfigGetAllConfig},
         {"build_search_string", "SVC_SEARCH", "SEARCH_BUILD_SEARCH_STRING", ankiapi::kServiceSearch, ankiapi::kSearchBuildSearchString},
         {"join_search_nodes", "SVC_SEARCH", "SEARCH_JOIN_SEARCH_NODES", ankiapi::kServiceSearch, ankiapi::kSearchJoinSearchNodes},
+        {"create_backup", "SVC_COLLECTION", "COL_CREATE_BACKUP", ankiapi::kServiceCollection, ankiapi::kCollectionCreateBackup},
+        {"await_backup_completion", "SVC_COLLECTION", "COL_AWAIT_BACKUP_COMPLETION", ankiapi::kServiceCollection, ankiapi::kCollectionAwaitBackupCompletion},
+        {"check_database", "SVC_COLLECTION", "COL_CHECK_DATABASE", ankiapi::kServiceCollection, ankiapi::kCollectionCheckDatabase},
+        {"remove_cards", "SVC_CARDS", "CARDS_REMOVE", ankiapi::kServiceCards, ankiapi::kCardsRemove},
+        {"get_empty_cards", "SVC_CARD_RENDERING", "CARD_RENDERING_GET_EMPTY_CARDS", ankiapi::kServiceCardRendering, ankiapi::kCardRenderingGetEmptyCards},
+        {"compare_answer", "SVC_CARD_RENDERING", "CARD_RENDERING_COMPARE_ANSWER", ankiapi::kServiceCardRendering, ankiapi::kCardRenderingCompareAnswer},
+        {"extract_cloze_for_typing", "SVC_CARD_RENDERING", "CARD_RENDERING_EXTRACT_CLOZE_FOR_TYPING", ankiapi::kServiceCardRendering, ankiapi::kCardRenderingExtractClozeForTyping},
+        {"check_media", "SVC_MEDIA", "MEDIA_CHECK", ankiapi::kServiceMedia, ankiapi::kMediaCheck},
+        {"trash_media_files", "SVC_MEDIA", "MEDIA_TRASH_FILES", ankiapi::kServiceMedia, ankiapi::kMediaTrashFiles},
+        {"empty_trash", "SVC_MEDIA", "MEDIA_EMPTY_TRASH", ankiapi::kServiceMedia, ankiapi::kMediaEmptyTrash},
+        {"restore_trash", "SVC_MEDIA", "MEDIA_RESTORE_TRASH", ankiapi::kServiceMedia, ankiapi::kMediaRestoreTrash},
+        {"clear_unused_tags", "SVC_TAGS", "TAGS_CLEAR_UNUSED", ankiapi::kServiceTags, ankiapi::kTagsClearUnused},
+        {"set_tag_collapsed", "SVC_TAGS", "TAGS_SET_COLLAPSED", ankiapi::kServiceTags, ankiapi::kTagsSetCollapsed},
+        {"tag_tree", "SVC_TAGS", "TAGS_TAG_TREE", ankiapi::kServiceTags, ankiapi::kTagsTagTree},
+        {"reparent_tags", "SVC_TAGS", "TAGS_REPARENT", ankiapi::kServiceTags, ankiapi::kTagsReparent},
+        {"rename_tags", "SVC_TAGS", "TAGS_RENAME", ankiapi::kServiceTags, ankiapi::kTagsRename},
+        {"get_deck", "SVC_DECKS", "DECKS_GET_DECK", ankiapi::kServiceDecks, ankiapi::kDecksGetDeck},
+        {"reparent_decks", "SVC_DECKS", "DECKS_REPARENT", ankiapi::kServiceDecks, ankiapi::kDecksReparent},
+        {"rename_deck", "SVC_DECKS", "DECKS_RENAME", ankiapi::kServiceDecks, ankiapi::kDecksRename},
+        {"unbury_deck", "SVC_SCHEDULER", "SCHED_UNBURY_DECK", ankiapi::kServiceScheduler, ankiapi::kSchedulerUnburyDeck},
+        {"empty_filtered_deck", "SVC_SCHEDULER", "SCHED_EMPTY_FILTERED", ankiapi::kServiceScheduler, ankiapi::kSchedulerEmptyFiltered},
+        {"rebuild_filtered_deck", "SVC_SCHEDULER", "SCHED_REBUILD_FILTERED", ankiapi::kServiceScheduler, ankiapi::kSchedulerRebuildFiltered},
+        {"find_and_replace", "SVC_SEARCH", "SEARCH_FIND_AND_REPLACE", ankiapi::kServiceSearch, ankiapi::kSearchFindAndReplace},
+        {"find_and_replace_tag", "SVC_TAGS", "TAGS_FIND_AND_REPLACE", ankiapi::kServiceTags, ankiapi::kTagsFindAndReplace},
+        {"set_deck", "SVC_CARDS", "CARDS_SET_DECK", ankiapi::kServiceCards, ankiapi::kCardsSetDeck},
+        {"grade_now", "SVC_SCHEDULER", "SCHED_GRADE_NOW", ankiapi::kServiceScheduler, ankiapi::kSchedulerGradeNow},
+        {"sort_cards", "SVC_SCHEDULER", "SCHED_SORT_CARDS", ankiapi::kServiceScheduler, ankiapi::kSchedulerSortCards},
+        {"reposition_defaults", "SVC_SCHEDULER", "SCHED_REPOSITION_DEFAULTS", ankiapi::kServiceScheduler, ankiapi::kSchedulerRepositionDefaults},
+        {"schedule_cards_as_new", "SVC_SCHEDULER", "SCHED_SCHEDULE_CARDS_AS_NEW", ankiapi::kServiceScheduler, ankiapi::kSchedulerScheduleCardsAsNew},
+        {"get_change_notetype_info", "SVC_NOTETYPES", "NOTETYPES_GET_CHANGE_INFO", ankiapi::kServiceNotetypes, ankiapi::kNotetypesGetChangeInfo},
+        {"change_notetype", "SVC_NOTETYPES", "NOTETYPES_CHANGE", ankiapi::kServiceNotetypes, ankiapi::kNotetypesChange},
+        {"import_json_file", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_IMPORT_JSON", ankiapi::kServiceImportExport, ankiapi::kImportExportImportJson},
     };
 
     for (const auto &want : expectations) {

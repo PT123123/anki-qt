@@ -115,6 +115,12 @@ private:
     void editCurrentNote();
     void updateTodayString();
     void updateCardInfoLine();
+    /// B55 · typing answer. prepareTypeAnswer resolves `[[type:…]]` against the
+    /// current card's note/notetype, swaps in the input on the question face
+    /// and remembers the expected text; showAnswer then asks rslib to compare.
+    void prepareTypeAnswer();
+    void resetTypeAnswer();
+    void onTypeAnswerMessage(const QString &action, const QString &value);
 
     AnkiBackend *m_backend;
     AudioPlayer *m_audio = nullptr;
@@ -174,4 +180,14 @@ private:
     float m_autoAnswerSeconds = 0;
     int m_autoQuestionAction = 0; // deck_config QuestionAction, 0=show answer
     int m_autoAnswerAction = 0;   // deck_config AnswerAction, 0=bury
+    /// B55: type-answer state for the current question.
+    bool m_typeAnswerActive = false;
+    bool m_typeAnswerCloze = false;
+    bool m_typeAnswerCombining = true;
+    bool m_typeAnswerFocused = false;
+    QString m_typeAnswerField;
+    QString m_typeAnswerExpected;
+    QString m_typeAnswerFont;
+    QString m_typeAnswerTyped;
+    uint32_t m_typeAnswerSize = 0;
 };

@@ -121,10 +121,43 @@ check-reviewshortcut:
 check-flaglabels:
     {{devshell}} ctest --test-dir {{BUILD}} -R "^flaglabels$" --output-on-failure
 
+# Gate for deck management (B49): rename / move / unbury / per-deck export and
+# filtered-deck classification, codecs plus a real dll against a throwaway collection.
+check-decks:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^decks$" --output-on-failure
+
+# Gate for tag find/replace (B50): wire codec incl. the delete arm, then literal /
+# regex / case / delete against the real dll.
+check-replacetags:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^replacetags$" --output-on-failure
+
+# Gate for the browser card batch actions (B51): flag / move deck / reposition /
+# grade now, codecs plus a real card against a throwaway collection.
+check-browserops:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^browserops$" --output-on-failure
+
+# Gate for change note type (B52): info/mapping codec then a real note swap.
+check-changenote:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^changenote$" --output-on-failure
+
+# Gate for JSON import and missing-media note actions (B53).
+check-mediajson:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^mediajson$" --output-on-failure
+
+# Gate for note type management (B54): full Notetype wire round trip then
+# rename/field-edit, stock add and remove against the real dll.
+check-notetype:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^notetype$" --output-on-failure
+
 # Gate for the search builder (B31): conditions → JSON tree (pure) and JSON tree
 # → rslib search string through the real dll. Offscreen.
 check-searchbuilder:
     {{devshell}} ctest --test-dir {{BUILD}} -R "^searchbuilder$" --output-on-failure
+
+# Gate for typing answer (B55): marker/substitution/message contract, then
+# compare_answer + extract_cloze_for_typing against the real dll. Offscreen.
+check-typeanswer:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^typeanswer$" --output-on-failure
 
 # Gate for the AnkiConnect local API (B15): real backend + real socket round-trips
 # over the JSON protocol (action subset, malformed input, legacy-version refusal).

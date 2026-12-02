@@ -156,6 +156,74 @@ bool AnkiBackend::removeDeck(qint64 id, QString *error)
     return run(ankiapi::kServiceDecks, ankiapi::kDecksRemove, request, &ignored, error);
 }
 
+bool AnkiBackend::renameDeck(qint64 deckId, const QString &newName, QString *error)
+{
+    const QByteArray request = ankodec::encodeRenameDeck(deckId, newName);
+    QByteArray ignored;
+    return run(ankiapi::kServiceDecks, ankiapi::kDecksRename, request, &ignored, error);
+}
+
+qint64 AnkiBackend::reparentDecks(const QVector<qint64> &deckIds, qint64 newParent,
+                                  QString *error)
+{
+    const QByteArray request = ankodec::encodeReparentDecks(deckIds, newParent);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceDecks, ankiapi::kDecksReparent, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
+}
+
+bool AnkiBackend::deckIsFiltered(qint64 deckId, QString *error)
+{
+    const QByteArray request = ankodec::encodeDeckId(deckId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceDecks, ankiapi::kDecksGetDeck, request, &reply, error)) {
+        return false;
+    }
+    return ankodec::decodeDeckIsFiltered(reply, error);
+}
+
+bool AnkiBackend::unburyDeck(qint64 deckId, QString *error)
+{
+    // Mode ALL = 0 (the proto3 default) unburied manual and sibling cards.
+    const QByteArray request = ankodec::encodeUnburyDeckRequest(deckId, 0);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerUnburyDeck, request, &ignored,
+               error);
+}
+
+qint64 AnkiBackend::rebuildFilteredDeck(qint64 deckId, QString *error)
+{
+    const QByteArray request = ankodec::encodeDeckId(deckId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerRebuildFiltered, request, &reply,
+             error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
+}
+
+bool AnkiBackend::emptyFilteredDeck(qint64 deckId, QString *error)
+{
+    const QByteArray request = ankodec::encodeDeckId(deckId);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerEmptyFiltered, request, &ignored,
+               error);
+}
+
+qint64 AnkiBackend::exportDeckApkg(const QString &outPath, qint64 deckId, QString *error)
+{
+    const QByteArray request =
+        ankodec::encodeExportDeckRequest(outPath, deckId, true, true, true, false);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportExportApkg, request, &reply,
+             error)) {
+        return -1;
+    }
+    return ankodec::decodeUInt32(reply, error);
+}
+
 bool AnkiBackend::setCurrentDeck(qint64 deckId, QString *error)
 {
     const QByteArray request = ankodec::encodeSetCurrentDeck(deckId);
@@ -204,6 +272,29 @@ ExtractedAvTags AnkiBackend::extractAvTags(const QString &text, bool questionSid
     return ankodec::decodeExtractAvTags(reply, error);
 }
 
+QString AnkiBackend::compareAnswer(const QString &expected, const QString &provided,
+                                   bool combining, QString *error)
+{
+    const QByteArray request = ankodec::encodeCompareAnswer(expected, provided, combining);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCardRendering, ankiapi::kCardRenderingCompareAnswer,
+             request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeString(reply, error);
+}
+
+QString AnkiBackend::extractClozeForTyping(const QString &text, uint32_t ordinal, QString *error)
+{
+    const QByteArray request = ankodec::encodeExtractClozeForTyping(text, ordinal);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCardRendering, ankiapi::kCardRenderingExtractClozeForTyping,
+             request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeString(reply, error);
+}
+
 QVector<TtsVoice> AnkiBackend::allTtsVoices(bool validate, QString *error)
 {
     const QByteArray request = ankodec::encodeAllTtsVoices(validate);
@@ -235,6 +326,12 @@ qint64 AnkiBackend::defaultNotetypeId(QString *error)
 
 qint64 AnkiBackend::addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error)
 {
+    return addNoteWithTags(notetypeId, deckId, fields, {}, error);
+}
+
+qint64 AnkiBackend::addNoteWithTags(qint64 notetypeId, qint64 deckId, const QStringList &fields,
+                                    const QStringList &tags, QString *error)
+{
     // new_note returns a Note with backend-canonical guid/mtime; add_note
     // assigns id and usn and answers AddNoteResponse{changes=1, note_id=2} —
     // the same wire shape as OpChangesWithId (changes=1, id=2).
@@ -248,6 +345,7 @@ qint64 AnkiBackend::addNote(qint64 notetypeId, qint64 deckId, const QStringList 
         return -1;
     }
     note.notetypeId = notetypeId;
+    note.tags = tags;
     const QByteArray request = ankodec::encodeAddNote(note, deckId, fields);
     QByteArray addReply;
     if (!run(ankiapi::kServiceNotes, ankiapi::kNotesAdd, request, &addReply, error)) {
@@ -339,6 +437,56 @@ bool AnkiBackend::scheduleCardsAsNew(const QVector<qint64> &cardIds, QString *er
     QByteArray ignored;
     return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerScheduleCardsAsNew,
                request, &ignored, error);
+}
+
+bool AnkiBackend::setFlags(const QVector<qint64> &cardIds, uint32_t flag, QString *error)
+{
+    if (cardIds.isEmpty()) {
+        return true;
+    }
+    const QByteArray request = ankodec::encodeSetFlagList(cardIds, flag);
+    QByteArray ignored;
+    return run(ankiapi::kServiceCards, ankiapi::kCardsSetFlag, request, &ignored, error);
+}
+
+qint64 AnkiBackend::setCardDeck(const QVector<qint64> &cardIds, qint64 deckId, QString *error)
+{
+    const QByteArray request = ankodec::encodeSetDeckRequest(cardIds, deckId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCards, ankiapi::kCardsSetDeck, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
+}
+
+bool AnkiBackend::gradeNow(const QVector<qint64> &cardIds, int rating, QString *error)
+{
+    const QByteArray request = ankodec::encodeGradeNowRequest(cardIds, rating);
+    QByteArray ignored;
+    return run(ankiapi::kServiceScheduler, ankiapi::kSchedulerGradeNow, request, &ignored, error);
+}
+
+qint64 AnkiBackend::sortCards(const QVector<qint64> &cardIds, uint32_t startingFrom,
+                              uint32_t stepSize, bool randomize, bool shiftExisting,
+                              QString *error)
+{
+    const QByteArray request =
+        ankodec::encodeSortCardsRequest(cardIds, startingFrom, stepSize, randomize, shiftExisting);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerSortCards, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
+}
+
+ankodec::RepositionDefaults AnkiBackend::repositionDefaults(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerRepositionDefaults, QByteArray(),
+             &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeRepositionDefaults(reply, error);
 }
 
 bool AnkiBackend::setLoadBalancerEnabled(bool enabled, QString *error)
@@ -532,6 +680,59 @@ bool AnkiBackend::removeNoteTags(const QVector<qint64> &noteIds, const QString &
     return run(ankiapi::kServiceTags, ankiapi::kTagsRemoveNote, request, &ignored, error);
 }
 
+qint64 AnkiBackend::findAndReplaceTags(const QVector<qint64> &noteIds, const QString &search,
+                                       const QString &replacement, bool regex, bool matchCase,
+                                       QString *error)
+{
+    const QByteArray request = ankodec::encodeFindAndReplaceTagRequest(
+        noteIds, search, replacement, regex, matchCase);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceTags, ankiapi::kTagsFindAndReplace, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
+}
+
+TagTreeNode AnkiBackend::tagTree(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceTags, ankiapi::kTagsTagTree, {}, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeTagTree(reply, error);
+}
+
+qint64 AnkiBackend::clearUnusedTags(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceTags, ankiapi::kTagsClearUnused, {}, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
+}
+
+qint64 AnkiBackend::renameTagPrefix(const QString &currentPrefix, const QString &newPrefix,
+                                    QString *error)
+{
+    const QByteArray request = ankodec::encodeRenameTagsRequest(currentPrefix, newPrefix);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceTags, ankiapi::kTagsRename, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
+}
+
+qint64 AnkiBackend::reparentTags(const QStringList &tags, const QString &newParent,
+                                 QString *error)
+{
+    const QByteArray request = ankodec::encodeReparentTagsRequest(tags, newParent);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceTags, ankiapi::kTagsReparent, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
+}
+
 QString AnkiBackend::storeMediaFile(const QString &name, const QByteArray &data, QString *error)
 {
     const QByteArray request = ankodec::encodeAddMediaFile(name, data);
@@ -557,6 +758,36 @@ QString AnkiBackend::storeMediaFile(const QString &name, const QByteArray &data,
         }
     }
     return {};
+}
+
+QString AnkiBackend::addMediaFromPath(const QString &path, QString *error)
+{
+    const QByteArray request = ankodec::encodeAddMediaFromPath(path);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceMedia, ankiapi::kMediaAddFromPath, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeString(reply, error);
+}
+
+int AnkiBackend::noteFieldsCheck(qint64 notetypeId, const QStringList &fields, QString *error)
+{
+    const QByteArray request = ankodec::encodeNoteFieldsCheck(notetypeId, fields);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotes, ankiapi::kNotesFieldsCheck, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeNoteFieldsCheckState(reply, error);
+}
+
+QStringList AnkiBackend::completeTag(const QString &input, uint32_t matchLimit, QString *error)
+{
+    const QByteArray request = ankodec::encodeCompleteTag(input, matchLimit);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceTags, ankiapi::kTagsCompleteTag, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeStringList(reply, error);
 }
 
 QByteArray AnkiBackend::importApkgPresets(QString *error)
@@ -597,6 +828,66 @@ qint64 AnkiBackend::exportApkgOpt(const QString &outPath, bool withMedia, QStrin
     return ankodec::decodeUInt32(reply, error);
 }
 
+QByteArray AnkiBackend::csvMetadata(const QString &path, QString *error)
+{
+    return csvMetadataFor(path, 0, 0, error);
+}
+
+QByteArray AnkiBackend::csvMetadataFor(const QString &path, qint64 notetypeId, qint64 deckId,
+                                       QString *error)
+{
+    const QByteArray request = ankodec::encodeCsvMetadataRequest(path, notetypeId, deckId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportGetCsvMetadata, request, &reply, error)) {
+        return {};
+    }
+    return reply;
+}
+
+ImportLogCounts AnkiBackend::importCsv(const QString &path, const QByteArray &metadataRaw,
+                                       QString *error)
+{
+    const QByteArray request = ankodec::encodeImportCsvRequest(path, metadataRaw);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportImportCsv, request, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeImportLog(reply, error);
+}
+
+ImportLogCounts AnkiBackend::importJsonFile(const QString &path, QString *error)
+{
+    const QByteArray request = ankodec::encodeImportJsonFile(path);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportImportJson, request, &reply,
+             error)) {
+        return {};
+    }
+    return ankodec::decodeImportLog(reply, error);
+}
+
+qint64 AnkiBackend::exportNoteCsv(const QString &outPath, bool withHtml, bool withTags,
+                                  bool withDeck, bool withNotetype, bool withGuid, QString *error)
+{
+    const QByteArray request = ankodec::encodeExportNoteCsvRequest(
+        outPath, withHtml, withTags, withDeck, withNotetype, withGuid);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportExportNoteCsv, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeUInt32(reply, error);
+}
+
+qint64 AnkiBackend::exportCardCsv(const QString &outPath, bool withHtml, QString *error)
+{
+    const QByteArray request = ankodec::encodeExportCardCsvRequest(outPath, withHtml);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImportExport, ankiapi::kImportExportExportCardCsv, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeUInt32(reply, error);
+}
+
 QString AnkiBackend::latestProgress(QString *error)
 {
     QByteArray reply;
@@ -610,6 +901,85 @@ bool AnkiBackend::setWantsAbort(QString *error)
 {
     QByteArray ignored;
     return run(ankiapi::kServiceCollection, ankiapi::kCollectionSetWantsAbort, {}, &ignored, error);
+}
+
+bool AnkiBackend::checkDatabase(QStringList *problems, QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCollection, ankiapi::kCollectionCheckDatabase, {}, &reply, error)) {
+        return false;
+    }
+    const QStringList parsed = ankodec::decodeCheckDatabase(reply, error);
+    if (error && !error->isEmpty()) {
+        return false;
+    }
+    if (problems) {
+        *problems = parsed;
+    }
+    return true;
+}
+
+bool AnkiBackend::createBackup(const QString &backupFolder, bool force, QString *error)
+{
+    const QByteArray request = ankodec::encodeCreateBackupRequest(backupFolder, force, true);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCollection, ankiapi::kCollectionCreateBackup, request, &reply, error)) {
+        return false;
+    }
+    return ankodec::decodeBool(reply, error);
+}
+
+bool AnkiBackend::awaitBackupCompletion(QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceCollection, ankiapi::kCollectionAwaitBackupCompletion, {}, &ignored, error);
+}
+
+MediaCheckData AnkiBackend::checkMedia(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceMedia, ankiapi::kMediaCheck, {}, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeCheckMedia(reply, error);
+}
+
+bool AnkiBackend::trashMediaFiles(const QStringList &fileNames, QString *error)
+{
+    const QByteArray request = ankodec::encodeTrashMediaFilesRequest(fileNames);
+    QByteArray ignored;
+    return run(ankiapi::kServiceMedia, ankiapi::kMediaTrashFiles, request, &ignored, error);
+}
+
+bool AnkiBackend::emptyMediaTrash(QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceMedia, ankiapi::kMediaEmptyTrash, {}, &ignored, error);
+}
+
+bool AnkiBackend::restoreMediaTrash(QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceMedia, ankiapi::kMediaRestoreTrash, {}, &ignored, error);
+}
+
+EmptyCardsData AnkiBackend::emptyCards(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCardRendering, ankiapi::kCardRenderingGetEmptyCards, {}, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeEmptyCards(reply, error);
+}
+
+qint64 AnkiBackend::removeCards(const QVector<qint64> &cardIds, QString *error)
+{
+    const QByteArray request = ankodec::encodeRemoveCardsRequest(cardIds);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceCards, ankiapi::kCardsRemove, request, &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithCount(reply, error);
 }
 
 bool AnkiBackend::setActiveBrowserColumns(const QStringList &columns, QString *error)
@@ -675,6 +1045,96 @@ QStringList AnkiBackend::notetypeFieldNames(qint64 notetypeId, QString *error)
         return {};
     }
     return ankodec::decodeNotetypeFieldNames(reply, error);
+}
+
+ChangeNotetypeInfo AnkiBackend::changeNotetypeInfo(qint64 oldNotetypeId, qint64 newNotetypeId,
+                                                  QString *error)
+{
+    const QByteArray request =
+        ankodec::encodeGetChangeNotetypeInfo(oldNotetypeId, newNotetypeId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesGetChangeInfo, request, &reply,
+             error)) {
+        return {};
+    }
+    return ankodec::decodeChangeNotetypeInfo(reply, error);
+}
+
+bool AnkiBackend::changeNotetype(const QVector<qint64> &noteIds, const ChangeNotetypeInfo &info,
+                                 QString *error)
+{
+    const QByteArray request = ankodec::encodeChangeNotetype(noteIds, info);
+    QByteArray ignored;
+    return run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesChange, request, &ignored, error);
+}
+
+QVector<NotetypeUseCount> AnkiBackend::notetypeUseCounts(QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesGetNamesAndCounts, {}, &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeNotetypeUseCounts(reply, error);
+}
+
+NotetypeData AnkiBackend::notetype(qint64 notetypeId, QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesGet,
+             ankodec::encodeNotetypeId(notetypeId), &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeNotetype(reply, error);
+}
+
+qint64 AnkiBackend::addNotetype(const NotetypeData &notetype, QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesAdd,
+             ankodec::encodeNotetype(notetype), &reply, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithId(reply, error);
+}
+
+bool AnkiBackend::updateNotetype(const NotetypeData &notetype, QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesUpdate,
+               ankodec::encodeNotetype(notetype), &ignored, error);
+}
+
+bool AnkiBackend::removeNotetype(qint64 notetypeId, QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesRemove,
+               ankodec::encodeNotetypeId(notetypeId), &ignored, error);
+}
+
+qint64 AnkiBackend::addStockNotetype(int kind, QString *error)
+{
+    QByteArray jsonReply;
+    if (!run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesGetStockLegacy,
+             ankodec::encodeStockNotetype(kind), &jsonReply, error)) {
+        return -1;
+    }
+    const QString json = ankodec::decodeString(jsonReply, error);
+    if (error && !error->isEmpty()) {
+        return -1;
+    }
+    QByteArray added;
+    if (!run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesAddLegacy,
+             ankodec::encodeJson(json.toUtf8()), &added, error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithId(added, error);
+}
+
+bool AnkiBackend::restoreNotetypeToStock(qint64 notetypeId, int forceKind, QString *error)
+{
+    QByteArray ignored;
+    return run(ankiapi::kServiceNotetypes, ankiapi::kNotetypesRestoreStock,
+               ankodec::encodeRestoreNotetypeToStock(notetypeId, forceKind), &ignored, error);
 }
 
 GraphsData AnkiBackend::statsGraphs(const QString &search, uint32_t days, QString *error)

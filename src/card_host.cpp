@@ -159,13 +159,26 @@ void CardHost::registerAcceleratorBridge()
                 if (FAILED(args->get_VirtualKey(&key))) {
                     return S_OK;
                 }
+                if (!m_studyShortcuts) {
+                    // B55: the type-answer input is focused; digits, space and
+                    // letters must reach the text field instead of the shell.
+                    return S_OK;
+                }
                 // Shell study shortcuts, claimed before the web content acts on
-                // them: 1�? (main row + numpad), space, return, escape, r / F5
-                // (replay audio), and Ctrl+Z (plain z keeps reaching the web
-                // page for typing). Shifted digits are left to the page: they
-                // carry the gpui symbol shortcuts (! @ * ...), not ratings.
-                const bool ctrlZ = key == 'Z' && (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                // them: 1–4 (main row + numpad), space, return, escape, r / F5
+                // (replay audio), Ctrl+Z (plain z keeps reaching the web page
+                // for typing), and Ctrl+0–7 for card flags. Shifted digits are
+                // left to the page: they carry the gpui symbol shortcuts
+                // (! @ * ...), not ratings.
+                const bool ctrl = (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                const bool alt = (::GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
                 const bool shift = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                if (ctrl && !alt && !shift && key >= '0' && key <= '7') {
+                    args->put_Handled(TRUE);
+                    emit flagShortcutPressed(static_cast<int>(key - '0'));
+                    return S_OK;
+                }
+                const bool ctrlZ = key == 'Z' && ctrl;
                 const bool rating =
                     ((key >= '1' && key <= '4') || (key >= 0x61 && key <= 0x64)) && !shift;
                 const bool consumed = rating

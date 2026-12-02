@@ -69,6 +69,7 @@ add_library(anki_core STATIC
     src/searchbuilder.cpp
     src/reviewactions.cpp
     src/reviewshortcut.cpp
+    src/typeanswer.cpp
     src/flaglabels.cpp
     src/addons.cpp
 )
@@ -76,7 +77,7 @@ target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
     "${WEBVIEW2_ARCH_DIR}/WebView2Loader.dll.lib" ole32)
 
-add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp src/addon_tools.cpp src/corner_review.cpp src/icons.qrc ${ANKI_APP_RESOURCE})
+add_executable(anki-qt WIN32 src/main.cpp src/reviewer.cpp src/browser.cpp src/editor.cpp src/settings.cpp src/stats.cpp src/cardinfo.cpp src/ankiconnect.cpp src/lansync_ui.cpp src/addon_tools.cpp src/corner_review.cpp src/notetypes.cpp src/icons.qrc ${ANKI_APP_RESOURCE})
 target_link_libraries(anki-qt PRIVATE anki_core anki_lantransport Qt6::Widgets)
 target_compile_definitions(anki-qt PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
 
@@ -95,6 +96,42 @@ target_compile_definitions(tst_backend PRIVATE
 anki_test(backend tst_backend)
 set_tests_properties(backend PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/probe-collection"
+)
+
+add_executable(tst_editor tests/tst_editor.cpp)
+target_link_libraries(tst_editor PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_editor PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(editor tst_editor)
+set_tests_properties(editor PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/editor-collection"
+)
+
+add_executable(tst_csv tests/tst_csv.cpp)
+target_link_libraries(tst_csv PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_csv PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(csv tst_csv)
+set_tests_properties(csv PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/csv-collection"
+)
+
+# B47 · collection maintenance: check_database / create_backup / check_media /
+# trash+restore / empty cards, wire codecs plus a real dll round trip.
+add_executable(tst_maintenance tests/tst_maintenance.cpp)
+target_link_libraries(tst_maintenance PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_maintenance PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(maintenance tst_maintenance)
+set_tests_properties(maintenance PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/maintenance-collection"
+)
+
+# B48 · tag maintenance: tag_tree decode, rename prefix, reparent and clear
+# unused tags, against the real dll.
+add_executable(tst_tags tests/tst_tags.cpp)
+target_link_libraries(tst_tags PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_tags PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(tags tst_tags)
+set_tests_properties(tags PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/tags-collection"
 )
 
 add_executable(tst_api_index tests/tst_api_index.cpp)
@@ -391,4 +428,75 @@ target_compile_definitions(tst_flaglabels PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_C
 anki_test(flaglabels tst_flaglabels)
 set_tests_properties(flaglabels PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/flaglabels-collection"
+)
+
+# B49 · Deck management ported from anki-gpui (rename / move / unbury / per-deck
+# export) plus filtered-deck classification. Wire codecs first, then the same
+# operations against a throwaway collection.
+add_executable(tst_decks tests/tst_decks.cpp)
+target_link_libraries(tst_decks PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_decks PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(decks tst_decks)
+set_tests_properties(decks PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/decks-collection"
+)
+
+# B50 · Native tag find/replace (tags.find_and_replace_tag). Wire codec including
+# the empty-replacement delete arm, then literal / regex / case / delete against
+# the real dll.
+add_executable(tst_replacetags tests/tst_replacetags.cpp)
+target_link_libraries(tst_replacetags PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_replacetags PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(replacetags tst_replacetags)
+set_tests_properties(replacetags PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/replacetags-collection"
+)
+
+# B51 · Browser card-level batch actions ported from anki-gpui: set flag, move to
+# deck, reposition new cards, grade now. Wire codecs then a real card round trip.
+add_executable(tst_browserops tests/tst_browserops.cpp)
+target_link_libraries(tst_browserops PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_browserops PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(browserops tst_browserops)
+set_tests_properties(browserops PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/browserops-collection"
+)
+
+# B52 · Change note type ported from anki-gpui: get_change_notetype_info → mapping
+# → change_notetype. Wire mapping (-1 blank / literal 0) then a real note swap.
+add_executable(tst_notetype tests/tst_notetype.cpp)
+target_link_libraries(tst_notetype PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_notetype PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(notetype tst_notetype)
+set_tests_properties(notetype PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/notetype-collection"
+)
+
+add_executable(tst_changenote tests/tst_changenote.cpp)
+target_link_libraries(tst_changenote PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_changenote PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(changenote tst_changenote)
+set_tests_properties(changenote PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/changenote-collection"
+)
+
+# B53 · JSON notes import (39/9) plus missing-media note actions (check_media →
+# missing_media_notes → browse/tag). Wire codec then a real collection.
+add_executable(tst_mediajson tests/tst_mediajson.cpp)
+target_link_libraries(tst_mediajson PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_mediajson PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(mediajson tst_mediajson)
+set_tests_properties(mediajson PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/mediajson-collection"
+)
+
+# B55 · typing answer: marker parsing / question+answer substitution / message
+# contract offscreen, then compare_answer + extract_cloze_for_typing against
+# the real dll.
+add_executable(tst_typeanswer tests/tst_typeanswer.cpp)
+target_link_libraries(tst_typeanswer PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_typeanswer PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(typeanswer tst_typeanswer)
+set_tests_properties(typeanswer PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/typeanswer-collection"
 )

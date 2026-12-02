@@ -53,10 +53,13 @@ QString reviewShortcutScript()
         event.preventDefault();
         event.stopPropagation();
         if (window.chrome && window.chrome.webview) {
-          window.chrome.webview.postMessage(JSON.stringify({
+          // Post the object, not a serialised string: WebView2 hands the host
+          // a JSON string for the latter, which decodeReviewShortcutMessage
+          // (object-shaped) rejects.
+          window.chrome.webview.postMessage({
             type: 'anki-review-shortcut',
             action: combo
-          }));
+          });
         }
       }
       return;
@@ -67,10 +70,10 @@ QString reviewShortcutScript()
         event.preventDefault();
         event.stopPropagation();
         if (window.chrome && window.chrome.webview) {
-          window.chrome.webview.postMessage(JSON.stringify({
+          window.chrome.webview.postMessage({
             type: 'anki-review-shortcut',
             action: 'delete-note'
-          }));
+          });
         }
       }
       return;
@@ -88,10 +91,10 @@ QString reviewShortcutScript()
     event.preventDefault();
     event.stopPropagation();
     if (window.chrome && window.chrome.webview) {
-      window.chrome.webview.postMessage(JSON.stringify({
+      window.chrome.webview.postMessage({
         type: 'anki-review-shortcut',
         action: action
-      }));
+      });
     }
   }, true);
 })();

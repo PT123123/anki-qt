@@ -10,6 +10,7 @@
 #include "flaglabels.h"
 #include "reviewshortcut.h"
 #include "settings.h"
+#include "typeanswer.h"
 #include "voice_recorder.h"
 
 #include <QApplication>
@@ -228,6 +229,13 @@ body { margin: 0; padding: 20px 24px; box-sizing: border-box; min-height: 100vh;
 .qt-audio audio { display: none; }
 .qt-audio-btn { width: 30px; height: 30px; padding: 0; border-radius: 15px; border: 1px solid %3; background: %4; color: %5; font: 600 13px/1 "Segoe UI", "Microsoft YaHei", sans-serif; cursor: pointer; }
 .qt-audio-btn:hover { background: %6; }
+/* B55: typing answer + click-to-reveal cloze, matching Anki's reviewer CSS. */
+#typeans { width: 100%; box-sizing: border-box; line-height: 1.75; }
+code#typeans { white-space: pre-wrap; font-variant-ligatures: none; }
+.typeGood { background: #afa; color: #000; }
+.typeBad { background: #faa; color: #000; }
+.typeMissed { background: #ccc; color: #000; }
+.cloze[data-cloze] { cursor: pointer; }
 )")
                        .arg(bg)
                        .arg(dark ? QStringLiteral("dark") : QStringLiteral("light"))
@@ -370,7 +378,15 @@ ReviewerView::ReviewerView(AnkiBackend *backend, QWidget *parent)
 
     m_card = new CardHost(this);
     connect(m_card, &CardHost::acceleratorKeyPressed, this, &ReviewerView::onAccelerator);
+    connect(m_card, &CardHost::flagShortcutPressed, this,
+            [this](int flag) { setFlagOnCurrent(static_cast<uint32_t>(flag)); });
     connect(m_card, &CardHost::webMessageReceived, this, [this](const QString &json) {
+        QString typeAnswerAction;
+        QString typeAnswerValue;
+        if (decodeTypeAnswerMessage(json, &typeAnswerAction, &typeAnswerValue)) {
+            onTypeAnswerMessage(typeAnswerAction, typeAnswerValue);
+            return;
+        }
         QString shortcut;
         if (decodeReviewShortcutMessage(json, &shortcut)) {
             // anki-gpui 复习符号快捷键：- 埋卡、= 埋笔记、! 挂笔记、@ 挂卡、
@@ -715,6 +731,7 @@ bool ReviewerView::fetchQueue()
 void ReviewerView::showQuestion()
 {
     m_autoTimer.stop();
+    resetTypeAnswer();
     m_questionAv = {};
     m_answerAv = {};
 
@@ -742,6 +759,7 @@ void ReviewerView::showQuestion()
     } else {
         m_questionText = extract(m_rendered.questionHtml, true, &m_questionAv);
         m_answerText = extract(m_rendered.answerHtml, false, &m_answerAv);
+        prepareTypeAnswer();
         setCardDocument(m_questionText, m_rendered.css, m_current.templateOrd);
         if (m_autoplay) {
             m_audio->playTags(m_questionAv.tags);
@@ -772,7 +790,21 @@ void ReviewerView::showAnswer()
     m_answerTime.restart();
     m_showAnswerRow->setVisible(false);
     m_ratingRow->setVisible(true);
-    setCardDocument(m_answerText, m_rendered.css, m_current.templateOrd);
+    QString answerHtml = m_answerText;
+    if (m_typeAnswerActive) {
+        QString compareError;
+        const QString comparison = m_backend->compareAnswer(
+            m_typeAnswerExpected, m_typeAnswerTyped, m_typeAnswerCombining, &compareError);
+        const QString shown = compareError.isEmpty()
+            ? comparison
+            : QStringLiteral("<span class=\"typeBad\">答案比对失败：%1</span>")
+                  .arg(compareError.toHtmlEscaped());
+        answerHtml = typeAnswerAnswerHtml(m_answerText, shown, m_typeAnswerFont,
+                                          m_typeAnswerSize);
+        m_typeAnswerFocused = false;
+        m_card->setStudyShortcutsEnabled(true);
+    }
+    setCardDocument(answerHtml, m_rendered.css, m_current.templateOrd);
 
     // Official behaviour: revealing the answer autoplays the answer-side tags
     // only. The question's sound is replayed on demand (r / F5), where the
@@ -796,6 +828,108 @@ void ReviewerView::showAnswer()
     }
     if (m_skip) m_skip->setVisible(true);
     scheduleAutoAdvance();
+}
+
+void ReviewerView::resetTypeAnswer()
+{
+    m_typeAnswerActive = false;
+    m_typeAnswerCloze = false;
+    m_typeAnswerCombining = true;
+    m_typeAnswerFocused = false;
+    m_typeAnswerField.clear();
+    m_typeAnswerExpected.clear();
+    m_typeAnswerFont.clear();
+    m_typeAnswerTyped.clear();
+    m_typeAnswerSize = 0;
+    if (m_card) {
+        m_card->setStudyShortcutsEnabled(true);
+    }
+}
+
+void ReviewerView::prepareTypeAnswer()
+{
+    const TypeAnswerSpec spec = parseTypeAnswerMarker(m_questionText);
+    if (!spec.present) {
+        return;
+    }
+
+    QString error;
+    const CardFullData full = m_backend->cardFull(m_current.cardId, &error);
+    NoteData note;
+    if (error.isEmpty() && full.noteId > 0) {
+        note = m_backend->note(full.noteId, &error);
+    }
+    NotetypeData notetype;
+    if (error.isEmpty() && note.id > 0) {
+        notetype = m_backend->notetype(note.notetypeId, &error);
+    }
+    if (!error.isEmpty()) {
+        m_questionText = removeTypeAnswerMarker(m_questionText);
+        m_audioHint->setText(QStringLiteral("输入答案解析失败：%1").arg(error));
+        return;
+    }
+
+    int index = -1;
+    for (int i = 0; i < notetype.fields.size(); ++i) {
+        if (notetype.fields.at(i).name == spec.fieldName) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0) {
+        m_questionText = removeTypeAnswerMarker(m_questionText);
+        m_audioHint->setText(
+            QStringLiteral("输入答案的字段不存在：%1").arg(spec.fieldName));
+        return;
+    }
+
+    QString expected = note.fields.value(index);
+    if (spec.cloze) {
+        // rslib renders cloze questions as `cloze:Field`; the expected text is
+        // that one ordinal's content, not the whole field.
+        expected = m_backend->extractClozeForTyping(
+            expected, m_current.templateOrd + 1, &error);
+        if (!error.isEmpty()) {
+            m_questionText = removeTypeAnswerMarker(m_questionText);
+            m_audioHint->setText(QStringLiteral("挖空答案提取失败：%1").arg(error));
+            return;
+        }
+    }
+    if (expected.isEmpty()) {
+        // aqt removes the placeholder when the field is empty instead of
+        // offering an input with no correct answer behind it.
+        m_questionText = removeTypeAnswerMarker(m_questionText);
+        return;
+    }
+
+    m_typeAnswerActive = true;
+    m_typeAnswerCloze = spec.cloze;
+    m_typeAnswerCombining = spec.combining;
+    m_typeAnswerField = spec.fieldName;
+    m_typeAnswerExpected = expected;
+    m_typeAnswerFont = notetype.fields.at(index).fontName;
+    m_typeAnswerSize = notetype.fields.at(index).fontSize;
+    m_questionText = typeAnswerQuestionHtml(m_questionText, m_typeAnswerFont, m_typeAnswerSize);
+}
+
+void ReviewerView::onTypeAnswerMessage(const QString &action, const QString &value)
+{
+    if (!m_typeAnswerActive || m_showingAnswer) {
+        return;
+    }
+    if (action == QStringLiteral("focus")) {
+        m_typeAnswerFocused = true;
+        // Digits / space / r belong to the text field while it is focused.
+        m_card->setStudyShortcutsEnabled(false);
+    } else if (action == QStringLiteral("blur")) {
+        m_typeAnswerFocused = false;
+        m_card->setStudyShortcutsEnabled(true);
+    } else if (action == QStringLiteral("input")) {
+        m_typeAnswerTyped = value;
+    } else if (action == QStringLiteral("submit")) {
+        m_typeAnswerTyped = value;
+        showAnswer();
+    }
 }
 
 void ReviewerView::answer(int rating)
@@ -900,7 +1034,8 @@ void ReviewerView::setCardDocument(const QString &bodyHtml, const QString &css, 
                 + QStringLiteral("</script>");
     }
     html += QStringLiteral("<script>") + cardAudioMarkersScript() + cardLinkMarkersScript()
-        + noteLinkMarkersScript() + reviewShortcutScript()
+        + noteLinkMarkersScript() + typeAnswerScript() + clozeRevealScript()
+        + reviewShortcutScript()
         + QStringLiteral("</script></body></html>");
     m_card->setHtml(html);
 }
@@ -1180,6 +1315,11 @@ void ReviewerView::onAccelerator(int key)
 
 void ReviewerView::handleAccelerator(int key)
 {
+    // B55: while the type-answer input owns focus, every shell shortcut would
+    // steal a keystroke from the text field. The page submits on Enter itself.
+    if (m_typeAnswerActive && !m_showingAnswer && m_typeAnswerFocused) {
+        return;
+    }
     if (key >= VkDigit1 && key <= VkDigit1 + 3) {
         answer(key - VkDigit1);
     } else if (key >= VkNumpad1 && key <= VkNumpad1 + 3) {

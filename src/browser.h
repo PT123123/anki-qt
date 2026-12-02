@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -66,6 +68,36 @@ private:
     void deleteSavedSearch(const QString &name);
     void applySavedSearch(const QString &name);
     void applyHistorySearch(const QString &query);
+    QVector<qint64> selectedCardIds();
+    QVector<qint64> selectedNoteIds();
+    void bulkTag(bool add);
+    void bulkSetFlag(uint32_t flag);
+    void bulkSetDue();
+    void bulkForget();
+    void bulkMoveToDeck();
+    void bulkReposition();
+    void bulkGradeNow(int rating);
+    void bulkChangeNotetype();
+    void importCsvFile();
+    void importJsonFile();
+    void browseMissingMedia(const QVector<qint64> &noteIds);
+    void tagMissingMedia(const QVector<qint64> &noteIds);
+    void exportNoteCsvFile();
+    void exportCardCsvFile();
+    void openSelectedNoteLinks();
+    void checkMedia();
+    void trashUnusedMedia(const QStringList &unused);
+    void emptyMediaTrash();
+    void restoreMediaTrash();
+    void checkDatabase();
+    void findEmptyCards();
+    void createCollectionBackup();
+    void openMediaFolder();
+    void clearUnusedTags();
+    void renameTagPrefix();
+    void reparentTag();
+    void showTagTree();
+    void findReplaceTags();
 
     AnkiBackend *m_backend;
     AudioPlayer *m_audio = nullptr;
@@ -79,6 +111,7 @@ private:
     QPushButton *m_flip = nullptr;
     QPushButton *m_info = nullptr;
     QPushButton *m_copyLink = nullptr;
+    QToolButton *m_bulk = nullptr;
     QToolButton *m_savedButton = nullptr;
     QMenu *m_savedMenu = nullptr;
     QToolButton *m_historyButton = nullptr;
@@ -88,6 +121,7 @@ private:
     CardHost *m_card = nullptr;
 
     QVector<qint64> m_ids;
+    QString m_mediaDir;
     RenderedCard m_rendered;
     ExtractedAvTags m_questionAv;
     ExtractedAvTags m_answerAv;

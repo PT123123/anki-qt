@@ -69,6 +69,33 @@ QByteArray encodeRemoveDecks(qint64 deckId)
     return out;
 }
 
+QByteArray encodeDeckId(qint64 deckId)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, deckId);
+    return out;
+}
+
+QByteArray encodeRenameDeck(qint64 deckId, const QString &newName)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, deckId);
+    ankiwire::appendString(out, 2, newName);
+    return out;
+}
+
+QByteArray encodeReparentDecks(const QVector<qint64> &deckIds, qint64 newParent)
+{
+    QByteArray out;
+    for (qint64 deckId : deckIds) {
+        ankiwire::appendInt64(out, 1, deckId);
+    }
+    // 0 means "move to the top level"; it is the proto3 default and is elided,
+    // which is exactly what rslib's new_parent=0 arm expects.
+    ankiwire::appendInt64(out, 2, newParent);
+    return out;
+}
+
 QVector<DeckEntry> decodeDeckNames(const QByteArray &reply, QString *error)
 {
     QVector<DeckEntry> decks;
@@ -123,6 +150,31 @@ QVector<DeckEntry> decodeDeckNames(const QByteArray &reply, QString *error)
     }
     fail(error, QString());
     return decks;
+}
+
+bool decodeDeckIsFiltered(const QByteArray &reply, QString *error)
+{
+    bool filtered = false;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        if (tag->first == 7 && tag->second == 2) {
+            filtered = true;
+            if (!reader.skip(tag->second)) {
+                fail(error, reader.error());
+                return false;
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    fail(error, QString());
+    return filtered;
 }
 
 qint64 decodeOpChangesWithId(const QByteArray &reply, QString *error)

@@ -34,6 +34,28 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 继续对齐 gpui 的复习输入交互，补 B55「输入答案 / 挖空点按揭示 /
+  Ctrl+0–7 旗帜」。
+  ① `typeanswer`（新模块）：解析 rslib 留下的 `[[type:…]]`（普通 / `cloze:` / `nc:`），
+  问题面换成 `<input id=typeans>`，答案面用 `compare_answer`（27/15）的 diff 替换，
+  挖空答案经 `extract_cloze_for_typing`（27/16）按当前 ord 收窄；空字段按 aqt 规则移除占位。
+  ② 页面脚本：输入框 focus/blur 让宿主关掉加速键桥（否则数字/空格/r 被壳层吞掉），
+  Enter 在页内提交；`.cloze[data-cloze]` 点按揭示。
+  ③ 修复页面→宿主消息的真实缺陷：`JSON.stringify` 后 `postMessage` 会被 WebView2 再包一层
+  字符串，宿主的对象解码器全部拒收（B33 符号键实际也受影响）；改为直接 post 对象。
+  ④ Ctrl+0–7 由 `CardHost` 的 AcceleratorKeyPressed 桥认领（0 清除），与 gpui 一致。
+  门：新 CTest `typeanswer` 6 条用例；`window_e2e` 增 2 槽（输入答案+旗帜、挖空点按）；
+  `reviewshortcut` 增脚本回归；`api_index` 通过。
+
+- **2026-12-01:** 继续对齐 gpui 的笔记类型管理，补 B54「模板与笔记类型管理」。
+  ① `notetypes`（服务 23）编码器/解码器：完整 `Notetype`（字段/模板/配置/未知 `other`
+  字节原样保留）、`NotetypeUseCounts`、`NotetypeId`、`StockNotetype`、`generic.Json`；
+  ② 壳层新增「笔记类型…」对话框：列出全部类型与笔记数，改名、增删改字段与排序字段、
+  增删模板并编辑正/背模板与 CSS、新建基础/填空类型、删除（带使用数确认）、恢复标准模板；
+  ③ 后端 `addStockNotetype` 走 `get_stock_notetype_legacy` → JSON 原样 → `add_notetype_legacy`。
+  门：新 CTest `notetype`（线格式往返含 `other`、空 id 省略；真 dll 改名+改字段写回读回、
+  新建并删除 stock 类型）；全量 CTest **34/34** 全绿。
+
 - **2026-11-30:** 继续移植 anki-gpui 复习入口，补 B43「V / Shift+V 录音回放」。
   ① 新增 `VoiceRecorder`：`QAudioSource` 采 44.1kHz 单声道 16 位 PCM，自写 44 字节
   WAV 头并在停止时回填长度；无麦克风/格式不支持时返回可读错误。
@@ -1174,6 +1196,269 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   `tests/tst_reviewshortcut.cpp`、`tests/tst_window_e2e.cpp`
 - 完成标准：`audio` / `reviewshortcut` / `window_e2e` 门绿 + 全量重链通过。
 - 实测（2026-11-30）：`audio` 全槽通过（含绝对路径回放与 WAV 头）；全量 CTest 24/24。
+
+#### B44 · 笔记编辑富交互与浏览器批处理（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：新增笔记接入标签输入（原生 `complete_tag` 尾词补全）、F3 媒体导入、F5 录音导入
+  （`VoiceRecorder` → 媒体库 → `[sound:]`）、Ctrl+V 剪贴板图片（`storeMediaFile` → `<img>`）、
+  `note_fields_check` 空首字段拦截（重复/Cloze 状态不阻断）、本次会话「最近添加」列表；
+  保存改走 `add_note` 并携带标签。编辑笔记增加标签行，保存仍走 `update_notes`。
+  浏览器改为多选（ExtendedSelection），新增「批量操作」：暂停/恢复/埋藏卡片、批量加/移标签、
+  删除选中笔记（卡片→note 映射后 `remove_notes`）。
+- 独占文件：`tests/tst_editor.cpp`
+- 共享文件：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`（media 41/3、notes 25/11、tags 45/10）、
+  `src/sched_codec.{h,cpp}`、`src/anki_backend.{h,cpp}`（`addNoteWithTags`/`addMediaFromPath`/
+  `noteFieldsCheck`/`completeTag`）、`src/editor.{h,cpp}`、`src/browser.{h,cpp}`、`CMakeLists.txt`（`editor` 门）
+- 关键修复：空字段曾因 `appendString` 跳过而被丢掉，导致字段数组错位、`add_note` 字段数校验失败；
+  `add_note` / `update_notes` / `note_fields_check` 改用 `appendBytes` 保留空字段。
+- 完成标准：`editor` 门绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`editor` 门 2 条用例通过（空字段线编码、真实 dll 的加标签笔记 +
+  EMPTY/DUPLICATE 校验 + 媒体导入 + 标签补全）；全量 CTest **25/25**；`check-layout` 与 `anki-probe` 通过。
+
+#### B45 · CSV 导入导出（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：浏览器工具条新增「CSV」菜单——导入 CSV、导出笔记 CSV、导出卡片 CSV。导入先用
+  `get_csv_metadata`（39/5）让后端嗅探分隔符/HTML/列映射，把返回的 `CsvMetadata` 原样塞进
+  `import_csv`（39/6），shell 不复制字段映射；完成后提示新增/更新/重复/冲突条数并刷新搜索。
+  导出走 `export_note_csv`（39/7，带 HTML/标签/牌组/笔记类型、无 GUID）与
+  `export_card_csv`（39/8），`ExportLimit` 固定为 `whole_collection`（空子消息），返回行数。
+- 独占文件：`tests/tst_csv.cpp`
+- 共享文件：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`（39/5–39/8）、
+  `src/sched_codec.{h,cpp}`（`encodeCsvMetadataRequest`/`encodeImportCsvRequest`/
+  `encodeExportNoteCsvRequest`/`encodeExportCardCsvRequest`）、`src/anki_backend.{h,cpp}`
+  （`csvMetadata`/`csvMetadataFor`/`importCsv`/`exportNoteCsv`/`exportCardCsv`）、
+  `src/browser.{h,cpp}`、`CMakeLists.txt`（`csv` 门）
+- 关键点：导出文件的列顺序为 guid/notetype/deck/字段…/tags，头部用 `#notetype column`、
+  `#tags column` 等指令；导入不指定 notetype/deck 时由这些指令决定，任一覆盖参数都会把
+  元数据列降级成普通字段列并造成字段错位，因此界面导入保持“只传 path”。
+- 完成标准：`csv` 门绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`csv` 门 2 条用例通过（四个请求的线格式、A 集合导出→B 空集合导入后
+  按首字段可搜到、标签列保留）；全量 CTest **26/26**。
+
+#### B46 · 双链加固（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：优先补齐双链可用性——① 卡面脚本只把“纯数字”目标让给 `[[卡片id]]`，
+  `[[2026 计划]]` 这类以数字开头的标题恢复为可点笔记双链（此前被正则首字符规则误伤，
+  与 `noteLinkTargets` 语义不一致）；② 编辑既有笔记的 `EditNoteDialog` 增加
+  「插入卡片链接…」「插入笔记双链…」并记住最后聚焦字段，和新增笔记对话框对齐；
+  ③ 浏览器工具条增加「双链关系…」按钮，作用于选中行（无选中时用当前预览卡片）；
+  ④ 双链面板支持双击/回车沿链路跳转，插入双链选择器默认选中第一条结果。
+- 独占文件：无
+- 共享文件（已登记）：`src/notelink.{h,cpp}`、`src/editor.{h,cpp}`、`src/browser.{h,cpp}`、
+  `tests/tst_notelink.cpp`、`tests/tst_window_e2e.cpp`
+- 完成标准：`notelink` / `window_e2e` / `editor` 门绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`notelink` 的卡面槽改为 3 条链接（新增 `[[2026 计划]]` 锚点断言）；
+  `window_e2e` 断言编辑对话框两个双链入口存在；全量 CTest **26/26**。
+
+#### B47 · 集合维护与媒体工具（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：浏览器工具条新增「维护」菜单，补齐 gpui 的集合维护侧：
+  ① 检查媒体（`check_media` 41/1），报告未使用/缺失文件，可选择把未使用文件移入媒体回收站
+  （`trash_media_files` 41/4）；② 清空/还原媒体回收站（41/5、41/6）；
+  ③ 检查数据库（`check_database` 3/6），列出问题；④ 查找并删除空卡片
+  （`get_empty_cards` 27/5 → `remove_cards` 5/2，删除前确认，可撤销）；
+  ⑤ 立即备份（`create_backup` 3/2，`force=true`、`wait_for_completion=true`，再
+  `await_backup_completion` 3/3 兜底）；⑥ 打开媒体文件夹。
+- 独占文件：`tests/tst_maintenance.cpp`
+- 共享文件（已登记）：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`
+  （3/2、3/3、3/6、5/2、27/5、41/1、41/4、41/5、41/6）、`src/sched_codec.{h,cpp}`
+  （`encodeCreateBackupRequest`/`decodeCheckDatabase`/`decodeCheckMedia`/`decodeEmptyCards`/
+  `encodeRemoveCardsRequest` 等）、`src/anki_backend.{h,cpp}`（`checkDatabase`/`createBackup`/
+  `awaitBackupCompletion`/`checkMedia`/`trashMediaFiles`/`media trash`/`emptyCards`/`removeCards`）、
+  `src/browser.{h,cpp}`、`CMakeLists.txt`（`maintenance` 门）
+- 关键点：`get_empty_cards` 的真实方法号是 **27/5**（生成桥 `_backend_generated.py`），
+  不是 gpui 源码里写的 27/2（后者会落到 `write_tts_stream`）；`api_index` 的 Python
+  解析器改为允许 raw 方法带 docstring；`create_backup` 的返回是 `generic.Bool`，
+  默认 `false`（表示“当前不需要备份”），不是错误。
+- 完成标准：`maintenance` 门绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`maintenance` 的线格式 + 真 dll 槽通过（新建集合检查库/空卡片、
+  未使用媒体入回收站再还原、备份目录出现 colpkg）；全量 CTest **27/27**；`cargo check` 通过。
+
+#### B48 · 标签树与标签维护（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：延续「维护」菜单，补齐 gpui 的标签侧：
+  ① 清理未使用标签（`clear_unused_tags` 45/0，返回移除数，可撤销）；
+  ② 重命名标签前缀（`rename_tags` 45/6，输入当前/新前缀）；
+  ③ 移动标签到新父标签（`reparent_tags` 45/5，父标签留空即移到顶层）；
+  ④ 查看标签树（`tag_tree` 45/4，递归解码 `TagTreeNode` 并用 QTreeWidget 展示层级/折叠状态）。
+- 独占文件：`tests/tst_tags.cpp`
+- 共享文件（已登记）：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`
+  （45/0、45/3、45/4、45/5、45/6）、`src/sched_codec.{h,cpp}`（`encodeRenameTagsRequest`/
+  `encodeReparentTagsRequest`/`decodeTagTree`、`TagTreeNode`）、`src/anki_backend.{h,cpp}`
+  （`tagTree`/`clearUnusedTags`/`renameTagPrefix`/`reparentTags`）、`src/browser.{h,cpp}`、
+  `tests/tst_window_e2e.cpp`（维护菜单动作断言）、`CMakeLists.txt`（`tags` 门）
+- 关键点：标签树是递归 protobuf 子消息；重命名/移动返回 `OpChangesWithCount`，
+  界面显示受影响笔记数；清理未使用标签只删注册表中无人引用的标签。
+- 完成标准：`tags` 门绿 + `window_e2e` 仍绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`tags` 的线格式 + 真 dll 槽通过（`beta::child` 重命名为
+  `delta::child`、`alpha` 移到 `group` 下、树结构随之为 `group::alpha`，清理无错）；
+   全量 CTest **28/28**；`cargo check` 通过。
+
+#### B49 · 牌组管理：重命名/移动/取消埋藏/按牌组导出（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：牌组右键菜单补齐 gpui 的牌组侧操作：
+  ① 重命名牌组（`rename_deck` 7/18，输入新名，`::` 自动建父级）；
+  ② 移动到父牌组（`reparent_decks` 7/17，`new_parent=0` 表示移到顶层）；
+  ③ 取消整副牌组埋藏（`unbury_deck` 13/13，`Mode ALL=0` 同时恢复手动与兄弟埋藏）；
+  ④ 按牌组导出 apkg（`export_apkg` 39/4，`ExportLimit.deck_id=2` 限定为单牌组）；
+  ⑤ 过滤牌组（动态牌组）识别（`get_deck` 7/8，`Deck.oneof kind.filtered=7` 是否出现）
+  决定是否显示「重建/清空」动作，`rebuild_filtered_deck` 13/16 / `empty_filtered_deck` 13/15。
+- 独占文件：`tests/tst_decks.cpp`
+- 共享文件（已登记）：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`
+  （7/8、7/17、7/18、13/13、13/15、13/16、39/4）、`src/deck_codec.{h,cpp}`
+  （`encodeDeckId`/`encodeRenameDeck`/`encodeReparentDecks`/`decodeDeckIsFiltered`）、
+  `src/sched_codec.{h,cpp}`（`encodeUnburyDeckRequest`/`encodeExportDeckRequest`）、
+  `src/anki_backend.{h,cpp}`（`renameDeck`/`reparentDecks`/`deckIsFiltered`/`unburyDeck`/
+  `rebuildFilteredDeck`/`emptyFilteredDeck`/`exportDeckApkg`）、`src/main.cpp`
+  （右键菜单 + 对话框）、`CMakeLists.txt`（`decks` 门）
+- 关键点：`reparent_decks` 的 `new_parent` 是 proto3 普通 int64，0 会被消省略；
+  rslib 把 0 解读为 `None`（顶层），所以编码处直接省略即可，无需显式写 0。
+  过滤牌组判定看 `Deck` 的子消息字段 7 是否存在，不能用名字前缀猜测。
+  `export_apkg` 返回 `uint32` 已导出笔记数，导出前必须先关闭/切走写事务。
+- 完成标准：`decks` 门绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`decks` 的线格式 + 真 dll 槽通过（重命名后旧名消失、子牌组
+  `B49 Renamed::B49 Child` 出现再移回顶层、埋藏后新卡数 1→0、`unbury_deck` 恢复为 1、
+  单牌组导出 apkg 非空）；全量 CTest **30/30**。
+
+#### B50 · 标签查找替换（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：浏览器「维护」菜单新增「查找替换标签…」对话框（`TagFindReplaceDialog`），
+  经 `find_and_replace_tag` 45/9 对选中笔记（或全部笔记）做标签子串替换：
+  支持字面量 / 正则、区分大小写开关；替换串为空即删除匹配标签。
+- 独占文件：`tests/tst_replacetags.cpp`
+- 共享文件（已登记）：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`
+  （45/9）、`src/sched_codec.{h,cpp}`（`encodeFindAndReplaceTagRequest`）、
+  `src/anki_backend.{h,cpp}`（`findAndReplaceTags`）、`src/browser.{h,cpp}`
+  （`TagFindReplaceDialog` + 菜单项）、`CMakeLists.txt`（`replacetags` 门）
+- 关键点：空替换串必须用 `appendBytes` 写入（`appendString` 会省略空串，
+  导致后端读成“未设置”而不是“删除”）；`note_ids` 为空表示全部笔记；
+  替换串含空格时 rslib 返回错误（标签分隔符非法），界面需提示且不改动集合。
+  返回的 count 是“受影响笔记数”，不是标签数。
+- 完成标准：`replacetags` 门绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`replacetags` 的线格式（含空替换字段仍在）通过；真 dll 槽覆盖
+  字面量替换、大小写敏感未命中/不敏感命中、正则替换、删除标签、含空格替换被拒且
+  状态不变、空 `note_ids` 作用于全库；全量 CTest **30/30**。
+
+#### B51 · 浏览器卡片批量操作（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：浏览器「批量操作」菜单补齐 gpui 的卡片级动作（均作用于多选卡片）：
+  ① 设置旗帜（`cards.set_flag` 5/4，一次请求设 0–7，0 为清除）；
+  ② 移动到牌组（`cards.set_deck` 5/3，弹牌组下拉，返回受影响卡片数）；
+  ③ 重新定位新卡（`scheduler.sort_cards` 13/21，起始位置/步长/随机/顺移，默认值取自
+  `scheduler.reposition_defaults` 13/29）；
+  ④ 立即评分（`scheduler.grade_now` 13/20，Again/Hard/Good/Easy 四项子菜单）；
+  ⑤ 设置到期（复用 13/19）与忘记/重排为新卡（复用 13/17、13/18）。
+- 独占文件：`tests/tst_browserops.cpp`
+- 共享文件（已登记）：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`
+  （5/3、13/20、13/21、13/29、13/17）、`src/sched_codec.{h,cpp}`
+  （`encodeSetDeckRequest`/`encodeSetFlagList`/`encodeGradeNowRequest`/
+  `encodeSortCardsRequest`/`decodeRepositionDefaults`、`RepositionDefaults`）、
+  `src/anki_backend.{h,cpp}`（`setFlags`/`setCardDeck`/`gradeNow`/`sortCards`/
+  `repositionDefaults`）、`src/browser.{h,cpp}`（批量菜单 + 动作）、`CMakeLists.txt`
+  （`browserops` 门）
+- 关键点：`set_flag` 的 card_ids 是 repeated；单卡门面（`setFlag`）保留给复习器，
+  批量走同一 wire 形状新编码器。`sort_cards` 的起始位置是绝对到期位置，新卡 due
+  会直接变成该值；`grade_now` 返回 `OpChanges`（不是 WithCount），所以门面返回 bool。
+  `reposition_defaults` 是空请求，回 `{random=1,shift=2}` 两个 bool。
+- 完成标准：`browserops` 门绿 + `api_index` 仍绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`browserops` 线格式（含 flag=0 省略、sort 的起始/步长/随机）
+  与真 dll 槽通过（旗帜 0→5→0、移牌组后 `cardFull.deckId` 跟上、重定位后 due=1000、
+  `grade_now` 后不再为新卡、设置到期、忘记后 queue 回到 0）；`api_index` 绿。
+
+#### B52 · 更改笔记类型（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：浏览器「批量操作」新增「更改笔记类型…」：先取 `notetypes.get_change_info`
+  23/14 得到旧字段名、新笔记类型的字段/模板名及当前字段→新字段映射，弹窗里每个旧字段
+  一个下拉选目标字段（或「空白」），每个旧模板一个下拉选新模板（或「删除」），确认后
+  调 `notetypes.change` 23/15 批量转换选中笔记。
+- 独占文件：`tests/tst_changenote.cpp`
+- 共享文件（已登记）：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`
+  （23/14、23/15）、`src/sched_codec.{h,cpp}`
+  （`encodeGetChangeNotetypeInfo`/`decodeChangeNotetypeInfo`/`encodeChangeNotetype`、
+  `ChangeNotetypeInfo`、`appendInt32Always`/`readInt32Array`）、
+  `src/anki_backend.{h,cpp}`（`changeNotetypeInfo`/`changeNotetype`）、
+  `src/browser.{h,cpp}`（对话框 + 菜单项）、`CMakeLists.txt`（`changenote` 门）
+- 关键点：映射数组 `new_fields`/`new_templates` 里 **0 与 -1 都有语义**（0 = 第 0 个
+  目标，-1 = 空白/删除），而 protobuf 会省略 0，所以必须用 `appendInt32Always` 逐项
+  写成 varint；解码侧 `readInt32Array` 同时吃 packed（wire 2）与 unpacked（wire 0），
+  保留 -1。新笔记类型必须与旧的不同，否则界面直接拒绝。
+- 完成标准：`changenote` 门绿 + `api_index`/`browserops` 仍绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`changenote` 线格式（0 与 -1 原样保留、packed/unpacked 两形）
+  与真 dll 槽通过（Basic→另一笔记类型后字段值按映射落位、模板映射生效）；
+  `changenote|api_index|browserops` 三绿。
+
+#### B53 · JSON 笔记导入 + 缺失媒体笔记定位/标记（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：① 「导入/导出 CSV」菜单新增「导入 JSON…」，把 `{"notes":[…]}`（`ForeignData`/
+  `ForeignNote` 形状：`fields`/`tags`/`notetype`/`deck`）交给 `import_export.import_json_file`
+  39/9，回 `ImportResponse`（新增/更新/重复/冲突计数）；② 媒体检查发现缺失文件后，
+  对 `missing_media_notes` 提供「浏览笔记」（搜 `nid:…`）与「添加标签」（加
+  「缺失媒体文件」标签）两项动作。
+- 独占文件：`tests/tst_mediajson.cpp`
+- 共享文件（已登记）：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`
+  （39/9）、`src/sched_codec.{h,cpp}`（`encodeImportJsonFile`、`decodeCheckMedia` 的
+  packed 分支）、`src/anki_backend.{h,cpp}`（`importJsonFile`）、`src/browser.{h,cpp}`
+  （`importJsonFile`/`browseMissingMedia`/`tagMissingMedia` + 菜单项 + 检查媒体提示）、
+  `CMakeLists.txt`（`mediajson` 门）
+- 关键点：`import_json_file` 的路径是 `generic.String{val=1}`；`CheckMediaResponse` 的
+  `missing_media_notes` 是 repeated int64，prost 默认 **packed**（wire 2），原解码只认
+  unpacked（wire 0），会静默丢空——这是本轮抓到的真 bug，现两种都吃。导入不存在的
+  文件必须回错误，不能静默 0 条。
+- 完成标准：`mediajson` 门绿 + `api_index` 仍绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`mediajson` 线格式（字段 1 路径、field 3 packed 两 id）通过；
+  真 dll：缺媒体笔记 id 被 `check_media` 报出、加标签后回读到「缺失媒体文件」标签、
+  JSON 导入 newNotes=1 且可按 `tag:importedjson` 搜到、缺文件导入报错；全量 CTest **33/33**。
+
+#### B54 · 模板与笔记类型管理（2026-12-01）
+- 状态：✅ 已完成并验证（2026-12-01）
+- 设计：牌组详情新增「笔记类型…」入口，打开 `NotetypeManagerDialog`：左侧列出全部笔记类型
+  （`get_notetype_names_and_counts`，带笔记数），右侧编辑名称、排序字段、字段表（可改名/增删/上下移）、
+  模板表与正/背模板/RTL 等配置，另有样式 CSS、新建基础/填空类型、删除（按使用数二次确认）、
+  恢复标准模板。读取用 `get_notetype`（23/6），写回整份 `Notetype` 走 `update_notetype`（23/1，
+  可撤销）；新建 stock 类型用 `get_stock_notetype_legacy`（23/5）→ JSON 原样 → `add_notetype_legacy`（23/2）。
+  未知的 `other` 字段逐字节保留，避免读写往返丢配置。
+- 独占文件：`src/notetypes.{h,cpp}`（新）、`tests/tst_notetype.cpp`（新门）
+- 共享文件（已登记）：`src/api.h`、`backend/src/api.rs`、`tests/tst_api_index.cpp`
+  （23/0,1,2,5,6,8,9,11,14,15,17）、`src/sched_codec.{h,cpp}`（字段/模板/配置编解码 +
+  `decodeNotetypeUseCounts`/`encodeNotetypeId`/`encodeStockNotetype`/`encodeJson`/
+  `encodeRestoreNotetypeToStock`）、`src/anki_backend.{h,cpp}`（`notetypeUseCounts`/`notetype`/
+  `addNotetype`/`updateNotetype`/`removeNotetype`/`addStockNotetype`/`restoreNotetypeToStock`）、
+  `src/main.cpp`（入口按钮）、`CMakeLists.txt`、`justfile`（`check-notetype`）
+- 关键点：`OpChangesWithId` 的 `id` 在 `add_notetype`/`add_notetype_legacy` 成功后必定存在；
+  该解码器复用 `deck_codec.cpp` 的既有实现，不再重复定义（否则 anki_core 会 LNK2005）。
+  stock JSON 的 id 为 0，`add_notetype_legacy` 会分配新 id；同名类型由 rslib 自动追加 `+`。
+- 完成标准：`notetype` 门绿 + 全量 CTest 全绿。
+- 实测（2026-12-01）：`notetype` 4 条用例通过（完整 Notetype 线往返含 `other`/`other` 空、
+  空 id 省略、`NotetypeId`/`StockNotetype`/`generic.Json`/`OpChangesWithId` 线格式；真 dll 改名
+  与改字段后写回读回、新建 stock 类型并删除后列表恢复原数量）；全量 CTest **34/34**。
+
+#### B55 · 输入答案 / 挖空点按揭示 / Ctrl+0–7 旗帜（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui 的复习输入交互。rslib 在正/背模板里留下 `[[type:Field]]`、
+  `[[type:cloze:Field]]`、`[[type:nc:Field]]` 标记，壳层解析后：
+  问题面把标记换成 `<input id=typeans>`（沿用笔记者字段字体）；提交时读输入的文本，
+  调 `compare_answer`（27/15）得到 `<code id=typeans>` diff，再把背面的标记换成它
+  （含 aqt 的 `<hr id=answer>` 位置规则）；`cloze:` 的期望值先经
+  `extract_cloze_for_typing`（27/16）按当前模板 ord 收窄。字段为空时按 aqt 移除占位。
+  输入框 focus 时关闭 `CardHost` 的加速键桥，数字/空格/r 正常打进文本框；Enter 在页内
+  提交（桥关闭时 WebView2 不再替壳层吃掉按键）。另有 `.cloze[data-cloze]` 点按揭示，
+  以及 AcceleratorKeyPressed 桥认领 Ctrl+0–7 设置/清除旗帜（0 清除）。
+- 独占文件：`src/typeanswer.{h,cpp}`（新）、`tests/tst_typeanswer.cpp`（新门）
+- 共享文件（已登记）：`src/api.h` + `backend/src/api.rs`（27/15、27/16）、
+  `tests/tst_api_index.cpp`（两条对账）、`src/sched_codec.{h,cpp}`（两个请求编码）、
+  `src/anki_backend.{h,cpp}`（`compareAnswer`/`extractClozeForTyping`）、
+  `src/card_host.{h,cpp}`（`setStudyShortcutsEnabled` + `flagShortcutPressed` + Ctrl+数字）、
+  `src/reviewer.{h,cpp}`（状态/渲染/消息/快捷键门控/两条页面脚本）、
+  `src/reviewshortcut.cpp`（消息形状修复）、`tests/tst_reviewshortcut.cpp`、
+  `tests/tst_window_e2e.cpp`、`CMakeLists.txt`、`justfile`（`check-typeanswer`）
+- 关键点：`provided` 为空是合法输入（用户什么都没打），线编码必须显式写 field 2，
+  不能按 proto3 空字符串省略；`postMessage(JSON.stringify(obj))` 到宿主的
+  `get_WebMessageAsJson` 是带引号的 JSON 字符串，宿主对象解码器会拒收——直接 post 对象。
+- 完成标准：`typeanswer` / `reviewshortcut` / `api_index` / `window_e2e` 绿 + 全量重链通过。
+- 实测（2026-12-03）：`typeanswer` 6/6（标记解析、正/背替换、`hr id=answer` 规则、消息契约、
+  空 expected 线格式；真 dll 的 `compare_answer` diff、挖空提取）；`window_e2e` 两条新槽
+  （输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5；挖空 `[...]` 点按显示文本）；
+  `api_index` 通过。
 
 #### B42 · 复习器 Shift+A 自动前进（2026-11-30）
 - 状态：✅ 已完成并验证（2026-11-30，从 anki-gpui 回迁）

@@ -99,6 +99,9 @@ void TestReviewShortcut::scriptCarriesTheSixKeysAndSkipsEditors()
     QVERIFY(script.contains(QStringLiteral("TEXTAREA")));
     // 必须走 WebView2 的 postMessage 回宿主
     QVERIFY(script.contains(QStringLiteral("window.chrome.webview.postMessage")));
+    // 对象必须直接交给 postMessage：先 JSON.stringify 会让 WebView2 把整条
+    // 消息当成 JSON 字符串，宿主的对象形状解码器会拒收（B55 实测）。
+    QVERIFY(!script.contains(QStringLiteral("JSON.stringify")));
 }
 
 void TestReviewShortcut::scriptMapsAudioTransportAndCardInfo()

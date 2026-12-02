@@ -132,6 +132,40 @@ struct ImportLogCounts
     }
 };
 
+/// anki.media.CheckMediaResponse.
+struct MediaCheckData
+{
+    QStringList unused;
+    QStringList missing;
+    QVector<qint64> missingMediaNotes;
+    QString report;
+    bool haveTrash = false;
+};
+
+/// One anki.card_rendering.EmptyCardsReport.NoteWithEmptyCards entry.
+struct EmptyNoteCards
+{
+    qint64 noteId = 0;
+    QVector<qint64> cardIds;
+    bool willDeleteNote = false;
+};
+
+/// anki.card_rendering.EmptyCardsReport.
+struct EmptyCardsData
+{
+    QString report;
+    QVector<EmptyNoteCards> notes;
+
+    QVector<qint64> allCardIds() const
+    {
+        QVector<qint64> out;
+        for (const auto &note : notes) {
+            out += note.cardIds;
+        }
+        return out;
+    }
+};
+
 /// One search.browser_row_for_id row: the backend-formatted cell texts
 /// (column set fixed by set_active_browser_columns) and the row tint.
 struct BrowserRowData
@@ -140,11 +174,107 @@ struct BrowserRowData
     int color = 0; // BrowserRow.Color: 1=marked 2=suspended 3-9=flags 10=buried
 };
 
+/// anki.tags.TagTreeNode: the root returned by tag_tree, children recursively.
+struct TagTreeNode
+{
+    QString name;
+    QVector<TagTreeNode> children;
+    uint32_t level = 0;
+    bool collapsed = false;
+};
+
 /// anki.notetypes.NotetypeNameId from get_notetype_names.
 struct NotetypeName
 {
     qint64 id = 0;
     QString name;
+};
+
+/// anki.notetypes.NotetypeNameIdUseCount from get_notetype_names_and_counts.
+struct NotetypeUseCount
+{
+    qint64 id = 0;
+    QString name;
+    uint32_t useCount = 0;
+};
+
+/// anki.notetypes.Notetype.Field.Config. The unknown `other` bytes are kept
+/// verbatim so a read→edit→write round trip cannot silently drop a field the
+/// shell does not model.
+struct NotetypeFieldData
+{
+    uint32_t ord = 0;
+    QString name;
+    bool sticky = false;
+    bool rtl = false;
+    QString fontName;
+    uint32_t fontSize = 0;
+    QString description;
+    bool plainText = false;
+    bool collapsed = false;
+    bool excludeFromSearch = false;
+    qint64 id = 0;
+    bool hasId = false;
+    uint32_t tag = 0;
+    bool hasTag = false;
+    bool preventDeletion = false;
+    QByteArray other;
+};
+
+/// anki.notetypes.Notetype.Template.Config.
+struct NotetypeTemplateData
+{
+    uint32_t ord = 0;
+    QString name;
+    QString qFormat;
+    QString aFormat;
+    QString qFormatBrowser;
+    QString aFormatBrowser;
+    qint64 targetDeckId = 0;
+    QString browserFontName;
+    uint32_t browserFontSize = 0;
+    qint64 id = 0;
+    bool hasId = false;
+    QByteArray other;
+};
+
+/// Full anki.notetypes.Notetype, enough to edit and write back through
+/// update_notetype. `kind` is 0 normal / 1 cloze.
+struct NotetypeData
+{
+    qint64 id = 0;
+    QString name;
+    int kind = 0;
+    uint32_t sortFieldIdx = 0;
+    QString css;
+    QString latexPre;
+    QString latexPost;
+    bool latexSvg = false;
+    int originalStockKind = 0;
+    qint64 originalId = 0;
+    bool hasOriginalId = false;
+    QByteArray other;
+    QVector<NotetypeFieldData> fields;
+    QVector<NotetypeTemplateData> templates;
+};
+
+/// anki.notetypes.ChangeNotetypeInfo — the suggested field/template mapping the
+/// backend hands back for an old→new note type pair, plus the ids/schema the
+/// change_notetype request needs echoed back.
+struct ChangeNotetypeInfo
+{
+    QStringList oldFieldNames;
+    QStringList oldTemplateNames;
+    QStringList newFieldNames;
+    QStringList newTemplateNames;
+    QString oldNotetypeName;
+    qint64 oldNotetypeId = 0;
+    qint64 newNotetypeId = 0;
+    qint64 currentSchema = 0;
+    bool isCloze = false;
+    // target field/template -> source index; -1 means "leave blank / no template"
+    QVector<int> newFields;
+    QVector<int> newTemplates;
 };
 
 /// Subset of anki.notes.Note as returned by new_note; add_note assigns id and
@@ -222,6 +352,10 @@ qint64 decodeDefaultNotetypeId(const QByteArray &reply, QString *error);
 // card_ids (field 1, mode SUSPEND=0 is the elided default).
 QByteArray encodeCardIds(qint64 cardId);
 QByteArray encodeSetFlag(qint64 cardId, uint32_t flag);
+// anki.scheduler.UnburyDeckRequest { int64 deck_id = 1; Mode mode = 2; }
+// Mode ALL=0 (elided), SCHED_ONLY=1, USER_ONLY=2.
+QByteArray encodeUnburyDeckRequest(qint64 deckId, int mode);
+
 // anki.scheduler.BuryOrSuspendCardsRequest { repeated int64 card_ids = 1;
 //   bool include_siblings = 2; Mode mode = 3; } with mode BURY=1. Suspend keeps
 //   using encodeCardIds (mode 0 is the elided default); undo with
@@ -242,6 +376,32 @@ QByteArray encodeBuryOrSuspendNote(qint64 noteId, int mode);
 //   rejected. config_key is elided (SET_DUE_BROWSER = 0), which is what the
 //   browser's set-due action uses.
 QByteArray encodeSetDueDate(const QVector<qint64> &cardIds, const QString &days);
+
+// anki.cards.SetDeckRequest { repeated int64 card_ids = 1; int64 deck_id = 2; }
+// Batch move of cards to another deck (browser "move cards").
+QByteArray encodeSetDeckRequest(const QVector<qint64> &cardIds, qint64 deckId);
+
+// Batch form of SetFlagRequest (repeated int64 card_ids = 1; uint32 flag = 2).
+// flag 0 clears the flag and is the elided default.
+QByteArray encodeSetFlagList(const QVector<qint64> &cardIds, uint32_t flag);
+
+// anki.scheduler.GradeNowRequest { repeated int64 card_ids = 1;
+//   CardAnswer.Rating rating = 2; } with Rating AGAIN=1 HARD=2 GOOD=3 EASY=4.
+QByteArray encodeGradeNowRequest(const QVector<qint64> &cardIds, int rating);
+
+// anki.scheduler.SortCardsRequest { repeated int64 card_ids = 1;
+//   uint32 starting_from = 2; uint32 step_size = 3; bool randomize = 4;
+//   bool shift_existing = 5; } — rewrites new-card positions (reposition).
+QByteArray encodeSortCardsRequest(const QVector<qint64> &cardIds, uint32_t startingFrom,
+                                  uint32_t stepSize, bool randomize, bool shiftExisting);
+
+// anki.scheduler.RepositionDefaultsResponse { bool random = 1; bool shift = 2; }
+struct RepositionDefaults
+{
+    bool random = false;
+    bool shift = false;
+};
+RepositionDefaults decodeRepositionDefaults(const QByteArray &reply, QString *error);
 
 // B37 · 重置为新卡（scheduler 17/18）。官方客户端先问 Defaults（context BROWSER），
 // 再把 restore_position/reset_counts 原样带进 ScheduleCardsAsNewRequest；log 恒 true
@@ -265,8 +425,50 @@ QByteArray encodeNoteIdsAndTags(const QVector<qint64> &noteIds, const QString &t
 // anki.media.AddMediaFileRequest { string desired_name = 1; bytes data = 2; }
 QByteArray encodeAddMediaFile(const QString &name, const QByteArray &data);
 
+// ---- field editing (notes / media / tags) ----
+
+// anki.media.AddMediaFromPathRequest { string path = 1; } -> generic.String
+QByteArray encodeAddMediaFromPath(const QString &path);
+// generic.String { string val = 1; } - reply of add_media_from_path.
+QString decodeString(const QByteArray &reply, QString *error);
+
+/// B55 · typing answer. `provided` may legitimately be empty (the user typed
+/// nothing), so it is written even when empty instead of being elided.
+QByteArray encodeCompareAnswer(const QString &expected, const QString &provided, bool combining);
+/// ExtractClozeForTypingRequest { string text = 1; uint32 ordinal = 2; }
+QByteArray encodeExtractClozeForTyping(const QString &text, uint32_t ordinal);
+
+// anki.notes.NoteFieldsCheckRequest is a Note { notetype_id = 3; repeated string fields = 7; }.
+QByteArray encodeNoteFieldsCheck(qint64 notetypeId, const QStringList &fields);
+// anki.notes.NoteFieldsCheckResponse { State state = 1; }
+// 0 NORMAL, 1 EMPTY, 2 DUPLICATE, 3 MISSING_CLOZE, 4 NOTETYPE_NOT_CLOZE, 5 FIELD_NOT_CLOZE.
+int decodeNoteFieldsCheckState(const QByteArray &reply, QString *error);
+
+// anki.tags.CompleteTagRequest { string input = 1; uint32 match_limit = 2; }
+QByteArray encodeCompleteTag(const QString &input, uint32_t matchLimit);
+// CompleteTagResponse { repeated string tags = 1; } - same shape as generic.StringList,
+// so decodeStringList() reads it.
+
 // anki.generic.StringList { repeated string vals = 1; } — reply of tags all_tags.
 QStringList decodeStringList(const QByteArray &reply, QString *error);
+
+// anki.tags.RenameTagsRequest { string current_prefix = 1; string new_prefix = 2; }
+// and ReparentTagsRequest { repeated string tags = 1; string new_parent = 2; }
+QByteArray encodeRenameTagsRequest(const QString &currentPrefix, const QString &newPrefix);
+QByteArray encodeReparentTagsRequest(const QStringList &tags, const QString &newParent);
+
+// anki.tags.FindAndReplaceTagRequest { repeated int64 note_ids = 1; string search = 2;
+//   string replacement = 3; bool regex = 4; bool match_case = 5; }
+// Empty note_ids means every note, matching the backend's service contract.
+// The replacement may not contain a tag separator (space); an empty
+// replacement deletes the matching tags. Reply is OpChangesWithCount, where
+// the count is the number of notes whose tags changed.
+QByteArray encodeFindAndReplaceTagRequest(const QVector<qint64> &noteIds, const QString &search,
+                                          const QString &replacement, bool regex, bool matchCase);
+
+// anki.tags.TagTreeNode { string name=1; repeated TagTreeNode children=2;
+//   uint32 level=3; bool collapsed=4; }
+TagTreeNode decodeTagTree(const QByteArray &reply, QString *error);
 
 // anki.notes.NoteId { int64 nid = 1; } — request for notes get_note.
 QByteArray encodeNoteId(qint64 noteId);
@@ -302,6 +504,54 @@ ImportLogCounts decodeImportLog(const QByteArray &reply, QString *error);
 // limit is the whole_collection oneof arm; options booleans per proto fields.
 QByteArray encodeExportApkgRequest(const QString &outPath, bool withScheduling,
                                    bool withDeckConfigs, bool withMedia, bool legacy);
+// Same request with ExportLimit.deck_id set instead of whole_collection.
+QByteArray encodeExportDeckRequest(const QString &outPath, qint64 deckId, bool withScheduling,
+                                   bool withDeckConfigs, bool withMedia, bool legacy);
+
+// anki.import_export.CsvMetadataRequest { string path = 1; optional delimiter=2,
+//   notetype_id=3, deck_id=4, is_html=5 }. Zero ids let the backend sniff.
+QByteArray encodeCsvMetadataRequest(const QString &path, qint64 notetypeId = 0,
+                                    qint64 deckId = 0);
+
+// anki.import_export.ImportCsvRequest { string path = 1; CsvMetadata metadata = 2; }
+// metadataRaw is the verbatim CsvMetadata returned by get_csv_metadata (39/5).
+QByteArray encodeImportCsvRequest(const QString &path, const QByteArray &metadataRaw);
+
+// import_json_file takes generic.String { string val = 1; } and replies with an
+// ImportResponse (decoded by decodeImportLog).
+QByteArray encodeImportJsonFile(const QString &path);
+
+// anki.import_export.ExportNoteCsvRequest / ExportCardCsvRequest, both limited
+// to the whole_collection oneof arm. Replies are generic.UInt32 note/card counts.
+QByteArray encodeExportNoteCsvRequest(const QString &outPath, bool withHtml, bool withTags,
+                                      bool withDeck, bool withNotetype, bool withGuid);
+QByteArray encodeExportCardCsvRequest(const QString &outPath, bool withHtml);
+
+// ---- collection maintenance (service 3) ----
+
+// anki.collection.CreateBackupRequest { string backup_folder = 1; bool force = 2;
+//   bool wait_for_completion = 3; } -> generic.Bool { bool val = 1; }
+QByteArray encodeCreateBackupRequest(const QString &backupFolder, bool force, bool waitForCompletion);
+bool decodeBool(const QByteArray &reply, QString *error);
+
+// anki.collection.CheckDatabaseResponse { repeated string problems = 1; }
+QStringList decodeCheckDatabase(const QByteArray &reply, QString *error);
+
+// ---- media maintenance (service 41) ----
+
+// anki.media.TrashMediaFilesRequest { repeated string fnames = 1; }
+QByteArray encodeTrashMediaFilesRequest(const QStringList &fileNames);
+MediaCheckData decodeCheckMedia(const QByteArray &reply, QString *error);
+
+// ---- empty cards (service 27 / cards service 5) ----
+
+EmptyCardsData decodeEmptyCards(const QByteArray &reply, QString *error);
+
+// anki.cards.RemoveCardsRequest { repeated int64 card_ids = 1; }
+QByteArray encodeRemoveCardsRequest(const QVector<qint64> &cardIds);
+
+// anki.collection.OpChangesWithCount { OpChanges changes = 1; uint32 count = 2; }
+qint64 decodeOpChangesWithCount(const QByteArray &reply, QString *error);
 
 // anki.generic.UInt32 { uint32 val = 1; }
 qint64 decodeUInt32(const QByteArray &reply, QString *error);
@@ -332,9 +582,47 @@ BrowserRowData decodeBrowserRow(const QByteArray &reply, QString *error);
 // anki.notetypes.NotetypeNames { repeated NotetypeNameId entries = 1; }
 QVector<NotetypeName> decodeNotetypeNames(const QByteArray &reply, QString *error);
 
+// anki.notetypes.NotetypeUseCounts { repeated NotetypeNameIdUseCount entries = 1; }
+QVector<NotetypeUseCount> decodeNotetypeUseCounts(const QByteArray &reply, QString *error);
+
+// anki.notetypes.NotetypeId { int64 ntid = 1; } — get/remove/restore requests.
+QByteArray encodeNotetypeId(qint64 notetypeId);
+
+// Full anki.notetypes.Notetype, for add_notetype/update_notetype. The id is
+// omitted when it is 0 (add allocates one); update echoes the decoded id.
+QByteArray encodeNotetype(const NotetypeData &notetype);
+NotetypeData decodeNotetype(const QByteArray &reply, QString *error);
+
+// anki.notetypes.StockNotetype { Kind kind = 1; } — request for
+// get_stock_notetype_legacy (23/5). 0 Basic, 1 Basic+reversed, 2 optional
+// reversed, 3 typing, 4 cloze, 5 image occlusion.
+QByteArray encodeStockNotetype(int kind);
+
+// generic.Json { bytes json = 1; } — add_notetype_legacy (23/2) takes the JSON
+// returned by get_stock_notetype_legacy unchanged. Reply is OpChangesWithId.
+QByteArray encodeJson(const QByteArray &json);
+
+// anki.notetypes.RestoreNotetypeToStockRequest { NotetypeId notetype_id = 1;
+//   optional StockNotetype.Kind force_kind = 2; } — forceKind < 0 omits it.
+QByteArray encodeRestoreNotetypeToStock(qint64 notetypeId, int forceKind);
+
 // anki.notetypes.Notetype { … repeated Field fields = 8; } — Field{ord=1, name=2}.
 // Returns the field names in proto order (== ordinal order).
 QStringList decodeNotetypeFieldNames(const QByteArray &reply, QString *error);
+
+// anki.notetypes.GetChangeNotetypeInfoRequest { old_notetype_id = 1;
+//   new_notetype_id = 2; } -> ChangeNotetypeInfo { repeated string old_field_names=1,
+//   old_template_names=2, new_field_names=3, new_template_names=4;
+//   ChangeNotetypeRequest input=5; string old_notetype_name=6; }
+QByteArray encodeGetChangeNotetypeInfo(qint64 oldNotetypeId, qint64 newNotetypeId);
+ChangeNotetypeInfo decodeChangeNotetypeInfo(const QByteArray &reply, QString *error);
+
+// anki.notetypes.ChangeNotetypeRequest { repeated int64 note_ids=1;
+//   repeated int32 new_fields=2; repeated int32 new_templates=3;
+//   int64 old_notetype_id=4; int64 new_notetype_id=5; int64 current_schema=6;
+//   string old_notetype_name=7; bool is_cloze=8; } — the mapping arrays use -1
+//   for "blank", so they are written even when the value is 0.
+QByteArray encodeChangeNotetype(const QVector<qint64> &noteIds, const ChangeNotetypeInfo &info);
 
 /// Copies the raw SchedulingState of one slot out of a SchedulingStates body.
 /// Slots: 1=current 2=again 3=hard 4=good 5=easy. Empty when absent.

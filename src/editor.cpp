@@ -4,16 +4,36 @@
 #include "addons.h"
 #include "cardlink.h"
 #include "notelink.h"
+#include "voice_recorder.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
 #include <QComboBox>
+#include <QCompleter>
+#include <QDateTime>
+#include <QDir>
+#include <QEvent>
+#include <QFile>
+#include <QFileDialog>
+#include <QImage>
+#include <QKeyEvent>
+#include <QMimeData>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QShortcut>
+#include <QStringListModel>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QVBoxLayout>
@@ -52,6 +72,7 @@ void AddNoteDialog::rebuildFields()
     for (const QString &name : fieldNames) {
         auto *editor = new QPlainTextEdit(this);
         editor->setMaximumHeight(72);
+        editor->installEventFilter(this);
 
         // B18 · Frozen Fields: the pin lives next to the field name. Pinned
         // fields survive saving and their last value is restored on reopen.
@@ -127,13 +148,44 @@ void AddNoteDialog::save()
         return;
     }
 
+    QStringList tags;
+    for (const QString &tag : m_tags->text().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const QString trimmed = tag.trimmed();
+        if (!trimmed.isEmpty()) {
+            tags.push_back(trimmed);
+        }
+    }
+
     QString error;
-    if (m_backend->addNote(notetypeId, m_deck->itemData(deckIndex).toLongLong(), fields, &error) <= 0) {
+    // Native NoteFieldsCheck: stop on an effectively-empty first field even
+    // when it only looks non-empty after strip_html. Duplicate/cloze states
+    // are informational only; Anki lets the user save anyway.
+    if (m_backend->noteFieldsCheck(notetypeId, fields, &error) == 1) {
+        QMessageBox::warning(this, QStringLiteral("添加卡片"),
+                             QStringLiteral("第一个字段不能为空。"));
+        return;
+    }
+    error.clear();
+
+    const qint64 noteId = m_backend->addNoteWithTags(
+        notetypeId, m_deck->itemData(deckIndex).toLongLong(), fields, tags, &error);
+    if (noteId <= 0) {
         QMessageBox::warning(this, QStringLiteral("添加卡片"),
                              error.isEmpty() ? QStringLiteral("保存失败") : error);
         return;
     }
     ++m_addedCount;
+    QString preview = fields.first();
+    preview.replace(QLatin1String("<br>"), QLatin1String(" "));
+    if (preview.size() > 40) {
+        preview = preview.left(40) + QStringLiteral("…");
+    }
+    auto *item = new QListWidgetItem(QStringLiteral("#%1 · %2").arg(noteId).arg(preview));
+    item->setData(Qt::UserRole, noteId);
+    m_history->insertItem(0, item);
+    while (m_history->count() > 20) {
+        delete m_history->takeItem(m_history->count() - 1);
+    }
 
     bool anyFrozen = false;
     QSettings prefs = editorPreferences();
@@ -158,6 +210,114 @@ void AddNoteDialog::save()
     m_hint->setText(QStringLiteral("已添加 %1 条 · 固定字段已保留，可继续添加").arg(m_addedCount));
     if (firstFree) {
         firstFree->setFocus();
+    }
+}
+
+void AddNoteDialog::attachMedia()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("导入媒体"), QString(),
+        QStringLiteral("媒体文件 (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.svg *.avif "
+                       "*.ico *.mp3 *.ogg *.opus *.wav *.m4a *.flac *.mp4 *.webm *.mov)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QString error;
+    const QString stored = m_backend->addMediaFromPath(path, &error);
+    if (stored.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("导入媒体"),
+                             error.isEmpty() ? QStringLiteral("媒体导入失败") : error);
+        return;
+    }
+    QPlainTextEdit *target = m_lastFocusedField;
+    if (!m_fieldEditors.contains(target)) {
+        target = m_fieldEditors.isEmpty() ? nullptr : m_fieldEditors.first();
+    }
+    if (!target) {
+        return;
+    }
+    const QString suffix = QFileInfo(stored).suffix().toLower();
+    const bool image =
+        QStringLiteral("png jpg jpeg gif bmp webp svg avif ico").split(QLatin1Char(' ')).contains(suffix);
+    if (image) {
+        target->insertPlainText(QStringLiteral("<img src=\"%1\">").arg(stored));
+    } else {
+        target->insertPlainText(QStringLiteral("[sound:%1]").arg(stored));
+    }
+    target->setFocus();
+}
+
+bool AddNoteDialog::eventFilter(QObject *watched, QEvent *event)
+{
+    // Ctrl+V with an image on the clipboard (screenshot, copied picture)
+    // stores the image in the media folder and inserts it inline, instead of
+    // silently dropping the paste because the field only takes text.
+    if (event->type() == QEvent::KeyPress) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->matches(QKeySequence::Paste)) {
+            const QMimeData *mime = QApplication::clipboard()->mimeData();
+            auto *field = qobject_cast<QPlainTextEdit *>(watched);
+            if (field && mime && mime->hasImage() && !mime->hasText()) {
+                const QImage image = qvariant_cast<QImage>(mime->imageData());
+                if (!image.isNull()) {
+                    QByteArray bytes;
+                    QBuffer buffer(&bytes);
+                    buffer.open(QIODevice::WriteOnly);
+                    if (image.save(&buffer, "PNG")) {
+                        QString error;
+                        const QString stored = m_backend->storeMediaFile(
+                            QStringLiteral("pasted-%1.png")
+                                .arg(QDateTime::currentMSecsSinceEpoch()),
+                            bytes, &error);
+                        if (!stored.isEmpty()) {
+                            field->insertPlainText(QStringLiteral("<img src=\"%1\">").arg(stored));
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
+void AddNoteDialog::toggleRecording()
+{
+    if (m_recorder->isRecording()) {
+        m_recorder->stop();
+        return;
+    }
+    const QString path = QDir(QDir::tempPath()).filePath(
+        QStringLiteral("anki-qt-rec-%1.wav").arg(QDateTime::currentMSecsSinceEpoch()));
+    QString error;
+    if (!m_recorder->start(path, &error)) {
+        QMessageBox::warning(this, QStringLiteral("录音"),
+                             error.isEmpty() ? QStringLiteral("无法开始录音") : error);
+        return;
+    }
+    m_recordPath = path;
+    m_recordButton->setText(QStringLiteral("停止录音"));
+}
+
+void AddNoteDialog::recordingFinished(const QString &path)
+{
+    m_recordButton->setText(QStringLiteral("录音"));
+    QString error;
+    const QString stored = m_backend->addMediaFromPath(path, &error);
+    QFile::remove(path);
+    m_recordPath.clear();
+    if (stored.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("录音"),
+                             error.isEmpty() ? QStringLiteral("录音导入失败") : error);
+        return;
+    }
+    QPlainTextEdit *target = m_lastFocusedField;
+    if (!m_fieldEditors.contains(target)) {
+        target = m_fieldEditors.isEmpty() ? nullptr : m_fieldEditors.first();
+    }
+    if (target) {
+        target->insertPlainText(QStringLiteral("[sound:%1]").arg(stored));
+        target->setFocus();
     }
 }
 
@@ -193,6 +353,43 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
 
     form->addRow(QStringLiteral("牌组"), m_deck);
     form->addRow(QStringLiteral("笔记类型"), m_notetype);
+    m_tags = new QLineEdit(this);
+    m_tags->setPlaceholderText(QStringLiteral("空格分隔，例如 日语::词汇 未掌握"));
+    m_tags->setClearButtonEnabled(true);
+    m_tagModel = new QStringListModel(this);
+    m_tagCompleter = new QCompleter(m_tagModel, this);
+    m_tagCompleter->setCaseSensitivity(Qt::CaseInsensitive);
+    m_tagCompleter->setCompletionMode(QCompleter::PopupCompletion);
+    m_tagCompleter->setWidget(m_tags);
+    form->addRow(QStringLiteral("标签"), m_tags);
+    // Complete only the trailing space-separated tag, using the collection's
+    // native complete_tag search (the same suggestion source Anki uses).
+    connect(m_tags, &QLineEdit::textEdited, this, [this](const QString &) {
+        const QString text = m_tags->text();
+        const QString token = text.mid(text.lastIndexOf(QLatin1Char(' ')) + 1);
+        if (token.isEmpty()) {
+            m_tagModel->setStringList(QStringList());
+            m_tagCompleter->popup()->hide();
+            return;
+        }
+        QString error;
+        const QStringList suggestions = m_backend->completeTag(token, 10, &error);
+        if (!error.isEmpty() || suggestions.isEmpty()) {
+            m_tagModel->setStringList(QStringList());
+            m_tagCompleter->popup()->hide();
+            return;
+        }
+        m_tagModel->setStringList(suggestions);
+        m_tagCompleter->setCompletionPrefix(token);
+        m_tagCompleter->complete();
+    });
+    connect(m_tagCompleter, QOverload<const QString &>::of(&QCompleter::activated), this,
+            [this](const QString &choice) {
+                const QString text = m_tags->text();
+                const int start = text.lastIndexOf(QLatin1Char(' ')) + 1;
+                m_tags->setText(text.left(start) + choice + QLatin1Char(' '));
+                m_tags->setCursorPosition(m_tags->text().size());
+            });
     layout->addLayout(form);
 
     auto *insertLink = new QPushButton(QStringLiteral("插入卡片链接…"), this);
@@ -295,9 +492,21 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
     toolsLayout->addWidget(italic);
     toolsLayout->addWidget(highlight);
     toolsLayout->addWidget(cloze);
+    auto *attach = new QPushButton(QStringLiteral("媒体…"), this);
+    attach->setToolTip(QStringLiteral("F3 · 导入图片/音频/视频并插入当前字段"));
+    toolsLayout->addWidget(attach);
+    m_recordButton = new QPushButton(QStringLiteral("录音"), this);
+    m_recordButton->setToolTip(QStringLiteral("F5 · 录制本人口述，停止后导入并插入 [sound:]"));
+    toolsLayout->addWidget(m_recordButton);
     toolsLayout->addStretch(1);
     layout->addWidget(toolsRow);
     layout->addLayout(m_fieldsForm);
+
+    layout->addWidget(new QLabel(QStringLiteral("最近添加"), this));
+    m_history = new QListWidget(this);
+    m_history->setMaximumHeight(88);
+    m_history->setToolTip(QStringLiteral("本次会话里刚刚保存的笔记"));
+    layout->addWidget(m_history);
 
     m_hint = new QLabel(this);
     m_hint->setWordWrap(true);
@@ -316,6 +525,14 @@ AddNoteDialog::AddNoteDialog(AnkiBackend *backend, QWidget *parent)
     connect(m_notetype, &QComboBox::currentIndexChanged, this, [this](int) { rebuildFields(); });
     connect(saveButton, &QPushButton::clicked, this, &AddNoteDialog::save);
     connect(doneButton, &QPushButton::clicked, this, &QDialog::accept);
+    connect(attach, &QPushButton::clicked, this, &AddNoteDialog::attachMedia);
+    auto *mediaShortcut = new QShortcut(QKeySequence(Qt::Key_F3), this);
+    connect(mediaShortcut, &QShortcut::activated, this, &AddNoteDialog::attachMedia);
+    m_recorder = new VoiceRecorder(this);
+    connect(m_recorder, &VoiceRecorder::finished, this, &AddNoteDialog::recordingFinished);
+    connect(m_recordButton, &QPushButton::clicked, this, &AddNoteDialog::toggleRecording);
+    auto *recordShortcut = new QShortcut(QKeySequence(Qt::Key_F5), this);
+    connect(recordShortcut, &QShortcut::activated, this, &AddNoteDialog::toggleRecording);
     connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
         auto *field = qobject_cast<QPlainTextEdit *>(now);
         if (m_fieldEditors.contains(field)) {
@@ -369,6 +586,63 @@ EditNoteDialog::EditNoteDialog(AnkiBackend *backend, qint64 noteId, QWidget *par
     }
     layout->addLayout(form);
 
+    auto *tagsForm = new QFormLayout();
+    m_tagsEdit = new QLineEdit(this);
+    m_tagsEdit->setText(m_tags.join(QLatin1Char(' ')));
+    m_tagsEdit->setClearButtonEnabled(true);
+    tagsForm->addRow(QStringLiteral("标签"), m_tagsEdit);
+    layout->addLayout(tagsForm);
+
+    // 双链：编辑既有笔记时也能插入卡片链接和笔记双链，和新增对话框一致。
+    auto insertTarget = [this]() -> QPlainTextEdit * {
+        QPlainTextEdit *target = m_lastFocusedField;
+        if (!m_fieldEditors.contains(target)) {
+            target = m_fieldEditors.isEmpty() ? nullptr : m_fieldEditors.first();
+        }
+        return target;
+    };
+    auto *linkRow = new QHBoxLayout();
+    auto *insertCard = new QPushButton(QStringLiteral("插入卡片链接…"), this);
+    insertCard->setObjectName(QStringLiteral("editInsertCardLink"));
+    insertCard->setToolTip(QStringLiteral("搜索一张已有卡片，把 [[卡片id]] 插进当前字段"));
+    connect(insertCard, &QPushButton::clicked, this, [this, insertTarget]() {
+        CardLinkPickerDialog picker(m_backend, this);
+        if (picker.exec() != QDialog::Accepted || picker.selectedCardId() <= 0) {
+            return;
+        }
+        if (QPlainTextEdit *target = insertTarget()) {
+            target->insertPlainText(cardLinkText(picker.selectedCardId()));
+            target->setFocus();
+        }
+    });
+    auto *insertNote = new QPushButton(QStringLiteral("插入笔记双链…"), this);
+    insertNote->setObjectName(QStringLiteral("editInsertNoteLink"));
+    insertNote->setToolTip(QStringLiteral("搜索一条已有笔记，把 [[笔记名]] 插进当前字段"));
+    connect(insertNote, &QPushButton::clicked, this, [this, insertTarget]() {
+        NoteLinkPickerDialog picker(m_backend, this);
+        if (picker.exec() != QDialog::Accepted || picker.selectedTitle().isEmpty()) {
+            return;
+        }
+        if (QPlainTextEdit *target = insertTarget()) {
+            target->insertPlainText(QStringLiteral("[[%1]]").arg(picker.selectedTitle()));
+            target->setFocus();
+        }
+    });
+    linkRow->addWidget(insertCard);
+    linkRow->addWidget(insertNote);
+    linkRow->addStretch(1);
+    layout->addLayout(linkRow);
+    if (!m_fieldEditors.isEmpty()) {
+        m_lastFocusedField = m_fieldEditors.first();
+    }
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
+        if (auto *field = qobject_cast<QPlainTextEdit *>(now)) {
+            if (m_fieldEditors.contains(field)) {
+                m_lastFocusedField = field;
+            }
+        }
+    });
+
     auto *buttons = new QHBoxLayout();
     auto *saveButton = new QPushButton(QStringLiteral("保存"), this);
     auto *cancelButton = new QPushButton(QStringLiteral("取消"), this);
@@ -402,7 +676,14 @@ void EditNoteDialog::save()
     updated.id = m_noteId;
     updated.notetypeId = m_notetypeId;
     updated.mtimeSecs = m_mtimeSecs;
-    updated.tags = m_tags;
+    QStringList tags;
+    for (const QString &tag : m_tagsEdit->text().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const QString trimmed = tag.trimmed();
+        if (!trimmed.isEmpty()) {
+            tags.push_back(trimmed);
+        }
+    }
+    updated.tags = tags;
     updated.fields = fields;
     QString error;
     if (!m_backend->updateNotes({updated}, &error)) {

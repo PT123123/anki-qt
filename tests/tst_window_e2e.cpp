@@ -35,6 +35,7 @@
 #include "proto_wire.h"
 #include "reviewer.h"
 #include "savedsearch.h"
+#include "typeanswer.h"
 
 // B4 / B6 shell drive, inside a real window.
 //
@@ -149,6 +150,8 @@ private slots:
     void init();
 
     void reviewerRevealsAnswerWithSpaceAndExitsWithEscape();
+    void reviewerTypeAnswerComparesAndFlags();
+    void reviewerClozeClickRevealsText();
     void reviewerEaseButtonAnswersAndCtrlZUndoes();
     void reviewerSkipMovesOnWithoutChangingProgress();
     void reviewerDoubleLinkPanelListsLinks();
@@ -367,6 +370,156 @@ void TestWindowE2E::reviewerRevealsAnswerWithSpaceAndExitsWithEscape()
     QTest::qWait(300);
     QCOMPARE(finished.count(), 1);
 
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerTypeAnswerComparesAndFlags()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("typeanswer"), QStringLiteral("E2EDeckType"),
+                  &seeded),
+             qPrintable(m_failure));
+
+    QString error;
+    // Stock "Basic (type in the answer)": its template carries {{type:Front}}.
+    const qint64 typingNotetype = backend.addStockNotetype(3, &error);
+    QVERIFY2(typingNotetype > 0, qPrintable(error));
+    QVERIFY2(backend.addNote(typingNotetype, seeded.deckId,
+                             {QStringLiteral("E2ETYPEANSWER"), QStringLiteral("E2ETYPEBACK")},
+                             &error),
+             qPrintable(error));
+    const QVector<qint64> cards = backend.searchCards(QStringLiteral("E2ETYPEANSWER"), &error);
+    QVERIFY2(!cards.isEmpty(), qPrintable(error));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+
+    auto eval = [&](const QString &script, QString *json) {
+        return card->evalJs(script, json, &error);
+    };
+
+    // The front field is replaced by the typing input, not printed.
+    bool inputReady = false;
+    for (int waited = 0; waited <= 30000; waited += 100) {
+        QString json;
+        if (eval(QStringLiteral("document.getElementById('typeans') ? 'yes' : 'no'"), &json)
+            && json.contains(QStringLiteral("yes"))) {
+            inputReady = true;
+            break;
+        }
+        QTest::qWait(100);
+    }
+    QVERIFY2(inputReady, qPrintable(QStringLiteral("no typeans input: %1").arg(m_failure)));
+
+    // Stock "Basic (type in the answer)" asks for the Back field.
+    QString json;
+    QVERIFY2(eval(QStringLiteral(
+                      "var el=document.getElementById('typeans');"
+                      "el.focus();"
+                      "el.value='E2ETYPEBACK';"
+                      "el.dispatchEvent(new Event('input',{bubbles:true}));"),
+                  &json),
+             qPrintable(error));
+    // Focus/input travel as web messages; let the shell record the typed text.
+    QTest::qWait(300);
+    QSignalSpy messages(card, &CardHost::webMessageReceived);
+    QVERIFY2(eval(QStringLiteral(
+                      "document.getElementById('typeans')"
+                      ".dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));"),
+                  &json),
+             qPrintable(error));
+    bool gotSubmit = false;
+    QString submittedValue;
+    for (int waited = 0; waited < 3000 && !gotSubmit; waited += 50) {
+        QTest::qWait(50);
+        for (const QList<QVariant> &arguments : messages) {
+            QString action;
+            QString value;
+            if (decodeTypeAnswerMessage(arguments.at(0).toString(), &action, &value)
+                && action == QStringLiteral("submit")) {
+                gotSubmit = true;
+                submittedValue = value;
+            }
+        }
+    }
+    QVERIFY2(gotSubmit, qPrintable(QStringLiteral("Enter produced no submit message (%1)")
+                                       .arg(messages.count())));
+    QCOMPARE(submittedValue, QStringLiteral("E2ETYPEBACK"));
+
+    QVERIFY2(waitQa(card, QStringLiteral("E2ETYPEBACK"), QString(), 30000),
+             qPrintable(QStringLiteral("Enter did not show the comparison: %1")
+                            .arg(m_failure)));
+    QString answerHtml;
+    eval(QStringLiteral("document.getElementById('qa').innerHTML"), &answerHtml);
+    QVERIFY2(eval(QStringLiteral("document.querySelector('.typeGood') ? 'good' : 'none'"),
+                  &json)
+                 && json.contains(QStringLiteral("good")),
+             qPrintable(QStringLiteral("compare_answer did not mark the matching part: %1")
+                            .arg(answerHtml)));
+
+    // Ctrl+5, one hop downstream of WebView2's accelerator bridge.
+    emit card->flagShortcutPressed(5);
+    QTest::qWait(200);
+    const CardFullData full = backend.cardFull(cards.first(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(quint32(full.flags), quint32(5));
+
+    QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
+    backend.shutdown();
+}
+
+void TestWindowE2E::reviewerClozeClickRevealsText()
+{
+    AnkiBackend backend;
+    Seeded seeded;
+    QVERIFY2(seed(backend, QStringLiteral("clozeclick"), QStringLiteral("E2EDeckCloze"),
+                  &seeded),
+             qPrintable(m_failure));
+
+    QString error;
+    const qint64 clozeNotetype = backend.addStockNotetype(4, &error);
+    QVERIFY2(clozeNotetype > 0, qPrintable(error));
+    QVERIFY2(backend.addNote(clozeNotetype, seeded.deckId,
+                             {QStringLiteral("{{c1::E2ECLOZE}}"), QStringLiteral("extra")},
+                             &error),
+             qPrintable(error));
+
+    ReviewerView reviewer(&backend);
+    reviewer.setMediaDirectory(seeded.dir + QStringLiteral("/media"));
+    reviewer.resize(900, 600);
+    reviewer.show();
+    QVERIFY2(reviewer.start(seeded.deckId), qPrintable(m_failure));
+    CardHost *card = bringUpHost(&reviewer);
+    QVERIFY2(card != nullptr, qPrintable(m_failure));
+
+    QString json;
+    bool hidden = false;
+    for (int waited = 0; waited <= 30000; waited += 100) {
+        if (card->evalJs(QStringLiteral(
+                             "document.querySelectorAll('.cloze[data-cloze]').length"),
+                         &json, &error)
+            && json.trimmed().toInt() > 0) {
+            hidden = true;
+            break;
+        }
+        QTest::qWait(100);
+    }
+    QVERIFY2(hidden, qPrintable(QStringLiteral("no hidden cloze: %1").arg(m_failure)));
+
+    QVERIFY2(card->evalJs(QStringLiteral(
+                              "var el=document.querySelector('.cloze[data-cloze]');"
+                              "el.click();"
+                              "el.textContent"),
+                          &json, &error),
+             qPrintable(error));
+    QVERIFY2(json.contains(QStringLiteral("E2ECLOZE")), qPrintable(json));
     QVERIFY2(m_dialogs.isEmpty(), qPrintable(m_dialogs.join(QStringLiteral(" ; "))));
     backend.shutdown();
 }
@@ -885,6 +1038,12 @@ void TestWindowE2E::editNoteDialogSavesFields()
     QVERIFY2(editors.at(0)->toPlainText().contains(QStringLiteral("E2EEDITFRONT")),
              qPrintable(editors.at(0)->toPlainText()));
     editors.at(0)->setPlainText(QStringLiteral("E2EEDITFRONT2"));
+
+    // 编辑既有笔记与新增对话框保持同一套双链入口。
+    QVERIFY2(dialog.findChild<QPushButton *>(QStringLiteral("editInsertCardLink")) != nullptr,
+             "edit dialog lost the insert-card-link entry");
+    QVERIFY2(dialog.findChild<QPushButton *>(QStringLiteral("editInsertNoteLink")) != nullptr,
+             "edit dialog lost the insert-note-link entry");
 
     QPushButton *save = nullptr;
     for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
@@ -1602,6 +1761,18 @@ void TestWindowE2E::advancedColumnsAndTagChipsWireUp()
     auto *table = browser.findChild<QTableWidget *>();
     QVERIFY2(table != nullptr, "no QTableWidget in the browser view");
     QCOMPARE(table->columnCount(), 8); // 4 canonical + 4 advanced
+
+    auto *maintenance = browser.findChild<QToolButton *>(QStringLiteral("browserMaintenance"));
+    QVERIFY2(maintenance != nullptr, "no maintenance button");
+    QVERIFY2(maintenance->menu() != nullptr, "the maintenance button has no menu");
+    QVERIFY2(actionWithText(maintenance->menu(), QStringLiteral("检查媒体…")) != nullptr,
+             "maintenance menu lost check-media");
+    QVERIFY2(actionWithText(maintenance->menu(), QStringLiteral("立即备份…")) != nullptr,
+             "maintenance menu lost create-backup");
+    QVERIFY2(actionWithText(maintenance->menu(), QStringLiteral("清理未使用标签")) != nullptr,
+             "maintenance menu lost clear-unused-tags");
+    QVERIFY2(actionWithText(maintenance->menu(), QStringLiteral("查看标签树…")) != nullptr,
+             "maintenance menu lost tag-tree");
 
     // The tag chip query is quoted so it stays literal data (spaces/regex safe).
     const QString query = addons::tagSearchQuery(QStringLiteral("lang-en"));

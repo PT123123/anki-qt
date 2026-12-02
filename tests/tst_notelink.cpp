@@ -196,7 +196,7 @@ void TestNoteLink::faceScriptTurnsTitleLinksIntoClickableAnchors()
 
     host.setHtml(QStringLiteral(
         "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
-        "<div id=\"qa\">见 [[双链甲]] 与 [[双链乙|别名乙]]，以及 [[1793887430884]]</div>"
+        "<div id=\"qa\">见 [[双链甲]] 与 [[双链乙|别名乙]]，以及 [[1793887430884]]，还有 [[2026 计划]]</div>"
         "<script>") + noteLinkMarkersScript() + QStringLiteral("</script></body></html>"));
 
     QString json;
@@ -204,7 +204,7 @@ void TestNoteLink::faceScriptTurnsTitleLinksIntoClickableAnchors()
     bool domUp = false;
     for (int attempt = 0; attempt < 300 && !domUp; ++attempt) {
         if (host.evalJs(QStringLiteral("document.querySelectorAll('.qt-notelink').length"), &json, &error)) {
-            domUp = (json == QStringLiteral("2"));
+            domUp = (json == QStringLiteral("3"));
         } else {
             QFAIL(qPrintable(QStringLiteral("evalJs failed: %1").arg(error)));
         }
@@ -212,13 +212,16 @@ void TestNoteLink::faceScriptTurnsTitleLinksIntoClickableAnchors()
             QTest::qWait(50);
         }
     }
-    QVERIFY2(domUp, qPrintable(QStringLiteral("expected 2 note links, got %1").arg(json)));
+    QVERIFY2(domUp, qPrintable(QStringLiteral("expected 3 note links, got %1").arg(json)));
 
     // 标题链接变成可点的锚点，数字链接原样留着（那是卡片 ID 的地盘）
     QVERIFY(host.evalJs(QStringLiteral("document.querySelector('.qt-notelink').textContent"), &json, &error));
     QCOMPARE(json, QStringLiteral("\"双链甲\""));
     QVERIFY(host.evalJs(QStringLiteral("document.querySelectorAll('.qt-notelink')[1].textContent"), &json, &error));
     QCOMPARE(json, QStringLiteral("\"别名乙\""));
+    // 以数字开头的标题仍是笔记双链，只有“纯数字”才让给卡片链接。
+    QVERIFY(host.evalJs(QStringLiteral("document.querySelectorAll('.qt-notelink')[2].textContent"), &json, &error));
+    QCOMPARE(json, QStringLiteral("\"2026 计划\""));
     QVERIFY(host.evalJs(QStringLiteral("document.getElementById('qa').textContent"), &json, &error));
     QVERIFY2(json.contains(QStringLiteral("[[1793887430884]]")), qPrintable(json));
 

@@ -32,7 +32,23 @@ QByteArray encodeAddDeck(const QString &name);
 // anki.decks.RemoveDecksRequest { repeated int64 deck_ids = 1; }
 QByteArray encodeRemoveDecks(qint64 deckId);
 
+// anki.decks.DeckId { int64 did = 1; } — also the request for get_deck and
+// the scheduler's filtered-deck rebuild/empty calls.
+QByteArray encodeDeckId(qint64 deckId);
+
+// anki.decks.RenameDeckRequest { int64 deck_id = 1; string new_name = 2; }
+QByteArray encodeRenameDeck(qint64 deckId, const QString &newName);
+
+// anki.decks.ReparentDecksRequest { repeated int64 deck_ids = 1; int64 new_parent = 2; }
+// new_parent 0 moves the decks to the top level.
+QByteArray encodeReparentDecks(const QVector<qint64> &deckIds, qint64 newParent);
+
 QVector<DeckEntry> decodeDeckNames(const QByteArray &reply, QString *error);
+
+// anki.decks.Deck { oneof kind { Normal normal = 6; Filtered filtered = 7; } }
+// Presence of field 7 is what marks a filtered deck; a normal deck must not be
+// offered rebuild/empty actions.
+bool decodeDeckIsFiltered(const QByteArray &reply, QString *error);
 
 // anki.collection.OpChangesWithId { OpChanges changes = 1; int64 id = 2; }
 qint64 decodeOpChangesWithId(const QByteArray &reply, QString *error);

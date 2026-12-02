@@ -40,6 +40,18 @@ public:
     qint64 addDeck(const QString &name, QString *error);
     bool removeDeck(qint64 id, QString *error);
 
+    /// B49 deck management. rename/reparent/unbury are undoable through the
+    /// collection history. deckIsFiltered gates the rebuild/empty actions: a
+    /// normal deck has no filtered kind, so rslib would reject those calls.
+    bool renameDeck(qint64 deckId, const QString &newName, QString *error);
+    qint64 reparentDecks(const QVector<qint64> &deckIds, qint64 newParent, QString *error);
+    bool deckIsFiltered(qint64 deckId, QString *error);
+    bool unburyDeck(qint64 deckId, QString *error);
+    qint64 rebuildFilteredDeck(qint64 deckId, QString *error);
+    bool emptyFilteredDeck(qint64 deckId, QString *error);
+    /// Exports one deck (with its children) as .apkg; returns the note count.
+    qint64 exportDeckApkg(const QString &outPath, qint64 deckId, QString *error);
+
     /// Reviewing. setCurrentDeck must run before getQueuedCards so the queue
     /// comes from the intended deck.
     bool setCurrentDeck(qint64 deckId, QString *error);
@@ -54,6 +66,12 @@ public:
     /// synthesizes through the OS speech engine and blocks until the file is
     /// written, so call it off the GUI thread.
     ExtractedAvTags extractAvTags(const QString &text, bool questionSide, QString *error);
+    /// B55 · typing answer. compareAnswer returns Anki's diff HTML
+    /// (`<code id=typeans>…`); extractClozeForTyping narrows a cloze field to
+    /// the ordinal being reviewed (1-based).
+    QString compareAnswer(const QString &expected, const QString &provided, bool combining,
+                          QString *error);
+    QString extractClozeForTyping(const QString &text, uint32_t ordinal, QString *error);
     QVector<TtsVoice> allTtsVoices(bool validate, QString *error);
     bool writeTtsStream(const QString &path, const QString &voiceId, float speed,
                         const QString &text, QString *error);
@@ -62,6 +80,9 @@ public:
     /// Creates the note through new_note (backend-canonical guid) + add_note.
     /// Returns the new note id, or -1 on failure (duplicate/missing deck).
     qint64 addNote(qint64 notetypeId, qint64 deckId, const QStringList &fields, QString *error);
+    /// Same as addNote, carrying the initial space-separated tag list.
+    qint64 addNoteWithTags(qint64 notetypeId, qint64 deckId, const QStringList &fields,
+                           const QStringList &tags, QString *error);
 
     /// Reviewer operations (A4 batch 2). undoStatus returns the localized name
     /// of the undoable operation, empty when there is none. cardState exposes
@@ -75,6 +96,17 @@ public:
     bool setDueDate(const QVector<qint64> &cardIds, const QString &days, QString *error);
     /// B37 · 把卡片重置为新卡（scheduler 17/18），保留撤销记录。
     bool scheduleCardsAsNew(const QVector<qint64> &cardIds, QString *error);
+    /// B51 · 批量设置旗帜（单次 cards.set_flag），flag 0 表示清除。
+    bool setFlags(const QVector<qint64> &cardIds, uint32_t flag, QString *error);
+    /// B51 · 批量把卡片移到另一个牌组（cards.set_deck），返回受影响卡片数。
+    qint64 setCardDeck(const QVector<qint64> &cardIds, qint64 deckId, QString *error);
+    /// B51 · 在浏览器里按给定评分立即作答（scheduler.grade_now）。
+    bool gradeNow(const QVector<qint64> &cardIds, int rating, QString *error);
+    /// B51 · 重新定位新卡（scheduler.sort_cards），返回受影响卡片数。
+    qint64 sortCards(const QVector<qint64> &cardIds, uint32_t startingFrom, uint32_t stepSize,
+                     bool randomize, bool shiftExisting, QString *error);
+    /// B51 · 集合里的重定位默认值（scheduler.reposition_defaults）。
+    ankodec::RepositionDefaults repositionDefaults(QString *error);
     bool setLoadBalancerEnabled(bool enabled, QString *error);
     bool suspendCard(qint64 cardId, QString *error);
     bool unsuspendCard(qint64 cardId, QString *error);
@@ -102,8 +134,30 @@ public:
     QStringList allTags(QString *error);
     bool addNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error);
     bool removeNoteTags(const QVector<qint64> &noteIds, const QString &tags, QString *error);
+    /// B50 native tag find/replace (45/9). Returns the number of notes whose
+    /// tags changed, or -1 on failure. An empty noteIds list means every note.
+    qint64 findAndReplaceTags(const QVector<qint64> &noteIds, const QString &search,
+                              const QString &replacement, bool regex, bool matchCase,
+                              QString *error);
+
+    /// Tag maintenance: the rename/reparent calls return the affected note count,
+    /// clearUnusedTags the removed tag count (-1 on error). tagTree is the full
+    /// hierarchy root as the backend sees it.
+    TagTreeNode tagTree(QString *error);
+    qint64 clearUnusedTags(QString *error);
+    qint64 renameTagPrefix(const QString &currentPrefix, const QString &newPrefix, QString *error);
+    qint64 reparentTags(const QStringList &tags, const QString &newParent, QString *error);
     /// Stores bytes under the desired media name; returns the stored basename.
     QString storeMediaFile(const QString &name, const QByteArray &data, QString *error);
+    /// B44: imports a local file through Anki's native media service and returns
+    /// the stored basename (empty on failure).
+    QString addMediaFromPath(const QString &path, QString *error);
+    /// B44: native NoteFieldsCheck. Returns -1 on transport failure, otherwise
+    /// 0 NORMAL / 1 EMPTY / 2 DUPLICATE / 3 MISSING_CLOZE / 4 NOTETYPE_NOT_CLOZE
+    /// / 5 FIELD_NOT_CLOZE.
+    int noteFieldsCheck(qint64 notetypeId, const QStringList &fields, QString *error);
+    /// B44: CompleteTag suggestions for a partial tag ('' when none).
+    QStringList completeTag(const QString &input, uint32_t matchLimit, QString *error);
 
     /// Import/export (B10). importApkg runs a potentially long import on the
     /// calling thread; poll latestProgress from another thread for the
@@ -117,8 +171,39 @@ public:
     /// withMedia=false carries the collection alone (B22 routine rounds);
     /// media flows only when the media folder actually changed.
     qint64 exportApkgOpt(const QString &outPath, bool withMedia, QString *error);
+
+    /// CSV import/export (39/5-39/8). csvMetadata sniffs the file and returns
+    /// the raw CsvMetadata, which importCsv feeds back unchanged. Both exports
+    /// cover the whole collection and return the number of exported rows.
+    QByteArray csvMetadata(const QString &path, QString *error);
+    QByteArray csvMetadataFor(const QString &path, qint64 notetypeId, qint64 deckId,
+                              QString *error);
+    ImportLogCounts importCsv(const QString &path, const QByteArray &metadataRaw,
+                              QString *error);
+    /// B53 · Imports Anki's JSON "notes" file (39/9), returning the same log.
+    ImportLogCounts importJsonFile(const QString &path, QString *error);
+    qint64 exportNoteCsv(const QString &outPath, bool withHtml, bool withTags,
+                         bool withDeck, bool withNotetype, bool withGuid, QString *error);
+    qint64 exportCardCsv(const QString &outPath, bool withHtml, QString *error);
+
     QString latestProgress(QString *error);
     bool setWantsAbort(QString *error);
+
+    /// Collection maintenance. checkDatabase returns true with `problems` filled
+    /// (empty vector means healthy); the other calls return false on error.
+    bool checkDatabase(QStringList *problems, QString *error);
+    bool createBackup(const QString &backupFolder, bool force, QString *error);
+    bool awaitBackupCompletion(QString *error);
+
+    /// Media maintenance: check, then move unused files into the media trash.
+    MediaCheckData checkMedia(QString *error);
+    bool trashMediaFiles(const QStringList &fileNames, QString *error);
+    bool emptyMediaTrash(QString *error);
+    bool restoreMediaTrash(QString *error);
+
+    /// Empty cards: scan the collection, then remove the selected card ids.
+    EmptyCardsData emptyCards(QString *error);
+    qint64 removeCards(const QVector<qint64> &cardIds, QString *error);
 
     /// Card browser (B6). The active column set must be installed once per
     /// collection before browserRowForId, or the backend rejects the row
@@ -134,6 +219,29 @@ public:
     /// Adding cards (B5): notetype list + per-notetype field names.
     QVector<NotetypeName> notetypeNames(QString *error);
     QStringList notetypeFieldNames(qint64 notetypeId, QString *error);
+    /// B54 · note type management. notetypeUseCounts lists every type with the
+    /// number of notes using it (for the delete confirmation). The full
+    /// notetype round-trips through get/update, preserving fields, templates,
+    /// config and the unknown `other` bytes.
+    QVector<NotetypeUseCount> notetypeUseCounts(QString *error);
+    NotetypeData notetype(qint64 notetypeId, QString *error);
+    /// addNotetype returns the new id, or -1 on failure. updateNotetype is
+    /// undoable and keeps the type's cards/notes aligned.
+    qint64 addNotetype(const NotetypeData &notetype, QString *error);
+    bool updateNotetype(const NotetypeData &notetype, QString *error);
+    bool removeNotetype(qint64 notetypeId, QString *error);
+    /// Creates one of Anki's stock note types (Basic / reversed / cloze …)
+    /// through get_stock_notetype_legacy + add_notetype_legacy; returns its id.
+    qint64 addStockNotetype(int kind, QString *error);
+    /// Restores a stock type to its original fields/templates/CSS. forceKind < 0
+    /// lets the backend use the recorded original kind.
+    bool restoreNotetypeToStock(qint64 notetypeId, int forceKind, QString *error);
+    /// B52 · Suggested field/template mapping for an old→new note type change.
+    ChangeNotetypeInfo changeNotetypeInfo(qint64 oldNotetypeId, qint64 newNotetypeId,
+                                          QString *error);
+    /// B52 · Applies the mapping to the given notes (one undo entry).
+    bool changeNotetype(const QVector<qint64> &noteIds, const ChangeNotetypeInfo &info,
+                        QString *error);
 
     /// Statistics (B12, Review-Heatmap / True-Retention ports). days=0 gathers
     /// the whole revlog; GraphsData.reviews keys are relative to the current

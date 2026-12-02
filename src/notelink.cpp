@@ -239,8 +239,9 @@ QString noteLinkMarkersScript()
   style.textContent = ':where(.qt-notelink) { color: #2f8f6b; text-decoration: underline; cursor: pointer; }';
   document.head.appendChild(style);
 
-  // 目标不能是纯数字——那是 [[卡片ID]]，由 cardLinkMarkersScript 处理。
-  var re = /\[\[([^\[\]\d][^\]|]*)(?:\|([^\]]*))?\]\]/g;
+  // 纯数字目标留给 cardLinkMarkersScript（[[卡片ID]]）；这里只排除“全是数字”
+  // 的标题，像 [[2026 计划]] 这种以数字开头的标题仍然是笔记双链。
+  var re = /\[\[([^\[\]|]+)(?:\|([^\]]*))?\]\]/g;
   var root = document.getElementById('qa') || document.body;
   var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
   var targets = [];
@@ -257,8 +258,9 @@ QString noteLinkMarkersScript()
     var last = 0, m;
     re.lastIndex = 0;
     while ((m = re.exec(text))) {
-      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
       var title = m[1].trim();
+      if (!title || /^\d+$/.test(title)) continue;
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
       var link = document.createElement('a');
       link.className = 'qt-notelink';
       link.href = '#';
@@ -341,6 +343,7 @@ NoteLinkDialog::NoteLinkDialog(AnkiBackend *backend, qint64 noteId, QWidget *par
     layout->addLayout(buttons);
 
     connect(m_list, &QListWidget::itemClicked, this, &NoteLinkDialog::followSelected);
+    connect(m_list, &QListWidget::itemActivated, this, &NoteLinkDialog::followSelected);
 
     loadNote(noteId);
 }
@@ -470,6 +473,8 @@ void NoteLinkPickerDialog::runSearch()
     }
     if (m_titles.isEmpty()) {
         m_results->addItem(QStringLiteral("没有匹配的笔记"));
+    } else {
+        m_results->setCurrentRow(0);
     }
 }
 

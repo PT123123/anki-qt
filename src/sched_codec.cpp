@@ -306,7 +306,9 @@ QByteArray encodeAddNote(const NoteTemplate &note, qint64 deckId, const QStringL
         ankiwire::appendString(body, 6, tag);
     }
     for (const QString &field : fields) {
-        ankiwire::appendString(body, 7, field);
+        // Empty fields are meaningful here: dropping one would shift the
+        // following fields and fail the notetype's field-count check.
+        ankiwire::appendBytes(body, 7, field.toUtf8());
     }
 
     QByteArray out;
@@ -328,7 +330,7 @@ QByteArray encodeUpdateNotes(const QVector<NoteData> &notes)
             ankiwire::appendString(body, 6, tag);
         }
         for (const QString &field : note.fields) {
-            ankiwire::appendString(body, 7, field);
+            ankiwire::appendBytes(body, 7, field.toUtf8());
         }
         ankiwire::appendMessage(out, 1, body);
     }
@@ -517,6 +519,98 @@ QByteArray encodeSetDueDate(const QVector<qint64> &cardIds, const QString &days)
     return out;
 }
 
+QByteArray encodeSetDeckRequest(const QVector<qint64> &cardIds, qint64 deckId)
+{
+    // anki.cards.SetDeckRequest { repeated int64 card_ids = 1; int64 deck_id = 2; }
+    QByteArray out;
+    for (qint64 cardId : cardIds) {
+        ankiwire::appendInt64(out, 1, cardId);
+    }
+    ankiwire::appendInt64(out, 2, deckId);
+    return out;
+}
+
+QByteArray encodeSetFlagList(const QVector<qint64> &cardIds, uint32_t flag)
+{
+    // anki.cards.SetFlagRequest { repeated int64 card_ids = 1; uint32 flag = 2; }
+    QByteArray out;
+    for (qint64 cardId : cardIds) {
+        ankiwire::appendInt64(out, 1, cardId);
+    }
+    if (flag != 0) {
+        ankiwire::appendInt64(out, 2, flag);
+    }
+    return out;
+}
+
+QByteArray encodeGradeNowRequest(const QVector<qint64> &cardIds, int rating)
+{
+    // anki.scheduler.GradeNowRequest { repeated int64 card_ids = 1;
+    //   CardAnswer.Rating rating = 2; }
+    QByteArray out;
+    for (qint64 cardId : cardIds) {
+        ankiwire::appendInt64(out, 1, cardId);
+    }
+    ankiwire::appendInt64(out, 2, rating);
+    return out;
+}
+
+QByteArray encodeSortCardsRequest(const QVector<qint64> &cardIds, uint32_t startingFrom,
+                                  uint32_t stepSize, bool randomize, bool shiftExisting)
+{
+    // anki.scheduler.SortCardsRequest { repeated int64 card_ids = 1;
+    //   uint32 starting_from = 2; uint32 step_size = 3; bool randomize = 4;
+    //   bool shift_existing = 5; }
+    QByteArray out;
+    for (qint64 cardId : cardIds) {
+        ankiwire::appendInt64(out, 1, cardId);
+    }
+    if (startingFrom != 0) {
+        ankiwire::appendInt64(out, 2, static_cast<qint64>(startingFrom));
+    }
+    if (stepSize != 0) {
+        ankiwire::appendInt64(out, 3, static_cast<qint64>(stepSize));
+    }
+    if (randomize) {
+        ankiwire::appendBool(out, 4, true);
+    }
+    if (shiftExisting) {
+        ankiwire::appendBool(out, 5, true);
+    }
+    return out;
+}
+
+RepositionDefaults decodeRepositionDefaults(const QByteArray &reply, QString *error)
+{
+    // anki.scheduler.RepositionDefaultsResponse { bool random = 1; bool shift = 2; }
+    RepositionDefaults defaults;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag.has_value()) {
+            if (error) *error = QStringLiteral("重新定位默认值回复被截断");
+            break;
+        }
+        if (tag->second != 0) {
+            if (!reader.skip(tag->second) && error) {
+                *error = QStringLiteral("重新定位默认值字段无效");
+            }
+            continue;
+        }
+        const auto value = reader.readVarint();
+        if (!value.has_value()) {
+            if (error) *error = QStringLiteral("重新定位默认值字段无效");
+            break;
+        }
+        if (tag->first == 1) {
+            defaults.random = *value != 0;
+        } else if (tag->first == 2) {
+            defaults.shift = *value != 0;
+        }
+    }
+    return defaults;
+}
+
 ScheduleAsNewDefaults decodeScheduleAsNewDefaults(const QByteArray &reply, QString *error)
 {
     // anki.scheduler.ScheduleCardsAsNewDefaultsResponse {
@@ -584,6 +678,15 @@ QByteArray encodeSetFlag(qint64 cardId, uint32_t flag)
     QByteArray out;
     ankiwire::appendInt64(out, 1, cardId);
     ankiwire::appendInt64(out, 2, flag); // 0 = no flag is the elided default
+    return out;
+}
+
+QByteArray encodeUnburyDeckRequest(qint64 deckId, int mode)
+{
+    // UnburyDeckRequest { int64 deck_id = 1; Mode mode = 2; }
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, deckId);
+    ankiwire::appendInt64(out, 2, mode);
     return out;
 }
 
@@ -655,6 +758,105 @@ QByteArray encodeAddMediaFile(const QString &name, const QByteArray &data)
     return out;
 }
 
+QByteArray encodeAddMediaFromPath(const QString &path)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, path);
+    return out;
+}
+
+QString decodeString(const QByteArray &reply, QString *error)
+{
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, QStringLiteral("String 截断"));
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            return QString::fromUtf8(*value);
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    return {};
+}
+
+QByteArray encodeCompareAnswer(const QString &expected, const QString &provided, bool combining)
+{
+    // CompareAnswerRequest { string expected = 1; string provided = 2;
+    //                        bool combining = 3; }
+    QByteArray out;
+    ankiwire::appendBytes(out, 1, expected.toUtf8());
+    ankiwire::appendBytes(out, 2, provided.toUtf8());
+    ankiwire::appendBool(out, 3, combining);
+    return out;
+}
+
+QByteArray encodeExtractClozeForTyping(const QString &text, uint32_t ordinal)
+{
+    // ExtractClozeForTypingRequest { string text = 1; uint32 ordinal = 2; }
+    QByteArray out;
+    ankiwire::appendBytes(out, 1, text.toUtf8());
+    ankiwire::appendInt64(out, 2, ordinal);
+    return out;
+}
+
+QByteArray encodeNoteFieldsCheck(qint64 notetypeId, const QStringList &fields)
+{
+    // Note { int64 notetype_id = 3; repeated string fields = 7; }
+    QByteArray out;
+    ankiwire::appendInt64(out, 3, notetypeId);
+    for (const QString &field : fields) {
+        ankiwire::appendBytes(out, 7, field.toUtf8());
+    }
+    return out;
+}
+
+int decodeNoteFieldsCheckState(const QByteArray &reply, QString *error)
+{
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, QStringLiteral("NoteFieldsCheckResponse 截断"));
+            return -1;
+        }
+        if (tag->first == 1 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return -1;
+            }
+            return static_cast<int>(*value);
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return -1;
+        }
+    }
+    return 0; // NORMAL: proto3 elides the default state.
+}
+
+QByteArray encodeCompleteTag(const QString &input, uint32_t matchLimit)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, input);
+    if (matchLimit > 0) {
+        ankiwire::appendTag(out, 2, 0);
+        ankiwire::appendVarint(out, matchLimit);
+    }
+    return out;
+}
+
 QByteArray encodeNoteId(qint64 noteId)
 {
     QByteArray out;
@@ -695,6 +897,105 @@ QStringList decodeStringList(const QByteArray &reply, QString *error)
         }
     }
     return out;
+}
+
+QByteArray encodeRenameTagsRequest(const QString &currentPrefix, const QString &newPrefix)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, currentPrefix);
+    ankiwire::appendString(out, 2, newPrefix);
+    return out;
+}
+
+QByteArray encodeReparentTagsRequest(const QStringList &tags, const QString &newParent)
+{
+    QByteArray out;
+    for (const QString &tag : tags) {
+        ankiwire::appendString(out, 1, tag);
+    }
+    ankiwire::appendString(out, 2, newParent);
+    return out;
+}
+
+QByteArray encodeFindAndReplaceTagRequest(const QVector<qint64> &noteIds, const QString &search,
+                                          const QString &replacement, bool regex, bool matchCase)
+{
+    // FindAndReplaceTagRequest { repeated int64 note_ids = 1; string search = 2;
+    //   string replacement = 3; bool regex = 4; bool match_case = 5; }
+    // An empty note_ids list is the backend's "all notes" arm.
+    QByteArray out;
+    for (qint64 noteId : noteIds) {
+        ankiwire::appendInt64(out, 1, noteId);
+    }
+    ankiwire::appendString(out, 2, search);
+    // The replacement is written even when empty: empty means "delete the
+    // matching tags", and appendString() would elide it like an unset field.
+    ankiwire::appendBytes(out, 3, replacement.toUtf8());
+    ankiwire::appendBool(out, 4, regex);
+    ankiwire::appendBool(out, 5, matchCase);
+    return out;
+}
+
+namespace {
+
+bool decodeTagTreeNodeBody(const QByteArray &body, TagTreeNode *node, QString *error)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return false;
+            }
+            node->name = QString::fromUtf8(*value);
+        } else if (tag->first == 2 && tag->second == 2) {
+            const auto childBody = reader.readLengthDelimited();
+            if (!childBody) {
+                fail(error, reader.error());
+                return false;
+            }
+            TagTreeNode child;
+            if (!decodeTagTreeNodeBody(*childBody, &child, error)) {
+                return false;
+            }
+            node->children << child;
+        } else if (tag->first == 3 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return false;
+            }
+            node->level = static_cast<uint32_t>(*value);
+        } else if (tag->first == 4 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return false;
+            }
+            node->collapsed = *value != 0;
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+TagTreeNode decodeTagTree(const QByteArray &reply, QString *error)
+{
+    TagTreeNode root;
+    if (!decodeTagTreeNodeBody(reply, &root, error)) {
+        return {};
+    }
+    return root;
 }
 
 CardState decodeCardState(const QByteArray &reply, QString *error)
@@ -857,6 +1158,67 @@ QByteArray encodeImportApkgRequest(const QString &packagePath, const QByteArray 
     return out;
 }
 
+QByteArray encodeCsvMetadataRequest(const QString &path, qint64 notetypeId, qint64 deckId)
+{
+    // CsvMetadataRequest { string path = 1; optional delimiter = 2;
+    //   optional int64 notetype_id = 3; optional int64 deck_id = 4;
+    //   optional bool is_html = 5; }. Zero ids mean "let the backend sniff
+    //   the file and fall back to defaults".
+    QByteArray out;
+    ankiwire::appendString(out, 1, path);
+    ankiwire::appendInt64(out, 3, notetypeId);
+    ankiwire::appendInt64(out, 4, deckId);
+    return out;
+}
+
+QByteArray encodeImportCsvRequest(const QString &path, const QByteArray &metadataRaw)
+{
+    // ImportCsvRequest { string path = 1; CsvMetadata metadata = 2; }. The
+    // metadata is passed through verbatim from get_csv_metadata, so the shell
+    // never has to mirror the whole CsvMetadata oneof/field mapping.
+    QByteArray out;
+    ankiwire::appendString(out, 1, path);
+    ankiwire::appendMessage(out, 2, metadataRaw);
+    return out;
+}
+
+QByteArray encodeImportJsonFile(const QString &path)
+{
+    // import_json_file takes generic.String { string val = 1; }
+    QByteArray out;
+    ankiwire::appendString(out, 1, path);
+    return out;
+}
+
+QByteArray encodeExportNoteCsvRequest(const QString &outPath, bool withHtml, bool withTags,
+                                      bool withDeck, bool withNotetype, bool withGuid)
+{
+    // ExportNoteCsvRequest { string out_path = 1; bool with_html = 2;
+    //   bool with_tags = 3; bool with_deck = 4; bool with_notetype = 5;
+    //   bool with_guid = 6; ExportLimit limit = 7; }
+    QByteArray out;
+    ankiwire::appendString(out, 1, outPath);
+    ankiwire::appendBool(out, 2, withHtml);
+    ankiwire::appendBool(out, 3, withTags);
+    ankiwire::appendBool(out, 4, withDeck);
+    ankiwire::appendBool(out, 5, withNotetype);
+    ankiwire::appendBool(out, 6, withGuid);
+    // whole_collection is an empty-message oneof arm.
+    ankiwire::appendMessage(out, 7);
+    return out;
+}
+
+QByteArray encodeExportCardCsvRequest(const QString &outPath, bool withHtml)
+{
+    // ExportCardCsvRequest { string out_path = 1; bool with_html = 2;
+    //   ExportLimit limit = 3; }
+    QByteArray out;
+    ankiwire::appendString(out, 1, outPath);
+    ankiwire::appendBool(out, 2, withHtml);
+    ankiwire::appendMessage(out, 3);
+    return out;
+}
+
 ImportLogCounts decodeImportLog(const QByteArray &reply, QString *error)
 {
     ImportLogCounts counts;
@@ -926,6 +1288,265 @@ QByteArray encodeExportApkgRequest(const QString &outPath, bool withScheduling,
     // ExportLimit { oneof limit { generic.Empty whole_collection = 1; … } }
     ankiwire::appendMessage(out, 3);
     return out;
+}
+
+QByteArray encodeExportDeckRequest(const QString &outPath, qint64 deckId, bool withScheduling,
+                                   bool withDeckConfigs, bool withMedia, bool legacy)
+{
+    QByteArray options;
+    ankiwire::appendBool(options, 1, withScheduling);
+    ankiwire::appendBool(options, 2, withDeckConfigs);
+    ankiwire::appendBool(options, 3, withMedia);
+    ankiwire::appendBool(options, 4, legacy);
+
+    // ExportLimit { oneof limit { generic.Empty whole_collection = 1;
+    //   int64 deck_id = 2; … } }
+    QByteArray limit;
+    ankiwire::appendInt64(limit, 2, deckId);
+    QByteArray out;
+    ankiwire::appendString(out, 1, outPath);
+    ankiwire::appendMessage(out, 2, options);
+    ankiwire::appendMessage(out, 3, limit);
+    return out;
+}
+
+QByteArray encodeCreateBackupRequest(const QString &backupFolder, bool force, bool waitForCompletion)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, backupFolder);
+    ankiwire::appendBool(out, 2, force);
+    ankiwire::appendBool(out, 3, waitForCompletion);
+    return out;
+}
+
+bool decodeBool(const QByteArray &reply, QString *error)
+{
+    bool value = false;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        if (tag->first == 1 && tag->second == 0) {
+            const auto raw = reader.readVarint();
+            if (!raw) {
+                fail(error, reader.error());
+                return false;
+            }
+            value = *raw != 0;
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    fail(error, QString());
+    return value;
+}
+
+QStringList decodeCheckDatabase(const QByteArray &reply, QString *error)
+{
+    QStringList problems;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            problems << QString::fromUtf8(*value);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    return problems;
+}
+
+QByteArray encodeTrashMediaFilesRequest(const QStringList &fileNames)
+{
+    QByteArray out;
+    for (const QString &name : fileNames) {
+        ankiwire::appendString(out, 1, name);
+    }
+    return out;
+}
+
+MediaCheckData decodeCheckMedia(const QByteArray &reply, QString *error)
+{
+    MediaCheckData data;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.unused << QString::fromUtf8(*value);
+        } else if (tag->first == 2 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.missing << QString::fromUtf8(*value);
+        } else if (tag->first == 3 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.missingMediaNotes << static_cast<qint64>(*value);
+        } else if (tag->first == 3 && tag->second == 2) {
+            // proto3 packs repeated int64: one length-delimited blob of varints
+            const auto blob = reader.readLengthDelimited();
+            if (!blob) {
+                fail(error, reader.error());
+                return {};
+            }
+            ankiwire::Reader packed(*blob);
+            while (!packed.atEnd()) {
+                const auto value = packed.readVarint();
+                if (!value) {
+                    fail(error, packed.error());
+                    return {};
+                }
+                data.missingMediaNotes << static_cast<qint64>(*value);
+            }
+        } else if (tag->first == 4 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.report = QString::fromUtf8(*value);
+        } else if (tag->first == 5 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.haveTrash = *value != 0;
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    return data;
+}
+
+EmptyCardsData decodeEmptyCards(const QByteArray &reply, QString *error)
+{
+    EmptyCardsData data;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.report = QString::fromUtf8(*value);
+        } else if (tag->first == 2 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return {};
+            }
+            EmptyNoteCards note;
+            ankiwire::Reader noteReader(*body);
+            while (!noteReader.atEnd()) {
+                const auto noteTag = noteReader.nextTag();
+                if (!noteTag) {
+                    fail(error, noteReader.error());
+                    return {};
+                }
+                if (noteTag->first == 1 && noteTag->second == 0) {
+                    const auto value = noteReader.readVarint();
+                    if (!value) {
+                        fail(error, noteReader.error());
+                        return {};
+                    }
+                    note.noteId = static_cast<qint64>(*value);
+                } else if (noteTag->first == 2 && noteTag->second == 0) {
+                    const auto value = noteReader.readVarint();
+                    if (!value) {
+                        fail(error, noteReader.error());
+                        return {};
+                    }
+                    note.cardIds << static_cast<qint64>(*value);
+                } else if (noteTag->first == 3 && noteTag->second == 0) {
+                    const auto value = noteReader.readVarint();
+                    if (!value) {
+                        fail(error, noteReader.error());
+                        return {};
+                    }
+                    note.willDeleteNote = *value != 0;
+                } else if (!noteReader.skip(noteTag->second)) {
+                    fail(error, noteReader.error());
+                    return {};
+                }
+            }
+            data.notes << note;
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    return data;
+}
+
+QByteArray encodeRemoveCardsRequest(const QVector<qint64> &cardIds)
+{
+    QByteArray out;
+    for (qint64 id : cardIds) {
+        ankiwire::appendInt64(out, 1, id);
+    }
+    return out;
+}
+
+qint64 decodeOpChangesWithCount(const QByteArray &reply, QString *error)
+{
+    qint64 count = 0;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return -1;
+        }
+        if (tag->first == 2 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return -1;
+            }
+            count = static_cast<qint64>(*value);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return -1;
+        }
+    }
+    fail(error, QString());
+    return count;
 }
 
 qint64 decodeUInt32(const QByteArray &reply, QString *error)
@@ -1192,6 +1813,739 @@ QStringList decodeNotetypeFieldNames(const QByteArray &reply, QString *error)
     }
     fail(error, QString());
     return names;
+}
+
+namespace {
+
+// Unlike the proto3-default-eliding appendInt64, an `optional` field with an
+// explicit 0 must still be written so "set to zero" stays distinguishable from
+// "not present".
+void appendInt64Always(QByteArray &out, int field, qint64 value)
+{
+    ankiwire::appendTag(out, field, 0);
+    ankiwire::appendVarint(out, static_cast<quint64>(value));
+}
+
+void appendUInt32Always(QByteArray &out, int field, uint32_t value)
+{
+    ankiwire::appendTag(out, field, 0);
+    ankiwire::appendVarint(out, static_cast<quint64>(value));
+}
+
+// generic.UInt32 { uint32 val = 1; } — the notetype ordinal wrapper.
+void appendUInt32Message(QByteArray &out, int field, uint32_t value)
+{
+    QByteArray body;
+    if (value != 0) {
+        ankiwire::appendTag(body, 1, 0);
+        ankiwire::appendVarint(body, static_cast<quint64>(value));
+    }
+    ankiwire::appendMessage(out, field, body);
+}
+
+uint32_t decodeUInt32Message(const QByteArray &body)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return 0;
+        }
+        if (tag->first == 1 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            return value ? static_cast<uint32_t>(*value) : 0;
+        }
+        if (!reader.skip(tag->second)) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+bool readBool(ankiwire::Reader &reader, bool *target)
+{
+    const auto value = reader.readVarint();
+    if (!value) {
+        return false;
+    }
+    *target = *value != 0;
+    return true;
+}
+
+bool readUInt32(ankiwire::Reader &reader, uint32_t *target)
+{
+    const auto value = reader.readVarint();
+    if (!value) {
+        return false;
+    }
+    *target = static_cast<uint32_t>(*value);
+    return true;
+}
+
+bool readInt64(ankiwire::Reader &reader, qint64 *target)
+{
+    const auto value = reader.readVarint();
+    if (!value) {
+        return false;
+    }
+    *target = static_cast<qint64>(*value);
+    return true;
+}
+
+bool readString(ankiwire::Reader &reader, QString *target)
+{
+    const auto value = reader.readLengthDelimited();
+    if (!value) {
+        return false;
+    }
+    *target = QString::fromUtf8(*value);
+    return true;
+}
+
+bool readBytes(ankiwire::Reader &reader, QByteArray *target)
+{
+    const auto value = reader.readLengthDelimited();
+    if (!value) {
+        return false;
+    }
+    *target = *value;
+    return true;
+}
+
+bool decodeFieldConfig(const QByteArray &body, NotetypeFieldData *field, QString *error)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        bool ok = true;
+        switch (tag->first) {
+        case 1:
+            ok = readBool(reader, &field->sticky);
+            break;
+        case 2:
+            ok = readBool(reader, &field->rtl);
+            break;
+        case 3:
+            ok = readString(reader, &field->fontName);
+            break;
+        case 4:
+            ok = readUInt32(reader, &field->fontSize);
+            break;
+        case 5:
+            ok = readString(reader, &field->description);
+            break;
+        case 6:
+            ok = readBool(reader, &field->plainText);
+            break;
+        case 7:
+            ok = readBool(reader, &field->collapsed);
+            break;
+        case 8:
+            ok = readBool(reader, &field->excludeFromSearch);
+            break;
+        case 9:
+            field->hasId = true;
+            ok = readInt64(reader, &field->id);
+            break;
+        case 10:
+            field->hasTag = true;
+            ok = readUInt32(reader, &field->tag);
+            break;
+        case 11:
+            ok = readBool(reader, &field->preventDeletion);
+            break;
+        case 255:
+            ok = readBytes(reader, &field->other);
+            break;
+        default:
+            ok = reader.skip(tag->second);
+            break;
+        }
+        if (!ok) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    return true;
+}
+
+bool decodeField(const QByteArray &body, NotetypeFieldData *field, QString *error)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto ord = reader.readLengthDelimited();
+            if (!ord) {
+                fail(error, reader.error());
+                return false;
+            }
+            field->ord = decodeUInt32Message(*ord);
+        } else if (tag->first == 2 && tag->second == 2) {
+            if (!readString(reader, &field->name)) {
+                fail(error, reader.error());
+                return false;
+            }
+        } else if (tag->first == 5 && tag->second == 2) {
+            const auto config = reader.readLengthDelimited();
+            if (!config || !decodeFieldConfig(*config, field, error)) {
+                fail(error, reader.error());
+                return false;
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    return true;
+}
+
+bool decodeTemplateConfig(const QByteArray &body, NotetypeTemplateData *templ, QString *error)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        bool ok = true;
+        switch (tag->first) {
+        case 1:
+            ok = readString(reader, &templ->qFormat);
+            break;
+        case 2:
+            ok = readString(reader, &templ->aFormat);
+            break;
+        case 3:
+            ok = readString(reader, &templ->qFormatBrowser);
+            break;
+        case 4:
+            ok = readString(reader, &templ->aFormatBrowser);
+            break;
+        case 5:
+            ok = readInt64(reader, &templ->targetDeckId);
+            break;
+        case 6:
+            ok = readString(reader, &templ->browserFontName);
+            break;
+        case 7:
+            ok = readUInt32(reader, &templ->browserFontSize);
+            break;
+        case 8:
+            templ->hasId = true;
+            ok = readInt64(reader, &templ->id);
+            break;
+        case 255:
+            ok = readBytes(reader, &templ->other);
+            break;
+        default:
+            ok = reader.skip(tag->second);
+            break;
+        }
+        if (!ok) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    return true;
+}
+
+bool decodeTemplate(const QByteArray &body, NotetypeTemplateData *templ, QString *error)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto ord = reader.readLengthDelimited();
+            if (!ord) {
+                fail(error, reader.error());
+                return false;
+            }
+            templ->ord = decodeUInt32Message(*ord);
+        } else if (tag->first == 2 && tag->second == 2) {
+            if (!readString(reader, &templ->name)) {
+                fail(error, reader.error());
+                return false;
+            }
+        } else if (tag->first == 5 && tag->second == 2) {
+            const auto config = reader.readLengthDelimited();
+            if (!config || !decodeTemplateConfig(*config, templ, error)) {
+                fail(error, reader.error());
+                return false;
+            }
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    return true;
+}
+
+bool decodeNotetypeConfig(const QByteArray &body, NotetypeData *notetype, QString *error)
+{
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        bool ok = true;
+        switch (tag->first) {
+        case 1: {
+            uint32_t kind = 0;
+            ok = readUInt32(reader, &kind);
+            notetype->kind = static_cast<int>(kind);
+            break;
+        }
+        case 2:
+            ok = readUInt32(reader, &notetype->sortFieldIdx);
+            break;
+        case 3:
+            ok = readString(reader, &notetype->css);
+            break;
+        case 5:
+            ok = readString(reader, &notetype->latexPre);
+            break;
+        case 6:
+            ok = readString(reader, &notetype->latexPost);
+            break;
+        case 7:
+            ok = readBool(reader, &notetype->latexSvg);
+            break;
+        case 9: {
+            uint32_t stock = 0;
+            ok = readUInt32(reader, &stock);
+            notetype->originalStockKind = static_cast<int>(stock);
+            break;
+        }
+        case 10:
+            notetype->hasOriginalId = true;
+            ok = readInt64(reader, &notetype->originalId);
+            break;
+        case 255:
+            ok = readBytes(reader, &notetype->other);
+            break;
+        default:
+            ok = reader.skip(tag->second);
+            break;
+        }
+        if (!ok) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+QByteArray encodeNotetypeId(qint64 notetypeId)
+{
+    // anki.notetypes.NotetypeId { int64 ntid = 1; }
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, notetypeId);
+    return out;
+}
+
+QByteArray encodeJson(const QByteArray &json)
+{
+    // anki.generic.Json { bytes json = 1; }
+    QByteArray out;
+    ankiwire::appendBytes(out, 1, json);
+    return out;
+}
+
+QByteArray encodeStockNotetype(int kind)
+{
+    // anki.notetypes.StockNotetype { Kind kind = 1; }
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, kind);
+    return out;
+}
+
+QByteArray encodeRestoreNotetypeToStock(qint64 notetypeId, int forceKind)
+{
+    // anki.notetypes.RestoreNotetypeToStockRequest { NotetypeId notetype_id = 1;
+    //   optional StockNotetype.Kind force_kind = 2; }
+    QByteArray out;
+    ankiwire::appendMessage(out, 1, encodeNotetypeId(notetypeId));
+    if (forceKind >= 0) {
+        ankiwire::appendInt64(out, 2, forceKind);
+    }
+    return out;
+}
+
+QByteArray encodeNotetype(const NotetypeData &nt)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, nt.id);
+    ankiwire::appendString(out, 2, nt.name);
+
+    QByteArray cfg;
+    ankiwire::appendInt64(cfg, 1, nt.kind);
+    if (nt.sortFieldIdx != 0) {
+        appendUInt32Always(cfg, 2, nt.sortFieldIdx);
+    }
+    ankiwire::appendString(cfg, 3, nt.css);
+    ankiwire::appendString(cfg, 5, nt.latexPre);
+    ankiwire::appendString(cfg, 6, nt.latexPost);
+    ankiwire::appendBool(cfg, 7, nt.latexSvg);
+    ankiwire::appendInt64(cfg, 9, nt.originalStockKind);
+    if (nt.hasOriginalId) {
+        appendInt64Always(cfg, 10, nt.originalId);
+    }
+    if (!nt.other.isEmpty()) {
+        ankiwire::appendBytes(cfg, 255, nt.other);
+    }
+    ankiwire::appendMessage(out, 7, cfg);
+
+    for (const auto &field : nt.fields) {
+        QByteArray fieldBody;
+        appendUInt32Message(fieldBody, 1, field.ord);
+        ankiwire::appendString(fieldBody, 2, field.name);
+        QByteArray fieldCfg;
+        ankiwire::appendBool(fieldCfg, 1, field.sticky);
+        ankiwire::appendBool(fieldCfg, 2, field.rtl);
+        ankiwire::appendString(fieldCfg, 3, field.fontName);
+        if (field.fontSize != 0) {
+            appendUInt32Always(fieldCfg, 4, field.fontSize);
+        }
+        ankiwire::appendString(fieldCfg, 5, field.description);
+        ankiwire::appendBool(fieldCfg, 6, field.plainText);
+        ankiwire::appendBool(fieldCfg, 7, field.collapsed);
+        ankiwire::appendBool(fieldCfg, 8, field.excludeFromSearch);
+        if (field.hasId) {
+            appendInt64Always(fieldCfg, 9, field.id);
+        }
+        if (field.hasTag) {
+            appendUInt32Always(fieldCfg, 10, field.tag);
+        }
+        ankiwire::appendBool(fieldCfg, 11, field.preventDeletion);
+        if (!field.other.isEmpty()) {
+            ankiwire::appendBytes(fieldCfg, 255, field.other);
+        }
+        ankiwire::appendMessage(fieldBody, 5, fieldCfg);
+        ankiwire::appendMessage(out, 8, fieldBody);
+    }
+
+    for (const auto &templ : nt.templates) {
+        QByteArray templBody;
+        appendUInt32Message(templBody, 1, templ.ord);
+        ankiwire::appendString(templBody, 2, templ.name);
+        QByteArray templCfg;
+        ankiwire::appendString(templCfg, 1, templ.qFormat);
+        ankiwire::appendString(templCfg, 2, templ.aFormat);
+        ankiwire::appendString(templCfg, 3, templ.qFormatBrowser);
+        ankiwire::appendString(templCfg, 4, templ.aFormatBrowser);
+        ankiwire::appendInt64(templCfg, 5, templ.targetDeckId);
+        ankiwire::appendString(templCfg, 6, templ.browserFontName);
+        if (templ.browserFontSize != 0) {
+            appendUInt32Always(templCfg, 7, templ.browserFontSize);
+        }
+        if (templ.hasId) {
+            appendInt64Always(templCfg, 8, templ.id);
+        }
+        if (!templ.other.isEmpty()) {
+            ankiwire::appendBytes(templCfg, 255, templ.other);
+        }
+        ankiwire::appendMessage(templBody, 5, templCfg);
+        ankiwire::appendMessage(out, 9, templBody);
+    }
+
+    return out;
+}
+
+NotetypeData decodeNotetype(const QByteArray &reply, QString *error)
+{
+    NotetypeData notetype;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 0) {
+            if (!readInt64(reader, &notetype.id)) {
+                fail(error, reader.error());
+                return {};
+            }
+        } else if (tag->first == 2 && tag->second == 2) {
+            if (!readString(reader, &notetype.name)) {
+                fail(error, reader.error());
+                return {};
+            }
+        } else if (tag->first == 7 && tag->second == 2) {
+            const auto config = reader.readLengthDelimited();
+            if (!config || !decodeNotetypeConfig(*config, &notetype, error)) {
+                fail(error, reader.error());
+                return {};
+            }
+        } else if (tag->first == 8 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return {};
+            }
+            NotetypeFieldData field;
+            if (!decodeField(*body, &field, error)) {
+                return {};
+            }
+            notetype.fields.push_back(field);
+        } else if (tag->first == 9 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return {};
+            }
+            NotetypeTemplateData templ;
+            if (!decodeTemplate(*body, &templ, error)) {
+                return {};
+            }
+            notetype.templates.push_back(templ);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return notetype;
+}
+
+QVector<NotetypeUseCount> decodeNotetypeUseCounts(const QByteArray &reply, QString *error)
+{
+    QVector<NotetypeUseCount> counts;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto entry = reader.readLengthDelimited();
+            if (!entry) {
+                fail(error, reader.error());
+                return {};
+            }
+            NotetypeUseCount count;
+            ankiwire::Reader entryReader(*entry);
+            while (!entryReader.atEnd()) {
+                const auto field = entryReader.nextTag();
+                if (!field) {
+                    fail(error, entryReader.error());
+                    return {};
+                }
+                bool ok = true;
+                switch (field->first) {
+                case 1:
+                    ok = readInt64(entryReader, &count.id);
+                    break;
+                case 2:
+                    ok = readString(entryReader, &count.name);
+                    break;
+                case 3:
+                    ok = readUInt32(entryReader, &count.useCount);
+                    break;
+                default:
+                    ok = entryReader.skip(field->second);
+                    break;
+                }
+                if (!ok) {
+                    fail(error, entryReader.error());
+                    return {};
+                }
+            }
+            counts.push_back(count);
+        } else if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return counts;
+}
+
+QByteArray encodeGetChangeNotetypeInfo(qint64 oldNotetypeId, qint64 newNotetypeId)
+{
+    // anki.notetypes.GetChangeNotetypeInfoRequest { old_notetype_id = 1;
+    //   new_notetype_id = 2; }
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, oldNotetypeId);
+    ankiwire::appendInt64(out, 2, newNotetypeId);
+    return out;
+}
+
+namespace {
+
+void appendInt32Always(QByteArray &out, int field, int value)
+{
+    // 0 is a valid mapping ("source field/template 0"), so unlike appendInt64
+    // this must not elide it. Negative values are sign-extended to 64 bits,
+    // which is how protobuf encodes a negative int32.
+    ankiwire::appendTag(out, field, 0);
+    ankiwire::appendVarint(out, static_cast<quint64>(static_cast<qint64>(value)));
+}
+
+void readInt32Array(ankiwire::Reader &reader, int wireType, QVector<int> *target)
+{
+    if (wireType == 0) {
+        const auto value = reader.readVarint();
+        if (value.has_value()) {
+            target->push_back(static_cast<int32_t>(static_cast<uint32_t>(*value)));
+        }
+        return;
+    }
+    const auto packed = reader.readLengthDelimited();
+    if (!packed.has_value()) {
+        return;
+    }
+    ankiwire::Reader nested(*packed);
+    while (!nested.atEnd()) {
+        const auto value = nested.readVarint();
+        if (!value.has_value()) {
+            break;
+        }
+        target->push_back(static_cast<int32_t>(static_cast<uint32_t>(*value)));
+    }
+}
+
+} // namespace
+
+ChangeNotetypeInfo decodeChangeNotetypeInfo(const QByteArray &reply, QString *error)
+{
+    // anki.notetypes.ChangeNotetypeInfo { repeated string old_field_names = 1;
+    //   repeated string old_template_names = 2; repeated string new_field_names = 3;
+    //   repeated string new_template_names = 4; ChangeNotetypeRequest input = 5;
+    //   string old_notetype_name = 6; }
+    ChangeNotetypeInfo info;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->second == 2 && tag->first >= 1 && tag->first <= 4) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            const QString text = QString::fromUtf8(*value);
+            switch (tag->first) {
+            case 1: info.oldFieldNames << text; break;
+            case 2: info.oldTemplateNames << text; break;
+            case 3: info.newFieldNames << text; break;
+            case 4: info.newTemplateNames << text; break;
+            default: break;
+            }
+            continue;
+        }
+        if (tag->first == 5 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return {};
+            }
+            ankiwire::Reader input(*body);
+            while (!input.atEnd()) {
+                const auto inner = input.nextTag();
+                if (!inner) {
+                    fail(error, input.error());
+                    return {};
+                }
+                if (inner->first == 2 || inner->first == 3) {
+                    QVector<int> *target =
+                        inner->first == 2 ? &info.newFields : &info.newTemplates;
+                    readInt32Array(input, inner->second, target);
+                    continue;
+                }
+                if (inner->second == 0) {
+                    const auto value = input.readVarint();
+                    if (!value) {
+                        fail(error, input.error());
+                        return {};
+                    }
+                    switch (inner->first) {
+                    case 4: info.oldNotetypeId = static_cast<qint64>(*value); break;
+                    case 5: info.newNotetypeId = static_cast<qint64>(*value); break;
+                    case 6: info.currentSchema = static_cast<qint64>(*value); break;
+                    case 8: info.isCloze = *value != 0; break;
+                    default: break;
+                    }
+                    continue;
+                }
+                if (inner->second == 2 && inner->first == 7) {
+                    const auto name = input.readLengthDelimited();
+                    if (!name) {
+                        fail(error, input.error());
+                        return {};
+                    }
+                    info.oldNotetypeName = QString::fromUtf8(*name);
+                    continue;
+                }
+                if (!input.skip(inner->second)) {
+                    fail(error, input.error());
+                    return {};
+                }
+            }
+            continue;
+        }
+        if (tag->first == 6 && tag->second == 2) {
+            const auto name = reader.readLengthDelimited();
+            if (!name) {
+                fail(error, reader.error());
+                return {};
+            }
+            info.oldNotetypeName = QString::fromUtf8(*name);
+            continue;
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    fail(error, QString());
+    return info;
+}
+
+QByteArray encodeChangeNotetype(const QVector<qint64> &noteIds, const ChangeNotetypeInfo &info)
+{
+    // anki.notetypes.ChangeNotetypeRequest { repeated int64 note_ids = 1;
+    //   repeated int32 new_fields = 2; repeated int32 new_templates = 3;
+    //   int64 old_notetype_id = 4; int64 new_notetype_id = 5;
+    //   int64 current_schema = 6; string old_notetype_name = 7; bool is_cloze = 8; }
+    QByteArray out;
+    for (qint64 noteId : noteIds) {
+        ankiwire::appendInt64(out, 1, noteId);
+    }
+    for (int mapping : info.newFields) {
+        appendInt32Always(out, 2, mapping);
+    }
+    for (int mapping : info.newTemplates) {
+        appendInt32Always(out, 3, mapping);
+    }
+    ankiwire::appendInt64(out, 4, info.oldNotetypeId);
+    ankiwire::appendInt64(out, 5, info.newNotetypeId);
+    ankiwire::appendInt64(out, 6, info.currentSchema);
+    ankiwire::appendString(out, 7, info.oldNotetypeName);
+    ankiwire::appendBool(out, 8, info.isCloze);
+    return out;
 }
 
 QByteArray encodeExtractAvTags(const QString &text, bool questionSide)

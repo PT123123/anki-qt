@@ -9,10 +9,15 @@
 
 class AnkiBackend;
 class QComboBox;
+class QCompleter;
 class QFormLayout;
 class QLabel;
+class QLineEdit;
+class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
+class QStringListModel;
+class VoiceRecorder;
 
 /// Add-note dialog: plain-text field editors, deck + notetype combos.
 /// Newlines become <br> on save so multiline text survives the HTML field.
@@ -32,15 +37,28 @@ public:
     /// 纯文本填进来。用户确认后仍走原有 addNote 保存路径。
     void prefill(qint64 notetypeId, const QStringList &fields);
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private slots:
     void rebuildFields();
     void save();
+    void attachMedia();
+    void toggleRecording();
+    void recordingFinished(const QString &path);
 
 private:
     AnkiBackend *m_backend = nullptr;
     QComboBox *m_deck = nullptr;
     QComboBox *m_notetype = nullptr;
     QFormLayout *m_fieldsForm = nullptr;
+    QLineEdit *m_tags = nullptr;
+    QCompleter *m_tagCompleter = nullptr;
+    QStringListModel *m_tagModel = nullptr;
+    QPushButton *m_recordButton = nullptr;
+    VoiceRecorder *m_recorder = nullptr;
+    QString m_recordPath;
+    QListWidget *m_history = nullptr;
     QLabel *m_hint = nullptr;
     QList<QPlainTextEdit *> m_fieldEditors;
     QVector<QPushButton *> m_fieldPins;
@@ -67,7 +85,9 @@ private:
     qint64 m_notetypeId = 0;
     uint32_t m_mtimeSecs = 0;
     QStringList m_tags;
+    QLineEdit *m_tagsEdit = nullptr;
     QList<QPlainTextEdit *> m_fieldEditors;
+    QPlainTextEdit *m_lastFocusedField = nullptr;
     QStringList m_fieldNames;
     bool m_loadFailed = false;
 };

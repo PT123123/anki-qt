@@ -41,6 +41,10 @@ public:
     /// its <base> href.
     void setMediaDirectory(const QString &dir) { m_mediaDir = dir; }
 
+    /// When false the accelerator bridge stops claiming study keys, so the
+    /// focused type-answer input receives digits, space and letters natively.
+    void setStudyShortcutsEnabled(bool enabled) { m_studyShortcuts = enabled; }
+
     /// Shows a complete HTML document. Safe to call before initialization
     /// finished; the newest call wins once the page is up.
     void setHtml(const QString &html);
@@ -58,6 +62,9 @@ signals:
     /// Windows virtual-key code of a key down the shell claims (digits, space,
     /// return, escape, r, F5). Delivered before web content sees it.
     void acceleratorKeyPressed(int virtualKey);
+    /// B55 · Ctrl+0…7 (0 clears) was pressed. Claimed here rather than in the
+    /// page so it keeps working while the card document owns focus.
+    void flagShortcutPressed(int flag);
     /// Raw JSON string the page posted through window.chrome.webview.
     void webMessageReceived(const QString &json);
 
@@ -78,6 +85,7 @@ private:
     std::unique_ptr<Private> d;
     bool m_ready = false;
     bool m_initializing = false;
+    bool m_studyShortcuts = true;
     QString m_pendingHtml;
     QString m_mediaDir;
 };

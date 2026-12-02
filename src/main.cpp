@@ -6,6 +6,7 @@
 #include <QFrame>
 #include <QIcon>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -14,6 +15,7 @@
 #include <QMainWindow>
 #include <QPalette>
 #include <QProgressDialog>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -32,6 +34,7 @@
 #include "corner_review.h"
 #include "deckoptions.h"
 #include "editor.h"
+#include "notetypes.h"
 #include "reviewer.h"
 #include "settings.h"
 #include "stats.h"
@@ -299,6 +302,10 @@ public:
         m_deckOptions = new QPushButton(QStringLiteral("牌组选项…"), detailPanel);
         m_deckOptions->setObjectName(QStringLiteral("secondary"));
         m_deckOptions->setCursor(Qt::PointingHandCursor);
+        m_notetypes = new QPushButton(QStringLiteral("笔记类型…"), detailPanel);
+        m_notetypes->setObjectName(QStringLiteral("secondary"));
+        m_notetypes->setCursor(Qt::PointingHandCursor);
+        m_notetypes->setToolTip(QStringLiteral("管理笔记类型、字段、模板与样式"));
         m_stats = new QPushButton(QStringLiteral("统计"), detailPanel);
         m_stats->setObjectName(QStringLiteral("secondary"));
         m_stats->setCursor(Qt::PointingHandCursor);
@@ -314,6 +321,7 @@ public:
         actions->addWidget(m_addNote);
         actions->addWidget(m_browse);
         actions->addWidget(m_deckOptions);
+        actions->addWidget(m_notetypes);
         actions->addWidget(m_stats);
         actions->addWidget(m_lansyncBtn);
         actions->addStretch(1);
@@ -351,6 +359,10 @@ public:
         });
         connect(m_startReview, &QPushButton::clicked, this, &MainWindow::startSelectedDeck);
         connect(m_deckOptions, &QPushButton::clicked, this, &MainWindow::showDeckOptions);
+        connect(m_notetypes, &QPushButton::clicked, this, [this]() {
+            NotetypeManagerDialog dialog(m_backend, this);
+            dialog.exec();
+        });
         connect(m_stats, &QPushButton::clicked, this, [this]() {
             StatsDialog dialog(m_backend, QString(), this);
             dialog.exec();
@@ -638,20 +650,207 @@ private:
         if (!item) {
             return;
         }
+        const qint64 deckId = item->data(Qt::UserRole).toLongLong();
+        QString filterError;
+        const bool filtered = m_backend->deckIsFiltered(deckId, &filterError);
+
         QMenu menu(this);
         QAction *studyAction = menu.addAction(QStringLiteral("开始复习"));
-        QAction *removeAction = menu.addAction(QStringLiteral("删除牌组"));
+        menu.addSeparator();
+        QAction *renameAction = menu.addAction(QStringLiteral("重命名牌组…"));
+        QAction *moveAction = menu.addAction(QStringLiteral("移动到…"));
+        QAction *unburyAction = menu.addAction(QStringLiteral("取消该牌组卡片的埋藏"));
+        QAction *exportAction = menu.addAction(QStringLiteral("导出此牌组 .apkg…"));
+        QAction *rebuildAction = nullptr;
+        QAction *emptyAction = nullptr;
+        if (filtered) {
+            menu.addSeparator();
+            rebuildAction = menu.addAction(QStringLiteral("重建筛选牌组"));
+            emptyAction = menu.addAction(QStringLiteral("清空筛选牌组…"));
+        }
         menu.addSeparator();
         QAction *optionsAction = menu.addAction(QStringLiteral("牌组选项…"));
+        QAction *removeAction = menu.addAction(QStringLiteral("删除牌组"));
         QAction *chosen = menu.exec(m_decks->viewport()->mapToGlobal(pos));
         if (chosen == studyAction) {
             startDeck(item);
+        } else if (chosen == renameAction) {
+            renameDeck(item);
+        } else if (chosen == moveAction) {
+            moveDeck(item);
+        } else if (chosen == unburyAction) {
+            unburyDeck(item);
+        } else if (chosen == exportAction) {
+            exportDeck(item);
+        } else if (chosen == rebuildAction) {
+            rebuildFilteredDeck(item);
+        } else if (chosen == emptyAction) {
+            emptyFilteredDeck(item);
         } else if (chosen == removeAction) {
             deleteDeck(item);
         } else if (chosen == optionsAction) {
-            DeckOptionsDialog dialog(m_backend, item->data(Qt::UserRole).toLongLong(), this);
+            DeckOptionsDialog dialog(m_backend, deckId, this);
             dialog.exec();
         }
+    }
+
+    void renameDeck(QListWidgetItem *item)
+    {
+        if (!item) {
+            return;
+        }
+        const qint64 deckId = item->data(Qt::UserRole).toLongLong();
+        bool ok = false;
+        const QString name = QInputDialog::getText(
+            this, QStringLiteral("重命名牌组"), QStringLiteral("新的牌组名："),
+            QLineEdit::Normal, item->text(), &ok);
+        if (!ok || name.trimmed().isEmpty() || name.trimmed() == item->text()) {
+            return;
+        }
+        QString error;
+        if (!m_backend->renameDeck(deckId, name.trimmed(), &error)) {
+            QMessageBox::warning(this, QStringLiteral("重命名牌组"),
+                                 error.isEmpty() ? QStringLiteral("失败") : error);
+            return;
+        }
+        refresh();
+    }
+
+    void moveDeck(QListWidgetItem *item)
+    {
+        if (!item) {
+            return;
+        }
+        const qint64 deckId = item->data(Qt::UserRole).toLongLong();
+        const QString deckName = item->text();
+        QString error;
+        const auto decks = m_backend->deckNames(&error);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("移动牌组"), error);
+            return;
+        }
+        QStringList names{QStringLiteral("（顶层）")};
+        QVector<qint64> ids{0};
+        for (const auto &deck : decks) {
+            if (deck.id == deckId) {
+                continue;
+            }
+            names << deck.name;
+            ids << deck.id;
+        }
+        bool ok = false;
+        const QString chosen = QInputDialog::getItem(
+            this, QStringLiteral("移动牌组"), QStringLiteral("移到："), names, 0, false, &ok);
+        if (!ok || chosen.isEmpty()) {
+            return;
+        }
+        const int index = names.indexOf(chosen);
+        if (index < 0 || index >= ids.size()) {
+            return;
+        }
+        QString moveError;
+        const qint64 changed = m_backend->reparentDecks({deckId}, ids.at(index), &moveError);
+        if (changed < 0) {
+            QMessageBox::warning(this, QStringLiteral("移动牌组"),
+                                 moveError.isEmpty() ? QStringLiteral("失败") : moveError);
+            return;
+        }
+        refresh();
+        statusBar()->showMessage(
+            QStringLiteral("已移动「%1」，影响 %2 条笔记").arg(deckName).arg(changed), 4000);
+    }
+
+    void unburyDeck(QListWidgetItem *item)
+    {
+        if (!item) {
+            return;
+        }
+        const QString deckName = item->text();
+        QString error;
+        if (!m_backend->unburyDeck(item->data(Qt::UserRole).toLongLong(), &error)) {
+            QMessageBox::warning(this, QStringLiteral("取消埋藏"),
+                                 error.isEmpty() ? QStringLiteral("失败") : error);
+            return;
+        }
+        refresh();
+        statusBar()->showMessage(QStringLiteral("已取消「%1」中埋藏的卡片").arg(deckName), 4000);
+    }
+
+    void rebuildFilteredDeck(QListWidgetItem *item)
+    {
+        if (!item) {
+            return;
+        }
+        const QString deckName = item->text();
+        QString error;
+        const qint64 count = m_backend->rebuildFilteredDeck(item->data(Qt::UserRole).toLongLong(),
+                                                            &error);
+        if (count < 0) {
+            QMessageBox::warning(this, QStringLiteral("重建筛选牌组"),
+                                 error.isEmpty() ? QStringLiteral("失败") : error);
+            return;
+        }
+        refresh();
+        statusBar()->showMessage(
+            QStringLiteral("已重建「%1」，收进 %2 张卡").arg(deckName).arg(count), 4000);
+    }
+
+    void emptyFilteredDeck(QListWidgetItem *item)
+    {
+        if (!item) {
+            return;
+        }
+        if (QMessageBox::question(
+                this, QStringLiteral("清空筛选牌组"),
+                QStringLiteral("清空「%1」，把卡片放回原牌组？").arg(item->text()),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes)
+            != QMessageBox::Yes) {
+            return;
+        }
+        QString error;
+        if (!m_backend->emptyFilteredDeck(item->data(Qt::UserRole).toLongLong(), &error)) {
+            QMessageBox::warning(this, QStringLiteral("清空筛选牌组"),
+                                 error.isEmpty() ? QStringLiteral("失败") : error);
+            return;
+        }
+        refresh();
+    }
+
+    void exportDeck(QListWidgetItem *item)
+    {
+        if (!item || m_jobThread.joinable()) {
+            return;
+        }
+        const qint64 deckId = item->data(Qt::UserRole).toLongLong();
+        QString suggested = item->text();
+        suggested.replace(QStringLiteral("::"), QStringLiteral("-"));
+        suggested.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")),
+                          QStringLiteral("_"));
+        if (!suggested.endsWith(QStringLiteral(".apkg"), Qt::CaseInsensitive)) {
+            suggested += QStringLiteral(".apkg");
+        }
+        const QString path = QFileDialog::getSaveFileName(
+            this, QStringLiteral("导出牌组"), suggested,
+            QStringLiteral("Anki 牌组包 (*.apkg)"));
+        if (path.isEmpty()) {
+            return;
+        }
+
+        setJobBusy(true, QStringLiteral("导出牌组"));
+        m_jobThread = std::thread([this, path, deckId]() {
+            QString jobError;
+            const qint64 notes = m_backend->exportDeckApkg(path, deckId, &jobError);
+            QMetaObject::invokeMethod(this, [this, jobError, notes, path]() {
+                finishJob(jobError);
+                if (jobError.isEmpty()) {
+                    QMessageBox::information(
+                        this, QStringLiteral("导出完成"),
+                        QStringLiteral("已导出 %1 张笔记到\n%2")
+                            .arg(notes)
+                            .arg(QDir::toNativeSeparators(path)));
+                }
+            }, Qt::QueuedConnection);
+        });
     }
 
     void deleteDeck(QListWidgetItem *item)
@@ -876,6 +1075,7 @@ private:
     QPushButton *m_settings = nullptr;
     QPushButton *m_startReview = nullptr;
     QPushButton *m_deckOptions = nullptr;
+    QPushButton *m_notetypes = nullptr;
     QPushButton *m_stats = nullptr;
     QPushButton *m_lansyncBtn = nullptr;
     QPushButton *m_delete = nullptr;
