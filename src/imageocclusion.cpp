@@ -496,9 +496,41 @@ public:
         }
         const QRectF area = rect().adjusted(8, 8, -8, -8);
         const QSizeF fitted = QSizeF(m_image.size()).scaled(area.size(), Qt::KeepAspectRatio);
-        return QRectF(area.center().x() - fitted.width() / 2.0,
-                      area.center().y() - fitted.height() / 2.0,
-                      fitted.width(), fitted.height());
+        const QSizeF scaled = fitted * m_zoom;
+        const QPointF center = area.center() + m_pan;
+        return QRectF(center.x() - scaled.width() / 2.0, center.y() - scaled.height() / 2.0,
+                      scaled.width(), scaled.height());
+    }
+
+    /// B66 · view state is presentation only: shapes stay in image pixels.
+    double zoom() const { return m_zoom; }
+    QPointF pan() const { return m_pan; }
+
+    void setZoom(double zoom, const QPointF &widgetAnchor = QPointF(-1, -1))
+    {
+        const double clamped = std::clamp(zoom, 0.5, 5.0);
+        if (qFuzzyCompare(clamped, m_zoom)) {
+            return;
+        }
+        // Keep the image point under the cursor fixed while zooming.
+        const bool hasAnchor = widgetAnchor.x() >= 0 && widgetAnchor.y() >= 0;
+        const QPointF anchorImage = hasAnchor ? toImage(widgetAnchor) : QPointF();
+        m_zoom = clamped;
+        if (hasAnchor) {
+            const QRectF box = imageRect();
+            const QPointF after = box.topLeft()
+                + QPointF(anchorImage.x() * box.width() / m_image.width(),
+                          anchorImage.y() * box.height() / m_image.height());
+            m_pan += widgetAnchor - after;
+        }
+        update();
+    }
+
+    void resetView()
+    {
+        m_zoom = 1.0;
+        m_pan = QPointF();
+        update();
     }
 
     QPointF toImage(const QPointF &widgetPoint) const
@@ -601,7 +633,19 @@ protected:
 
     void mousePressEvent(QMouseEvent *event) override
     {
-        if (event->button() != Qt::LeftButton || m_image.isNull()) {
+        if (m_image.isNull()) {
+            return;
+        }
+        // B66 · view panning: middle-drag or Space+left-drag, never undoable.
+        if (event->button() == Qt::MiddleButton
+            || (event->button() == Qt::LeftButton && m_spaceHeld)) {
+            m_gesture = PanGesture;
+            m_panStart = event->position();
+            m_panOrigin = m_pan;
+            setCursor(Qt::ClosedHandCursor);
+            return;
+        }
+        if (event->button() != Qt::LeftButton) {
             return;
         }
         const QPointF imagePoint = toImage(event->position());
@@ -671,6 +715,10 @@ protected:
         }
         const QPointF imagePoint = toImage(event->position());
         switch (m_gesture) {
+        case PanGesture:
+            m_pan = m_panOrigin + (event->position() - m_panStart);
+            update();
+            return;
         case DrawGesture:
         case RubberGesture:
             m_rubber = QRectF(m_gestureStart, imagePoint).normalized();
@@ -716,6 +764,11 @@ protected:
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
+        if (m_gesture == PanGesture) {
+            m_gesture = NoGesture;
+            setCursor(m_tool == QLatin1String("select") ? Qt::ArrowCursor : Qt::CrossCursor);
+            return;
+        }
         if (event->button() != Qt::LeftButton) {
             return;
         }
@@ -782,8 +835,32 @@ protected:
         }
     }
 
+    /// B66 · Ctrl+wheel zooms around the pointer (50%–500%), plain wheel pans
+    /// vertically. Neither touches the shapes, so neither is undoable.
+    void wheelEvent(QWheelEvent *event) override
+    {
+        if (m_image.isNull()) {
+            QWidget::wheelEvent(event);
+            return;
+        }
+        if (event->modifiers() & Qt::ControlModifier) {
+            const double step = event->angleDelta().y() > 0 ? 1.1 : 1.0 / 1.1;
+            setZoom(m_zoom * step, event->position());
+            event->accept();
+            return;
+        }
+        m_pan += QPointF(0, event->angleDelta().y() / 2.0);
+        update();
+        event->accept();
+    }
+
     void keyPressEvent(QKeyEvent *event) override
     {
+        if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+            m_spaceHeld = true;
+            setCursor(Qt::OpenHandCursor);
+            return;
+        }
         const bool control = event->modifiers() & Qt::ControlModifier;
         if (control && event->key() == Qt::Key_A) {
             selectAll();
@@ -835,6 +912,16 @@ protected:
         QWidget::keyPressEvent(event);
     }
 
+    void keyReleaseEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+            m_spaceHeld = false;
+            setCursor(m_tool == QLatin1String("select") ? Qt::ArrowCursor : Qt::CrossCursor);
+            return;
+        }
+        QWidget::keyReleaseEvent(event);
+    }
+
 private:
     enum Handle
     {
@@ -856,6 +943,7 @@ private:
         MoveGesture,
         ResizeGesture,
         RubberGesture,
+        PanGesture,
     };
 
     static constexpr double kHandleSize = 7.0;
@@ -1008,6 +1096,12 @@ private:
     QRectF m_gestureBounds;
     QVector<QRectF> m_gestureRects;
     bool m_moved = false;
+    // B66 · view transform (fit + zoom around the widget centre + pan).
+    double m_zoom = 1.0;
+    QPointF m_pan;
+    bool m_spaceHeld = false;
+    QPointF m_panStart;
+    QPointF m_panOrigin;
     QVector<QVector<ImageOcclusionShape>> m_undo;
     QVector<QVector<ImageOcclusionShape>> m_redo;
 };
@@ -1067,6 +1161,9 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
     auto *duplicate = new QPushButton(QStringLiteral("复制"), this);
     duplicate->setObjectName(QStringLiteral("duplicateShape"));
     duplicate->setToolTip(QStringLiteral("复制所选遮挡并分配新的序号（Ctrl+D）"));
+    auto *resetViewButton = new QPushButton(QStringLiteral("复位视图"), this);
+    resetViewButton->setObjectName(QStringLiteral("resetView"));
+    resetViewButton->setToolTip(QStringLiteral("Ctrl+滚轮缩放，滚轮平移，空格/中键拖动平移"));
     auto *hint = new QLabel(
         QStringLiteral("拖动绘制；选择后可多选、拖角缩放，方向键微调；Ctrl+Z 撤销，Ctrl+D 复制"),
         this);
@@ -1077,6 +1174,7 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
     toolRow->addWidget(remove);
     toolRow->addWidget(selectAllButton);
     toolRow->addWidget(duplicate);
+    toolRow->addWidget(resetViewButton);
     toolRow->addWidget(hint, 1);
     layout->addLayout(toolRow);
 
@@ -1127,6 +1225,9 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
         m_canvas->duplicateSelected();
         updateSaveState();
     });
+    connect(resetViewButton, &QPushButton::clicked, this, [this]() {
+        m_canvas->resetView();
+    });
     connect(rect, &QPushButton::clicked, this, [this, rect, ellipse, select]() {
         m_canvas->setTool(QStringLiteral("rect"));
         rect->setChecked(true);
@@ -1172,6 +1273,16 @@ QVector<ImageOcclusionShape> ImageOcclusionDialog::shapes() const
 int ImageOcclusionDialog::selectedCount() const
 {
     return m_canvas ? m_canvas->selectionCount() : 0;
+}
+
+double ImageOcclusionDialog::zoom() const
+{
+    return m_canvas ? m_canvas->zoom() : 1.0;
+}
+
+QPointF ImageOcclusionDialog::pan() const
+{
+    return m_canvas ? m_canvas->pan() : QPointF();
 }
 
 bool ImageOcclusionDialog::loadImage(const QString &path)

@@ -89,6 +89,9 @@ public:
     /// B65 · current geometry and selection, for tests and callers.
     QVector<ImageOcclusionShape> shapes() const;
     int selectedCount() const;
+    /// B66 · view state (zoom 0.5–5.0, pan in widget pixels).
+    double zoom() const;
+    QPointF pan() const;
     /// Loads an image from disk. Drag/drop and the file picker both land here.
     bool loadImage(const QString &path);
     /// B64 · switches the dialog to edit mode for an existing note: fills the

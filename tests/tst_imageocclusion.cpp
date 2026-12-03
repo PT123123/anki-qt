@@ -3,8 +3,10 @@
 #include <QDir>
 #include <QImage>
 #include <QLineEdit>
+#include <QApplication>
 #include <QPushButton>
 #include <QSet>
+#include <QWheelEvent>
 
 #include "anki_backend.h"
 #include "imageocclusion.h"
@@ -169,6 +171,7 @@ private slots:
     void dialogGatesSaveUntilShape();
     void dialogEditsExistingNote();
     void canvasMultiSelectUndoAndResize();
+    void canvasZoomsAndPans();
 };
 
 void TestImageOcclusion::encodesRectAndEllipse()
@@ -601,6 +604,64 @@ void TestImageOcclusion::canvasMultiSelectUndoAndResize()
         QDir().mkpath(snapDir);
         dialog.grab().save(snapDir + QStringLiteral("/imageocclusion-handles.png"));
     }
+    backend.shutdown();
+}
+
+void TestImageOcclusion::canvasZoomsAndPans()
+{
+    const QString dir = freshDir(QStringLiteral("canvas-view"));
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dllPath(), &error), qPrintable(error));
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"), dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"), &error),
+             qPrintable(error));
+
+    ImageOcclusionDialog dialog(&backend, 1);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(dialog.loadImage(makeImage(dir + QStringLiteral("/view.png"))));
+
+    auto *canvas = dialog.findChild<QWidget *>(QStringLiteral("canvas"));
+    QVERIFY(canvas != nullptr);
+    QCOMPARE(dialog.zoom(), 1.0);
+    QCOMPARE(dialog.pan(), QPointF());
+
+    const QPoint anchor = canvas->rect().center();
+    auto sendWheel = [canvas](const QPoint &pos, int delta, Qt::KeyboardModifiers modifiers) {
+        QWheelEvent event(QPointF(pos), QPointF(canvas->mapToGlobal(pos)), QPoint(),
+                          QPoint(0, delta), Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas, &event);
+    };
+    sendWheel(anchor, 120, Qt::ControlModifier);
+    QVERIFY2(dialog.zoom() > 1.0, "Ctrl+wheel must zoom in");
+    sendWheel(anchor, -120, Qt::ControlModifier);
+    QVERIFY(qAbs(dialog.zoom() - 1.0) < 0.01);
+
+    // Plain wheel pans instead of zooming.
+    sendWheel(anchor, 120, Qt::NoModifier);
+    QCOMPARE(dialog.zoom(), 1.0);
+    QCOMPARE(dialog.pan().y(), 60.0);
+    QCOMPARE(dialog.pan().x(), 0.0);
+
+    auto *resetView = dialog.findChild<QPushButton *>(QStringLiteral("resetView"));
+    QVERIFY(resetView != nullptr);
+    QTest::mouseClick(resetView, Qt::LeftButton);
+    QCOMPARE(dialog.pan(), QPointF());
+
+    // Middle-drag pans by the pointer delta.
+    const QPoint from = canvas->rect().center();
+    QTest::mousePress(canvas, Qt::MiddleButton, {}, from);
+    QTest::mouseMove(canvas, from + QPoint(30, 15));
+    QTest::mouseRelease(canvas, Qt::MiddleButton, {}, from + QPoint(30, 15));
+    QCOMPARE(dialog.pan(), QPointF(30, 15));
+
+    // Zooming around the image centre must not shift the pan.
+    QTest::mouseClick(resetView, Qt::LeftButton);
+    sendWheel(anchor, 240, Qt::ControlModifier);
+    QVERIFY(dialog.zoom() > 1.05);
+    QVERIFY2(qAbs(dialog.pan().x()) < 1.0 && qAbs(dialog.pan().y()) < 1.0,
+             "zooming around the widget centre must not shift the pan");
     backend.shutdown();
 }
 
