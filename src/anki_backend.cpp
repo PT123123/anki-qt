@@ -1,5 +1,6 @@
 #include "anki_backend.h"
 #include "api.h"
+#include "imageocclusion.h"
 #include "proto_wire.h"
 
 #include <QJsonDocument>
@@ -370,6 +371,19 @@ QString AnkiBackend::extractClozeForTyping(const QString &text, uint32_t ordinal
         return {};
     }
     return ankodec::decodeString(reply, error);
+}
+
+bool AnkiBackend::addImageOcclusionNote(const QString &imagePath, const QString &occlusions,
+                                        const QString &header, const QString &backExtra,
+                                        const QStringList &tags, qint64 notetypeId, QString *error)
+{
+    const QByteArray request =
+        ankio::encodeAddImageOcclusionNote(imagePath, occlusions, header, backExtra, tags, notetypeId);
+    QByteArray reply;
+    // OpChanges: the editor only needs success/failure, so the empty reply body
+    // is fine when the call itself succeeded.
+    return run(ankiapi::kServiceImageOcclusion, ankiapi::kImageOcclusionAddNote, request, &reply,
+               error);
 }
 
 QVector<TtsVoice> AnkiBackend::allTtsVoices(bool validate, QString *error)

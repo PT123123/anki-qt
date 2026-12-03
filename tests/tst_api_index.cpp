@@ -190,6 +190,7 @@ void TestApiIndex::indexesMatchAcrossPythonRustAndCpp()
         {"get_change_notetype_info", "SVC_NOTETYPES", "NOTETYPES_GET_CHANGE_INFO", ankiapi::kServiceNotetypes, ankiapi::kNotetypesGetChangeInfo},
         {"change_notetype", "SVC_NOTETYPES", "NOTETYPES_CHANGE", ankiapi::kServiceNotetypes, ankiapi::kNotetypesChange},
         {"import_json_file", "SVC_IMPORT_EXPORT", "IMPORT_EXPORT_IMPORT_JSON", ankiapi::kServiceImportExport, ankiapi::kImportExportImportJson},
+        {"add_image_occlusion_note", "SVC_IMAGE_OCCLUSION", "IO_ADD_NOTE", ankiapi::kServiceImageOcclusion, ankiapi::kImageOcclusionAddNote},
     };
 
     for (const auto &want : expectations) {

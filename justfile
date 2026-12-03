@@ -174,6 +174,11 @@ check-fsrssim:
 check-filtereddeck:
     {{devshell}} ctest --test-dir {{BUILD}} -R "^filtereddeck$" --output-on-failure
 
+# Gate for the Image Occlusion creator (B63): cloze payload encoding, a real
+# dll note through ImageOcclusionService, and an offscreen dialog render.
+check-imageocclusion:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^imageocclusion$" --output-on-failure
+
 # Gate for the AnkiConnect local API (B15): real backend + real socket round-trips
 # over the JSON protocol (action subset, malformed input, legacy-version refusal).
 check-ankiconnect:

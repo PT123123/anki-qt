@@ -37,6 +37,7 @@
 #include "editor.h"
 #include "filtereddeck.h"
 #include "fsrssim.h"
+#include "imageocclusion.h"
 #include "notetypes.h"
 #include "reviewer.h"
 #include "settings.h"
@@ -309,6 +310,10 @@ public:
         m_addNote->setObjectName(QStringLiteral("secondary"));
         m_addNote->setCursor(Qt::PointingHandCursor);
         m_addNote->setToolTip(QStringLiteral("新建一张卡片"));
+        m_imageOcclusion = new QPushButton(QStringLiteral("图像遮挡"), detailPanel);
+        m_imageOcclusion->setObjectName(QStringLiteral("secondary"));
+        m_imageOcclusion->setCursor(Qt::PointingHandCursor);
+        m_imageOcclusion->setToolTip(QStringLiteral("在图片上画遮挡并生成图像遮挡笔记"));
         m_browse = new QPushButton(QStringLiteral("浏览卡片"), detailPanel);
         m_browse->setObjectName(QStringLiteral("secondary"));
         m_browse->setCursor(Qt::PointingHandCursor);
@@ -334,6 +339,7 @@ public:
         actions->addWidget(m_startReview);
         actions->addWidget(m_customStudy);
         actions->addWidget(m_addNote);
+        actions->addWidget(m_imageOcclusion);
         actions->addWidget(m_browse);
         actions->addWidget(m_deckOptions);
         actions->addWidget(m_notetypes);
@@ -369,6 +375,18 @@ public:
             // frozen-field mode keeps the dialog open after saving, so notes
             // can exist even when it was closed without accept()
             if (result == QDialog::Accepted || dialog.addedCount() > 0) {
+                refresh();
+            }
+        });
+        connect(m_imageOcclusion, &QPushButton::clicked, this, [this]() {
+            const qint64 deckId = selectedDeckId();
+            if (deckId <= 0) {
+                QMessageBox::information(this, QStringLiteral("图像遮挡"),
+                                         QStringLiteral("先选择一个牌组。"));
+                return;
+            }
+            ImageOcclusionDialog dialog(m_backend, deckId, this);
+            if (dialog.exec() == QDialog::Accepted) {
                 refresh();
             }
         });
@@ -566,6 +584,7 @@ private:
         m_startReview->setEnabled(hasDeck);
         m_customStudy->setEnabled(hasDeck);
         m_addNote->setEnabled(hasDeck);
+        m_imageOcclusion->setEnabled(hasDeck);
         m_browse->setEnabled(hasDeck);
         m_deckOptions->setEnabled(hasDeck);
         m_delete->setEnabled(hasDeck);
@@ -1151,6 +1170,7 @@ private:
     QPushButton *m_export = nullptr;
     QPushButton *m_browse = nullptr;
     QPushButton *m_addNote = nullptr;
+    QPushButton *m_imageOcclusion = nullptr;
     QPushButton *m_tools = nullptr;
     QPushButton *m_settings = nullptr;
     QPushButton *m_startReview = nullptr;

@@ -74,6 +74,7 @@ add_library(anki_core STATIC
     src/addons.cpp
     src/filtereddeck.cpp
     src/fsrssim.cpp
+    src/imageocclusion.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
@@ -532,4 +533,14 @@ target_compile_definitions(tst_filtereddeck PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI
 anki_test(filtereddeck tst_filtereddeck)
 set_tests_properties(filtereddeck PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/filtereddeck-collection"
+)
+
+# B63 · Image Occlusion creator: cloze payload encoding, a real dll note, and an
+# offscreen dialog that must gate Save until an image and a shape exist.
+add_executable(tst_imageocclusion tests/tst_imageocclusion.cpp)
+target_link_libraries(tst_imageocclusion PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_imageocclusion PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(imageocclusion tst_imageocclusion)
+set_tests_properties(imageocclusion PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/imageocclusion-collection"
 )

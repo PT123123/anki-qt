@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include "deck_codec.h"
@@ -97,6 +98,13 @@ public:
     QString compareAnswer(const QString &expected, const QString &provided, bool combining,
                           QString *error);
     QString extractClozeForTyping(const QString &text, uint32_t ordinal, QString *error);
+
+    /// B63 · creates an Image Occlusion note through Anki's native service,
+    /// which imports the image into the media folder. notetypeId 0 asks Anki
+    /// to create/use its stock Image Occlusion notetype.
+    bool addImageOcclusionNote(const QString &imagePath, const QString &occlusions,
+                               const QString &header, const QString &backExtra,
+                               const QStringList &tags, qint64 notetypeId, QString *error);
     QVector<TtsVoice> allTtsVoices(bool validate, QString *error);
     bool writeTtsStream(const QString &path, const QString &voiceId, float speed,
                         const QString &text, QString *error);

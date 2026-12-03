@@ -57,6 +57,10 @@ pub const NOTETYPES_GET_CHANGE_INFO: u32 = 14;
 pub const NOTETYPES_CHANGE: u32 = 15;
 pub const NOTETYPES_RESTORE_STOCK: u32 = 17;
 
+/// anki.image_occlusion.BackendImageOcclusionService
+pub const SVC_IMAGE_OCCLUSION: u32 = 37;
+pub const IO_ADD_NOTE: u32 = 4;
+
 /// anki.decks.BackendDeckService
 pub const SVC_DECKS: u32 = 7;
 pub const DECKS_ADD: u32 = 1;

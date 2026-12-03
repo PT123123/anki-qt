@@ -34,6 +34,14 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 迁移 gpui 的图像遮挡基础创建（B63）。新增 `src/imageocclusion.{h,cpp}`：
+  选图/拖入图片后在高亮画布上拖出矩形或椭圆遮挡，可切换选择工具移动、Delete 删除；
+  遮挡按 `{{cN::image-occlusion:<shape>:left=…:top=…}}<br>` 编码，经
+  `image_occlusion` 37/4 `add_image_occlusion_note` 交给 Anki 原生服务导入媒体并创建/复用
+  Image Occlusion 笔记类型；标题、答案补充与标签一并写入。入口在牌组详情「图像遮挡」按钮，
+  保存前切换到当前牌组。门：新 CTest `imageocclusion` 4 条（矩形/椭圆线格式、请求字段与
+  notetype_id 省略、真 dll 建笔记后按标签搜回、离屏对话框在选图与绘制前保持禁用保存）。
+
 - **2026-12-03:** 迁移牌组选项的单牌组上限覆盖（B62）。`deck_config` 的
   `DeckConfigsForUpdate.CurrentDeck.Limits` 之前只原样回写，现在解析 review(1)、new(2)、
   desired_retention(7) 三个 optional 字段并显示在「当前牌组覆盖」三行输入里，留空即继承预设；
@@ -1520,6 +1528,22 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
+
+#### B63 · 图像遮挡创建（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui 的 Image Occlusion 基础创建。对话框支持文件选择与拖入图片，图片按比例
+  适配画布；矩形/椭圆工具拖拽生成遮挡，选择工具可移动，Delete 删除，序号按 `c1…cN` 递增。
+  遮挡字段编码与 rslib `cloze.rs` 一致：`{{cN::image-occlusion:rect:left=…:top=…:width=…}}`
+  （椭圆存中心点与 rx/ry）。保存调用 `ImageOcclusionService.AddImageOcclusionNote`(37/4)，
+  `notetype_id=0` 让 Anki 自动创建/复用标准图像遮挡类型；图片由后端导入媒体库。
+- 入口：牌组详情「图像遮挡」按钮；保存前先 `set_current_deck`，笔记落在当前牌组。
+- 独占文件：`src/imageocclusion.{h,cpp}`（新）、`tests/tst_imageocclusion.cpp`（新门）
+- 共享文件（已登记）：`src/api.h` + `backend/src/api.rs`（37/4）、`tests/tst_api_index.cpp`、
+  `src/anki_backend.{h,cpp}`、`src/main.cpp`、`CMakeLists.txt`、`justfile`
+  （`check-imageocclusion`）
+- 视觉：深色画布 + 半透明红色遮挡与序号，选中为琥珀虚线；离屏截图
+  `out/snap/imageocclusion-dialog.png` 已人工核对。
+- 实测（2026-12-03）：`imageocclusion` 4/4；`api_index` 通过；全量 `just verify` 通过。
 
 #### B62 · 单牌组上限覆盖（2026-12-03）
 - 状态：✅ 已完成并验证（2026-12-03）
