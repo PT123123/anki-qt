@@ -57,7 +57,9 @@ inline constexpr uint32_t kNotetypesChange = 15;
 inline constexpr uint32_t kNotetypesRestoreStock = 17;
 
 inline constexpr uint32_t kServiceImageOcclusion = 37;
+inline constexpr uint32_t kImageOcclusionGetNote = 1;
 inline constexpr uint32_t kImageOcclusionAddNote = 4;
+inline constexpr uint32_t kImageOcclusionUpdateNote = 5;
 
 inline constexpr uint32_t kServiceDecks = 7;
 inline constexpr uint32_t kDecksAdd = 1;

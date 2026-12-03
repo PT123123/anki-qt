@@ -386,6 +386,35 @@ bool AnkiBackend::addImageOcclusionNote(const QString &imagePath, const QString 
                error);
 }
 
+ankio::ImageOcclusionNote AnkiBackend::imageOcclusionNote(qint64 noteId, QString *error)
+{
+    const QByteArray request = ankio::encodeGetImageOcclusionNote(noteId);
+    QByteArray reply;
+    if (!run(ankiapi::kServiceImageOcclusion, ankiapi::kImageOcclusionGetNote, request, &reply,
+             error)) {
+        return {};
+    }
+    ankio::ImageOcclusionNote note;
+    if (!ankio::decodeGetImageOcclusionNoteResponse(reply, &note)) {
+        if (error) {
+            *error = QStringLiteral("无法解析图像遮挡笔记");
+        }
+        return {};
+    }
+    return note;
+}
+
+bool AnkiBackend::updateImageOcclusionNote(qint64 noteId, const QString &occlusions,
+                                           const QString &header, const QString &backExtra,
+                                           const QStringList &tags, QString *error)
+{
+    const QByteArray request =
+        ankio::encodeUpdateImageOcclusionNote(noteId, occlusions, header, backExtra, tags);
+    QByteArray reply;
+    return run(ankiapi::kServiceImageOcclusion, ankiapi::kImageOcclusionUpdateNote, request,
+               &reply, error);
+}
+
 QVector<TtsVoice> AnkiBackend::allTtsVoices(bool validate, QString *error)
 {
     const QByteArray request = ankodec::encodeAllTtsVoices(validate);

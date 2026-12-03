@@ -78,6 +78,7 @@ private:
     void bulkReposition();
     void bulkGradeNow(int rating);
     void bulkChangeNotetype();
+    void editImageOcclusion();
     void importCsvFile();
     void importJsonFile();
     void browseMissingMedia(const QVector<qint64> &noteIds);

@@ -34,6 +34,16 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 迁移 gpui 的图像遮挡编辑（B64）。`image_occlusion` 37/1
+  `get_image_occlusion_note` 读回已有笔记：图片字节、`header`/`back_extra`/`tags`、
+  `image_file_name`、`occlude_inactive`，以及 `occlusions` 的重复组（`shapes` + `ordinal`）；
+  `properties` 的 `left/top/width/height` 与椭圆的中心点/rx/ry 还原成画布用的
+  `ImageOcclusionShape`，并按 `ordinal` 稳定排序（后端用哈希表，回包顺序不稳定）。对话框新增
+  编辑模式：载入图片与形状、锁定换图（37/5 不带 image 字段），保存走 37/5
+  `update_image_occlusion_note`。入口在浏览器「批量操作 → 编辑图像遮挡…」，只接受单条选中；
+  非图像遮挡笔记显示后端返回的错误。门：`imageocclusion` 扩到 12 条（更新请求字段、回包解码、
+  协议错误 oneof、真 dll 建-读-改-回读、非 IO 笔记报错、对话框载入后改标题再保存回读）。
+
 - **2026-12-03:** 迁移 gpui 的图像遮挡基础创建（B63）。新增 `src/imageocclusion.{h,cpp}`：
   选图/拖入图片后在高亮画布上拖出矩形或椭圆遮挡，可切换选择工具移动、Delete 删除；
   遮挡按 `{{cN::image-occlusion:<shape>:left=…:top=…}}<br>` 编码，经
@@ -1528,6 +1538,23 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
+
+#### B64 · 图像遮挡编辑（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui 编辑器里的 I/O 编辑。`GetImageOcclusionNoteResponse` 的 oneof 两种结果都处理：
+  `note`(1) 与 `error`(2)；`note.image_data`、`occlusions`(每组 `shapes`+`ordinal`)、`header`、
+  `back_extra`、`tags`、`image_file_name`、`occlude_inactive` 全部解码。形状的属性表
+  （`name`/`value`，值里 `\:`、`\\` 反转义）按 `rect`（left/top/width/height）与
+  `ellipse`（中心 left/top + rx/ry）还原成画布坐标；回包组序来自后端哈希表，解码后按
+  `ordinal` 稳定排序，保证 UI 与测试确定性。
+- 交互：对话框新增编辑模式（`loadNote`），载入图片/形状/字段，标题改为「编辑图像遮挡」，
+  保存按钮改「保存修改」并存 37/5；换图按钮禁用并关闭拖放（37/5 无 image 字段，换了也不会保存）。
+  入口：浏览器「批量操作 → 编辑图像遮挡…」，多条选中时提示单条，非 I/O 笔记弹后端错误。
+- 独占文件：`src/imageocclusion.{h,cpp}`、`tests/tst_imageocclusion.cpp`、`src/browser.{h,cpp}`
+- 共享文件（已登记）：`src/api.h` + `backend/src/api.rs`（37/1、37/5）、`tests/tst_api_index.cpp`、
+  `src/anki_backend.{h,cpp}`
+- 实测（2026-12-03）：`imageocclusion` 12/12；`api_index` 通过；全量 `just verify` 39/39 + layout 通过；
+  离屏截图 `out/snap/imageocclusion-edit.png` 已核对（两处遮挡、选择态高亮、换图按钮禁用）。
 
 #### B63 · 图像遮挡创建（2026-12-03）
 - 状态：✅ 已完成并验证（2026-12-03）

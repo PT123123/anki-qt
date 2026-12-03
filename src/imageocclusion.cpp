@@ -93,6 +93,270 @@ QByteArray encodeAddImageOcclusionNote(const QString &imagePath, const QString &
     return out;
 }
 
+QByteArray encodeGetImageOcclusionNote(qint64 noteId)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, noteId);
+    return out;
+}
+
+QByteArray encodeUpdateImageOcclusionNote(qint64 noteId, const QString &occlusions,
+                                          const QString &header, const QString &backExtra,
+                                          const QStringList &tags)
+{
+    QByteArray out;
+    ankiwire::appendInt64(out, 1, noteId);
+    ankiwire::appendString(out, 2, occlusions);
+    ankiwire::appendString(out, 3, header);
+    ankiwire::appendString(out, 4, backExtra);
+    for (const QString &tag : tags) {
+        ankiwire::appendString(out, 5, tag);
+    }
+    return out;
+}
+
+namespace {
+
+/// Reverses appendShapeProperty: `\:` becomes `:` and `\\` becomes `\`.
+QString unescapeProperty(const QString &value)
+{
+    QString out;
+    out.reserve(value.size());
+    for (int i = 0; i < value.size(); ++i) {
+        if (value.at(i) == QLatin1Char('\\') && i + 1 < value.size()) {
+            out.append(value.at(++i));
+        } else {
+            out.append(value.at(i));
+        }
+    }
+    return out;
+}
+
+ImageOcclusionShape shapeFromProto(const QString &kind, const QHash<QString, QString> &properties)
+{
+    ImageOcclusionShape shape;
+    shape.kind = kind.isEmpty() ? QStringLiteral("rect") : kind;
+    const double left = properties.value(QStringLiteral("left")).toDouble();
+    const double top = properties.value(QStringLiteral("top")).toDouble();
+    if (shape.kind == QLatin1String("ellipse")) {
+        const double rx = properties.value(QStringLiteral("rx")).toDouble();
+        const double ry = properties.value(QStringLiteral("ry")).toDouble();
+        shape.rect = QRectF(left - rx, top - ry, rx * 2.0, ry * 2.0);
+    } else {
+        shape.rect = QRectF(left, top, properties.value(QStringLiteral("width")).toDouble(),
+                            properties.value(QStringLiteral("height")).toDouble());
+    }
+    return shape;
+}
+
+/// Reads the repeated ImageOcclusionShape.properties (name=1, value=2).
+QHash<QString, QString> decodeProperties(const QByteArray &body)
+{
+    QHash<QString, QString> properties;
+    QString name;
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            break;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                break;
+            }
+            name = QString::fromUtf8(*value);
+            continue;
+        }
+        if (tag->first == 2 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                break;
+            }
+            if (!name.isEmpty()) {
+                properties.insert(name, unescapeProperty(QString::fromUtf8(*value)));
+            }
+            continue;
+        }
+        if (!reader.skip(tag->second)) {
+            break;
+        }
+    }
+    return properties;
+}
+
+/// Reads one ImageOcclusionShape message (shape=1, properties=2).
+ImageOcclusionShape decodeShape(const QByteArray &body)
+{
+    QString kind;
+    QHash<QString, QString> properties;
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            break;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                break;
+            }
+            kind = QString::fromUtf8(*value);
+            continue;
+        }
+        if (tag->first == 2 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                break;
+            }
+            // properties is a repeated field: merge each property message into
+            // the accumulated map instead of replacing it with the last one.
+            const QHash<QString, QString> decoded = decodeProperties(*value);
+            for (auto it = decoded.constBegin(); it != decoded.constEnd(); ++it) {
+                properties.insert(it.key(), it.value());
+            }
+            continue;
+        }
+        if (!reader.skip(tag->second)) {
+            break;
+        }
+    }
+    return shapeFromProto(kind, properties);
+}
+
+/// Reads one ImageOcclusion message (shapes=1, ordinal=2) and appends each
+/// shape with the group ordinal, matching the `cN` numbering in the field.
+void decodeOcclusion(const QByteArray &body, QVector<ImageOcclusionShape> *out)
+{
+    uint32_t ordinal = 0;
+    QVector<ImageOcclusionShape> shapes;
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            break;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto value = reader.readLengthDelimited();
+            if (!value) {
+                break;
+            }
+            shapes.push_back(decodeShape(*value));
+            continue;
+        }
+        if (tag->first == 2 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                break;
+            }
+            ordinal = static_cast<uint32_t>(*value);
+            continue;
+        }
+        if (!reader.skip(tag->second)) {
+            break;
+        }
+    }
+    for (ImageOcclusionShape &shape : shapes) {
+        shape.ordinal = ordinal;
+        out->push_back(shape);
+    }
+}
+
+} // namespace
+
+bool decodeGetImageOcclusionNoteResponse(const QByteArray &reply, ImageOcclusionNote *note)
+{
+    if (!note) {
+        return false;
+    }
+    *note = ImageOcclusionNote();
+    ankiwire::Reader reader(reply);
+    bool sawValue = false;
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return false;
+        }
+        if (tag->first == 1 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                return false;
+            }
+            sawValue = true;
+            ankiwire::Reader inner(*body);
+            while (!inner.atEnd()) {
+                const auto field = inner.nextTag();
+                if (!field) {
+                    return false;
+                }
+                if (field->first == 1 && field->second == 2) {
+                    const auto data = inner.readLengthDelimited();
+                    if (!data) {
+                        return false;
+                    }
+                    note->imageData = *data;
+                    continue;
+                }
+                if (field->first == 2 && field->second == 2) {
+                    const auto data = inner.readLengthDelimited();
+                    if (!data) {
+                        return false;
+                    }
+                    decodeOcclusion(*data, &note->shapes);
+                    continue;
+                }
+                if (field->second == 2 && field->first >= 3 && field->first <= 6) {
+                    const auto data = inner.readLengthDelimited();
+                    if (!data) {
+                        return false;
+                    }
+                    const QString text = QString::fromUtf8(*data);
+                    switch (field->first) {
+                    case 3: note->header = text; break;
+                    case 4: note->backExtra = text; break;
+                    case 5: note->tags.push_back(text); break;
+                    case 6: note->imageFileName = text; break;
+                    default: break;
+                    }
+                    continue;
+                }
+                if (field->first == 7 && field->second == 0) {
+                    const auto data = inner.readVarint();
+                    if (!data) {
+                        return false;
+                    }
+                    note->occludeInactive = *data != 0;
+                    continue;
+                }
+                if (!inner.skip(field->second)) {
+                    return false;
+                }
+            }
+            continue;
+        }
+        if (tag->first == 2 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                return false;
+            }
+            sawValue = true;
+            note->error = QString::fromUtf8(*body);
+            continue;
+        }
+        if (!reader.skip(tag->second)) {
+            return false;
+        }
+    }
+    // The backend stores occlusions in a hash map, so the group order in the
+    // reply is not stable. Sorting by ordinal (stable, so shapes sharing one
+    // cloze keep their order) makes the editor and tests deterministic.
+    std::stable_sort(note->shapes.begin(), note->shapes.end(),
+                     [](const ImageOcclusionShape &a, const ImageOcclusionShape &b) {
+                         return a.ordinal < b.ordinal;
+                     });
+    return sawValue;
+}
+
 } // namespace ankio
 
 /// Drawing surface: image fitted with an 8px margin, shapes in image pixels.
@@ -118,6 +382,15 @@ public:
     }
 
     const QVector<ImageOcclusionShape> &shapes() const { return m_shapes; }
+
+    /// B64 · restores shapes decoded from an existing note (imageCoords are
+    /// the same image pixels paintEvent maps back through toWidget()).
+    void setShapes(const QVector<ImageOcclusionShape> &shapes)
+    {
+        m_shapes = shapes;
+        m_selected = -1;
+        update();
+    }
 
     void setTool(const QString &tool)
     {
@@ -344,6 +617,7 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
     auto *imageRow = new QHBoxLayout;
     auto *choose = new QPushButton(QStringLiteral("选择图片…"), this);
     choose->setObjectName(QStringLiteral("chooseImage"));
+    m_chooseImage = choose;
     m_imageName = new QLabel(QStringLiteral("尚未选择图片（也可把图片拖进窗口）"), this);
     m_imageName->setObjectName(QStringLiteral("hint"));
     imageRow->addWidget(choose);
@@ -472,6 +746,40 @@ bool ImageOcclusionDialog::loadImage(const QString &path)
     return true;
 }
 
+bool ImageOcclusionDialog::loadNote(qint64 noteId, const ankio::ImageOcclusionNote &note)
+{
+    QImage image;
+    if (!note.imageData.isEmpty()) {
+        image.loadFromData(note.imageData);
+    }
+    if (image.isNull()) {
+        QMessageBox::warning(this, QStringLiteral("图像遮挡"),
+                             QStringLiteral("无法读取这条笔记的图片数据。"));
+        return false;
+    }
+    m_noteId = noteId;
+    m_image = image;
+    m_imagePath.clear();
+    m_deckId = 0;
+    m_canvas->setImage(image);
+    m_canvas->setShapes(note.shapes);
+    const QString name = note.imageFileName.isEmpty() ? QStringLiteral("（笔记内图片）")
+                                                      : note.imageFileName;
+    m_imageName->setText(QStringLiteral("%1 · %2×%3").arg(name).arg(image.width()).arg(image.height()));
+    m_header->setText(note.header);
+    m_backExtra->setText(note.backExtra);
+    m_tags->setText(note.tags.join(QLatin1Char(' ')));
+    // 37/5 only carries occlusions + fields; a new image would silently not be
+    // persisted, so editing keeps the existing image fixed.
+    m_chooseImage->setEnabled(false);
+    m_chooseImage->setToolTip(QStringLiteral("编辑已有笔记时不能替换图片"));
+    setAcceptDrops(false);
+    setWindowTitle(QStringLiteral("编辑图像遮挡"));
+    m_saveButton->setText(QStringLiteral("保存修改"));
+    updateSaveState();
+    return true;
+}
+
 void ImageOcclusionDialog::chooseImage()
 {
     const QString path = QFileDialog::getOpenFileName(
@@ -520,13 +828,23 @@ void ImageOcclusionDialog::save()
         return;
     }
     QString error;
+    const QStringList tags = m_tags->text().split(QRegularExpression(QStringLiteral("[\\s,]+")),
+                                                  Qt::SkipEmptyParts);
+    if (m_noteId > 0) {
+        if (!m_backend->updateImageOcclusionNote(m_noteId, occlusionField(), m_header->text(),
+                                                 m_backExtra->text(), tags, &error)) {
+            QMessageBox::warning(this, QStringLiteral("图像遮挡"),
+                                 error.isEmpty() ? QStringLiteral("保存遮挡笔记失败") : error);
+            return;
+        }
+        accept();
+        return;
+    }
     if (m_deckId > 0 && !m_backend->setCurrentDeck(m_deckId, &error)) {
         QMessageBox::warning(this, QStringLiteral("图像遮挡"),
                              error.isEmpty() ? QStringLiteral("无法切换到当前牌组") : error);
         return;
     }
-    const QStringList tags = m_tags->text().split(QRegularExpression(QStringLiteral("[\\s,]+")),
-                                                  Qt::SkipEmptyParts);
     // notetype_id 0 asks Anki to create/use its stock Image Occlusion type.
     if (!m_backend->addImageOcclusionNote(m_imagePath, occlusionField(), m_header->text(),
                                           m_backExtra->text(), tags, 0, &error)) {

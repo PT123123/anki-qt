@@ -7,6 +7,7 @@
 #include "card_host.h"
 #include "cardinfo.h"
 #include "cardlink.h"
+#include "imageocclusion.h"
 #include "notelink.h"
 #include "savedsearch.h"
 #include "searchbuilder.h"
@@ -511,6 +512,11 @@ BrowserView::BrowserView(AnkiBackend *backend, QWidget *parent)
     QAction *notetypeAction = bulkMenu->addAction(QStringLiteral("更改笔记类型…"));
     notetypeAction->setObjectName(QStringLiteral("bulkChangeNotetype"));
     connect(notetypeAction, &QAction::triggered, this, &BrowserView::bulkChangeNotetype);
+    // B64 · 编辑已有图像遮挡：37/1 读回图片与形状，对话框保存走 37/5。
+    QAction *editIoAction = bulkMenu->addAction(QStringLiteral("编辑图像遮挡…"));
+    editIoAction->setObjectName(QStringLiteral("bulkEditImageOcclusion"));
+    editIoAction->setToolTip(QStringLiteral("选中一条图像遮挡笔记，重新绘制遮挡或修改标题/标签"));
+    connect(editIoAction, &QAction::triggered, this, &BrowserView::editImageOcclusion);
     addBulkAction(QStringLiteral("加标签…"), this, [this]() { bulkTag(true); });
     addBulkAction(QStringLiteral("移出标签…"), this, [this]() { bulkTag(false); });
     addBulkAction(QStringLiteral("删除选中笔记"), this, [this]() {
@@ -1254,6 +1260,38 @@ void BrowserView::bulkChangeNotetype()
         return;
     }
     runSearch();
+}
+
+void BrowserView::editImageOcclusion()
+{
+    const QVector<qint64> noteIds = selectedNoteIds();
+    if (noteIds.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("编辑图像遮挡"),
+                                 QStringLiteral("先在表格里选中一条图像遮挡笔记。"));
+        return;
+    }
+    if (noteIds.size() != 1) {
+        QMessageBox::information(this, QStringLiteral("编辑图像遮挡"),
+                                 QStringLiteral("一次只能编辑一条笔记。"));
+        return;
+    }
+    QString error;
+    const ankio::ImageOcclusionNote note = m_backend->imageOcclusionNote(noteIds.first(), &error);
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("编辑图像遮挡"), error);
+        return;
+    }
+    if (!note.error.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("编辑图像遮挡"), note.error);
+        return;
+    }
+    ImageOcclusionDialog dialog(m_backend, 0, this);
+    if (!dialog.loadNote(noteIds.first(), note)) {
+        return;
+    }
+    if (dialog.exec() == QDialog::Accepted) {
+        runSearch();
+    }
 }
 
 void BrowserView::openSelectedNoteLinks()

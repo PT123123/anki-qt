@@ -12,6 +12,10 @@
 #include "sched_codec.h"
 #include "stats_codec.h"
 
+namespace ankio {
+struct ImageOcclusionNote;
+}
+
 /// Loads anki_cxx.dll and talks to the Rust core over the protobuf service
 /// surface. Buffers handed back by the DLL stay in the DLL's own CRT heap (it
 /// is built with crt-static) and are released here via anki_free_*.
@@ -105,6 +109,14 @@ public:
     bool addImageOcclusionNote(const QString &imagePath, const QString &occlusions,
                                const QString &header, const QString &backExtra,
                                const QStringList &tags, qint64 notetypeId, QString *error);
+    /// B64 · reads an existing I/O note back (37/1) for the editor. A note of
+    /// another notetype is not a hard failure: `note.error` carries Anki's
+    /// message so the UI can show it.
+    ankio::ImageOcclusionNote imageOcclusionNote(qint64 noteId, QString *error);
+    /// B64 · rewrites occlusions/header/back_extra/tags of an I/O note (37/5).
+    bool updateImageOcclusionNote(qint64 noteId, const QString &occlusions,
+                                  const QString &header, const QString &backExtra,
+                                  const QStringList &tags, QString *error);
     QVector<TtsVoice> allTtsVoices(bool validate, QString *error);
     bool writeTtsStream(const QString &path, const QString &voiceId, float speed,
                         const QString &text, QString *error);
