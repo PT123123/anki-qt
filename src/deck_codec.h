@@ -11,6 +11,23 @@ struct DeckEntry
     QString name;
 };
 
+/// B59 · anki.decks.Deck.Filtered.SearchTerm. order is the proto enum
+/// (0 oldest reviewed, 1 random, 2/3 interval asc/desc, …, 6 due).
+struct FilteredSearchTerm
+{
+    QString search;
+    uint32_t limit = 0;
+    int order = 0;
+};
+
+/// The editable fields of anki.decks.FilteredDeckForUpdate.
+struct FilteredDeckUpdate
+{
+    QString name;
+    QVector<FilteredSearchTerm> terms;
+    bool reschedule = false;
+};
+
 namespace ankodec {
 
 // anki.backend.BackendInit { repeated string preferred_langs = 1; }
@@ -52,5 +69,13 @@ bool decodeDeckIsFiltered(const QByteArray &reply, QString *error);
 
 // anki.collection.OpChangesWithId { OpChanges changes = 1; int64 id = 2; }
 qint64 decodeOpChangesWithId(const QByteArray &reply, QString *error);
+
+// anki.decks.FilteredDeckForUpdate { int64 id = 1; string name = 2;
+//   Deck.Filtered config = 3; bool allow_empty = 4; } — the request for
+// add_or_update_filtered_deck. The template reply carries only id/config; the
+// config body is reused verbatim so scheduler defaults survive.
+QByteArray encodeFilteredDeckUpdate(const FilteredDeckUpdate &update,
+                                    const QByteArray &templateConfigRaw);
+bool decodeFilteredDeckTemplate(const QByteArray &reply, QByteArray *configRaw, QString *error);
 
 } // namespace ankodec

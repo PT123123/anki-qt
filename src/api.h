@@ -63,6 +63,8 @@ inline constexpr uint32_t kDecksGetNames = 13;
 inline constexpr uint32_t kDecksRemove = 16;
 inline constexpr uint32_t kDecksReparent = 17;
 inline constexpr uint32_t kDecksRename = 18;
+inline constexpr uint32_t kDecksGetOrCreateFiltered = 19;
+inline constexpr uint32_t kDecksAddOrUpdateFiltered = 20;
 inline constexpr uint32_t kDecksSetCurrent = 22;
 
 inline constexpr uint32_t kServiceScheduler = 13;

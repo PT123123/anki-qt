@@ -62,63 +62,7 @@ void appendFloatList(QByteArray &out, int field, const QVector<float> &values)
 // Copies every field of `body` verbatim except the ids in `skip`.
 bool copyFieldsExcept(const QByteArray &body, const QList<int> &skip, QByteArray *out)
 {
-    ankiwire::Reader reader(body);
-    while (!reader.atEnd()) {
-        const auto tag = reader.nextTag();
-        if (!tag) {
-            return false;
-        }
-        if (skip.contains(tag->first)) {
-            if (!reader.skip(tag->second)) {
-                return false;
-            }
-            continue;
-        }
-        switch (tag->second) {
-        case 0: {
-            const auto value = reader.readVarint();
-            if (!value) {
-                return false;
-            }
-            ankiwire::appendTag(*out, tag->first, 0);
-            ankiwire::appendVarint(*out, *value);
-            break;
-        }
-        case 1: {
-            // fixed64 carries no length prefix
-            const auto bytes = reader.readFixedBytes(8);
-            if (!bytes) {
-                return false;
-            }
-            ankiwire::appendTag(*out, tag->first, 1);
-            out->append(*bytes);
-            break;
-        }
-        case 2: {
-            const auto payload = reader.readLengthDelimited();
-            if (!payload) {
-                return false;
-            }
-            ankiwire::appendTag(*out, tag->first, 2);
-            ankiwire::appendVarint(*out, static_cast<quint64>(payload->size()));
-            out->append(*payload);
-            break;
-        }
-        case 5: {
-            // fixed32 carries no length prefix
-            const auto bytes = reader.readFixedBytes(4);
-            if (!bytes) {
-                return false;
-            }
-            ankiwire::appendTag(*out, tag->first, 5);
-            out->append(*bytes);
-            break;
-        }
-        default:
-            return false;
-        }
-    }
-    return true;
+    return ankiwire::copyFieldsExcept(body, skip, out);
 }
 
 QString stepsToString(const QVector<float> &steps)

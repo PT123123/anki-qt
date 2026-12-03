@@ -117,4 +117,63 @@ QString Reader::error() const
     return m_error;
 }
 
+bool copyFieldsExcept(const QByteArray &body, const QList<int> &skip, QByteArray *out)
+{
+    Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return false;
+        }
+        if (skip.contains(tag->first)) {
+            if (!reader.skip(tag->second)) {
+                return false;
+            }
+            continue;
+        }
+        switch (tag->second) {
+        case 0: {
+            const auto value = reader.readVarint();
+            if (!value) {
+                return false;
+            }
+            appendTag(*out, tag->first, 0);
+            appendVarint(*out, *value);
+            break;
+        }
+        case 1: {
+            const auto bytes = reader.readFixedBytes(8);
+            if (!bytes) {
+                return false;
+            }
+            appendTag(*out, tag->first, 1);
+            out->append(*bytes);
+            break;
+        }
+        case 2: {
+            const auto payload = reader.readLengthDelimited();
+            if (!payload) {
+                return false;
+            }
+            appendTag(*out, tag->first, 2);
+            appendVarint(*out, static_cast<quint64>(payload->size()));
+            out->append(*payload);
+            break;
+        }
+        case 5: {
+            const auto bytes = reader.readFixedBytes(4);
+            if (!bytes) {
+                return false;
+            }
+            appendTag(*out, tag->first, 5);
+            out->append(*bytes);
+            break;
+        }
+        default:
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace ankiwire

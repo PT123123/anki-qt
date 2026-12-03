@@ -34,6 +34,11 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 迁移 gpui 的「新建筛选牌组」表单（B59）。名称、一到两条搜索条件（各自上限与
+  11 种排序）、重排调度勾选；`decks` 19 取回未保存模板，20 创建，模板里的预览延迟等字段原样
+  保留，只替换 `reschedule` 与 `search_terms`。入口在牌组面板「新建筛选牌组…」按钮与右键菜单；
+  创建后自动选中新牌组。门：新 CTest `filtereddeck` 4 条（模板保留、模板解码、真 dll 创建/重建、
+  离屏渲染截图）。
 - **2026-12-03:** 迁移 gpui 的 FSRS 参数优化器，并修复牌组选项保存会清空集合级开关的问题（B58）。
   ① `scheduler` 13/30 `compute_fsrs_params`：请求（搜索、当前参数、忽略日期、重学步数、健康检查）
   与响应（新参数、复习条数、optional 健康检查结果）编解码；`DeckOptionsDialog` 增加
@@ -1496,6 +1501,20 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
+
+#### B59 · 新建筛选牌组（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui 牌组选择器的筛选表单。`decks` 19 `get_or_create_filtered_deck(did=0)` 返回
+  未保存模板，20 `add_or_update_filtered_deck` 落库；只改写 `Deck.Filtered.reschedule`(1) 与
+  `search_terms`(2)，模板中的 preview delays/delay 等字段逐字节保留。搜索语法与浏览器一致。
+- 独占文件：`src/filtereddeck.{h,cpp}`（新）、`tests/tst_filtereddeck.cpp`（新门）
+- 共享文件（已登记）：`src/api.h` + `backend/src/api.rs`（decks 19/20）、
+  `src/deck_codec.{h,cpp}`（模板解码 + 请求编码）、`src/proto_wire.{h,cpp}`
+  （`copyFieldsExcept` 从 deckoptions 提升为公共工具）、`src/anki_backend.{h,cpp}`、
+  `src/main.cpp`（按钮 + 右键入口）、`CMakeLists.txt`、`justfile`（`check-filtereddeck`）
+- 视觉：对话框自绘 QSS，两段条件卡片 + 复选框 + 右对齐按钮；离屏截图
+  `out/snap/filtereddeck-dialog.png` 已人工核对。
+- 实测（2026-12-03）：`filtereddeck` 4/4；全量 `just verify` 通过。
 
 #### B58 · FSRS 参数优化器 + 集合级开关回写（2026-12-03）
 - 状态：✅ 已完成并验证（2026-12-03）

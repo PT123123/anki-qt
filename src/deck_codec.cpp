@@ -96,6 +96,57 @@ QByteArray encodeReparentDecks(const QVector<qint64> &deckIds, qint64 newParent)
     return out;
 }
 
+QByteArray encodeFilteredDeckUpdate(const FilteredDeckUpdate &update,
+                                    const QByteArray &templateConfigRaw)
+{
+    // Deck.Filtered { bool reschedule = 1; repeated SearchTerm search_terms = 2;
+    //   … } — keep every other field (preview delays) from the template.
+    QByteArray config;
+    if (!ankiwire::copyFieldsExcept(templateConfigRaw, {1, 2}, &config)) {
+        return {};
+    }
+    ankiwire::appendBool(config, 1, update.reschedule);
+    for (const FilteredSearchTerm &term : update.terms) {
+        QByteArray body;
+        ankiwire::appendString(body, 1, term.search);
+        ankiwire::appendInt64(body, 2, term.limit);
+        ankiwire::appendInt64(body, 3, term.order);
+        ankiwire::appendMessage(config, 2, body);
+    }
+
+    QByteArray out;
+    ankiwire::appendString(out, 2, update.name);
+    ankiwire::appendMessage(out, 3, config);
+    return out;
+}
+
+bool decodeFilteredDeckTemplate(const QByteArray &reply, QByteArray *configRaw, QString *error)
+{
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return false;
+        }
+        if (tag->first == 3 && tag->second == 2) {
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return false;
+            }
+            *configRaw = *body;
+            return true;
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return false;
+        }
+    }
+    fail(error, QStringLiteral("Anki 未返回筛选牌组设置"));
+    return false;
+}
+
 QVector<DeckEntry> decodeDeckNames(const QByteArray &reply, QString *error)
 {
     QVector<DeckEntry> decks;

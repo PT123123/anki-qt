@@ -65,6 +65,8 @@ pub const DECKS_GET_NAMES: u32 = 13;
 pub const DECKS_REMOVE: u32 = 16;
 pub const DECKS_REPARENT: u32 = 17;
 pub const DECKS_RENAME: u32 = 18;
+pub const DECKS_GET_OR_CREATE_FILTERED: u32 = 19;
+pub const DECKS_ADD_OR_UPDATE_FILTERED: u32 = 20;
 pub const DECKS_SET_CURRENT: u32 = 22;
 
 /// anki.scheduler.BackendSchedulerService

@@ -35,6 +35,7 @@
 #include "customstudy.h"
 #include "deckoptions.h"
 #include "editor.h"
+#include "filtereddeck.h"
 #include "fsrssim.h"
 #include "notetypes.h"
 #include "reviewer.h"
@@ -231,6 +232,13 @@ public:
         newDeckRow->addWidget(m_newName, 1);
         newDeckRow->addWidget(m_add);
         deckLayout->addLayout(newDeckRow);
+
+        auto *filteredButton = new QPushButton(QStringLiteral("新建筛选牌组…"), deckPanel);
+        filteredButton->setObjectName(QStringLiteral("secondary"));
+        filteredButton->setCursor(Qt::PointingHandCursor);
+        connect(filteredButton, &QPushButton::clicked, this,
+                [this]() { openFilteredDeckDialog(); });
+        deckLayout->addWidget(filteredButton);
 
         auto *detailPanel = new QFrame(body);
         detailPanel->setObjectName(QStringLiteral("detailPanel"));
@@ -688,6 +696,21 @@ private:
         refresh();
     }
 
+    void openFilteredDeckDialog()
+    {
+        FilteredDeckDialog dialog(m_backend, this);
+        if (dialog.exec() == QDialog::Accepted) {
+            refresh();
+            const qint64 created = dialog.createdDeckId();
+            for (int i = 0; i < m_decks->count(); ++i) {
+                if (m_decks->item(i)->data(Qt::UserRole).toLongLong() == created) {
+                    m_decks->setCurrentRow(i);
+                    break;
+                }
+            }
+        }
+    }
+
     void onDeckContextMenu(const QPoint &pos)
     {
         QListWidgetItem *item = m_decks->itemAt(pos);
@@ -705,6 +728,7 @@ private:
             customAction = menu.addAction(QStringLiteral("自定义学习…"));
         }
         QAction *fsrsAction = menu.addAction(QStringLiteral("FSRS 学习量模拟器…"));
+        QAction *newFilteredAction = menu.addAction(QStringLiteral("新建筛选牌组…"));
         menu.addSeparator();
         QAction *renameAction = menu.addAction(QStringLiteral("重命名牌组…"));
         QAction *moveAction = menu.addAction(QStringLiteral("移动到…"));
@@ -728,6 +752,8 @@ private:
         } else if (chosen == fsrsAction) {
             FsrsSimulatorDialog dialog(m_backend, deckId, item->text(), this);
             dialog.exec();
+        } else if (chosen == newFilteredAction) {
+            openFilteredDeckDialog();
         } else if (chosen == renameAction) {
             renameDeck(item);
         } else if (chosen == moveAction) {

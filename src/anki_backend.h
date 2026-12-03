@@ -44,6 +44,9 @@ public:
     /// collection history. deckIsFiltered gates the rebuild/empty actions: a
     /// normal deck has no filtered kind, so rslib would reject those calls.
     bool renameDeck(qint64 deckId, const QString &newName, QString *error);
+    /// B59 · 新建筛选牌组（decks 19 → 20）。模板配置原样保留，只替换名称、
+    /// 搜索条件与 reschedule；返回新牌组 id，失败为 -1。
+    qint64 createFilteredDeck(const FilteredDeckUpdate &update, QString *error);
     qint64 reparentDecks(const QVector<qint64> &deckIds, qint64 newParent, QString *error);
     bool deckIsFiltered(qint64 deckId, QString *error);
     bool unburyDeck(qint64 deckId, QString *error);

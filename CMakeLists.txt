@@ -72,6 +72,7 @@ add_library(anki_core STATIC
     src/typeanswer.cpp
     src/flaglabels.cpp
     src/addons.cpp
+    src/filtereddeck.cpp
     src/fsrssim.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
@@ -521,4 +522,14 @@ target_compile_definitions(tst_fsrssim PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_
 anki_test(fsrssim tst_fsrssim)
 set_tests_properties(fsrssim PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/fsrssim-collection"
+)
+
+# B59 · filtered deck creation: request keeps the template's scheduler defaults,
+# the real dll builds a filtered deck, and the dialog renders offscreen.
+add_executable(tst_filtereddeck tests/tst_filtereddeck.cpp)
+target_link_libraries(tst_filtereddeck PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_filtereddeck PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(filtereddeck tst_filtereddeck)
+set_tests_properties(filtereddeck PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/filtereddeck-collection"
 )

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QString>
 
 #include <cstring>
@@ -111,5 +112,10 @@ private:
     int m_pos = 0;
     QString m_error;
 };
+
+/// Re-emits every field of `body` byte-for-byte except the ids in `skip`.
+/// Used when a message is edited in place (deck config, filtered deck) and the
+/// fields the shell does not model must survive the round trip.
+bool copyFieldsExcept(const QByteArray &body, const QList<int> &skip, QByteArray *out);
 
 } // namespace ankiwire

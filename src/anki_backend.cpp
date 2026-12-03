@@ -163,6 +163,34 @@ bool AnkiBackend::renameDeck(qint64 deckId, const QString &newName, QString *err
     return run(ankiapi::kServiceDecks, ankiapi::kDecksRename, request, &ignored, error);
 }
 
+qint64 AnkiBackend::createFilteredDeck(const FilteredDeckUpdate &update, QString *error)
+{
+    // Decks 19 returns an unsaved FilteredDeckForUpdate for did=0; its config
+    // carries the scheduler-version preview defaults we must keep.
+    QByteArray templateReply;
+    if (!run(ankiapi::kServiceDecks, ankiapi::kDecksGetOrCreateFiltered,
+             ankodec::encodeDeckId(0), &templateReply, error)) {
+        return -1;
+    }
+    QByteArray templateConfig;
+    if (!ankodec::decodeFilteredDeckTemplate(templateReply, &templateConfig, error)) {
+        return -1;
+    }
+    const QByteArray request = ankodec::encodeFilteredDeckUpdate(update, templateConfig);
+    if (request.isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("重建筛选牌组配置失败");
+        }
+        return -1;
+    }
+    QByteArray reply;
+    if (!run(ankiapi::kServiceDecks, ankiapi::kDecksAddOrUpdateFiltered, request, &reply,
+             error)) {
+        return -1;
+    }
+    return ankodec::decodeOpChangesWithId(reply, error);
+}
+
 qint64 AnkiBackend::reparentDecks(const QVector<qint64> &deckIds, qint64 newParent,
                                   QString *error)
 {

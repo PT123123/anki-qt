@@ -169,6 +169,11 @@ check-customstudy:
 check-fsrssim:
     {{devshell}} ctest --test-dir {{BUILD}} -R "^fsrssim$" --output-on-failure
 
+# Gate for filtered deck creation (B59): template-preserving request encoding,
+# real dll create/rebuild, and one offscreen dialog render.
+check-filtereddeck:
+    {{devshell}} ctest --test-dir {{BUILD}} -R "^filtereddeck$" --output-on-failure
+
 # Gate for the AnkiConnect local API (B15): real backend + real socket round-trips
 # over the JSON protocol (action subset, malformed input, legacy-version refusal).
 check-ankiconnect:
