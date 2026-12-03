@@ -34,6 +34,14 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 增强图像遮挡画布的编辑能力（B65）。选择工具从单选升级为多选：单击选中、
+  Shift/Ctrl 加选、空白处拖框圈选、整体拖动；选区显示八向缩放手柄，单选直接改该形状，
+  多选按组包围盒等比缩放（最小 4px）；所有结构修改（新建、删除、拖动、缩放、复制、方向键微调）
+  进入快照式撤销栈，Ctrl+Z 撤销 / Ctrl+Y 或 Ctrl+Shift+Z 重做（上限 100 步）。
+  Ctrl+A 全选、Ctrl+D 复制（同一 `cN` 的形状一起复制并分配新序号，偏移 10px）、Delete 删除、
+  方向键微调（Shift 为 10px）。工具栏补「全选」「复制」按钮。门：`imageocclusion` 扩到 13 条
+  （多选、Shift 加选、复制新序号、撤销/重做、全选删除、手柄缩放与撤销、框选）。
+
 - **2026-12-03:** 迁移 gpui 的图像遮挡编辑（B64）。`image_occlusion` 37/1
   `get_image_occlusion_note` 读回已有笔记：图片字节、`header`/`back_extra`/`tags`、
   `image_file_name`、`occlude_inactive`，以及 `occlusions` 的重复组（`shapes` + `ordinal`）；
@@ -1538,6 +1546,19 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
+
+#### B65 · 图像遮挡画布多选/缩放/撤销（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui I/O 编辑器的选择模型（gpui 还有旋转/多边形/文字/填色，本批不做）。
+  选区为索引列表：单击选中、Shift/Ctrl 加选或取消、空白拖框按矩形相交圈选、拖动整体移动；
+  选区显示八向手柄，单选直接写该形状 rect，多选按包围盒映射所有形状（最小 4px）。
+- 历史：每次结构修改前压入整份形状快照（上限 100），Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z；
+  拖动与缩放在松手时用按下前的几何回填快照，空点击不会污染历史。
+- 键盘与按钮：Ctrl+A 全选、Ctrl+D 复制（同序号形状保留为一组、分配新 `cN`、偏移 10px）、
+  Delete/Backspace 删除、方向键 1px（Shift 10px）、Esc 清空选择；工具栏「全选」「复制」。
+- 独占文件：`src/imageocclusion.{h,cpp}`、`tests/tst_imageocclusion.cpp`
+- 实测（2026-12-03）：`imageocclusion` 13/13；离屏截图 `out/snap/imageocclusion-handles.png`
+  已核对（两处遮挡 + 组包围盒 + 八向手柄 + 新工具栏）。
 
 #### B64 · 图像遮挡编辑（2026-12-03）
 - 状态：✅ 已完成并验证（2026-12-03）

@@ -8,6 +8,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QKeyEvent>
@@ -377,7 +378,8 @@ public:
     {
         m_image = image;
         m_shapes.clear();
-        m_selected = -1;
+        m_selected.clear();
+        resetHistory();
         update();
     }
 
@@ -388,23 +390,103 @@ public:
     void setShapes(const QVector<ImageOcclusionShape> &shapes)
     {
         m_shapes = shapes;
-        m_selected = -1;
+        m_selected.clear();
+        resetHistory();
         update();
     }
+
+    int selectionCount() const { return m_selected.size(); }
+    bool isSelected(int index) const { return m_selected.contains(index); }
+    bool canUndo() const { return !m_undo.isEmpty(); }
+    bool canRedo() const { return !m_redo.isEmpty(); }
 
     void setTool(const QString &tool)
     {
         m_tool = tool;
         setCursor(tool == QLatin1String("select") ? Qt::ArrowCursor : Qt::CrossCursor);
+        update();
+    }
+
+    /// B65 · structural edits are undoable; each entry is a full shape
+    /// snapshot, which is cheap at the scale of one image occlusion note.
+    void undo()
+    {
+        if (m_undo.isEmpty()) {
+            return;
+        }
+        m_redo.push_back(m_shapes);
+        m_shapes = m_undo.takeLast();
+        m_selected.clear();
+        changed();
+    }
+
+    void redo()
+    {
+        if (m_redo.isEmpty()) {
+            return;
+        }
+        m_undo.push_back(m_shapes);
+        m_shapes = m_redo.takeLast();
+        m_selected.clear();
+        changed();
+    }
+
+    void selectAll()
+    {
+        m_selected.clear();
+        for (int i = 0; i < m_shapes.size(); ++i) {
+            m_selected.push_back(i);
+        }
+        update();
     }
 
     void removeSelected()
     {
-        if (m_selected >= 0 && m_selected < m_shapes.size()) {
-            m_shapes.remove(m_selected);
-            m_selected = -1;
-            update();
+        if (m_selected.isEmpty()) {
+            return;
         }
+        pushUndo();
+        for (int i = m_selected.size() - 1; i >= 0; --i) {
+            m_shapes.remove(m_selected.at(i));
+        }
+        m_selected.clear();
+        changed();
+    }
+
+    /// Copies the selected shapes and gives each distinct cloze ordinal a new
+    /// one, so a duplicate becomes its own card group (matching Anki).
+    void duplicateSelected()
+    {
+        if (m_selected.isEmpty()) {
+            return;
+        }
+        pushUndo();
+        uint32_t next = 1;
+        for (const ImageOcclusionShape &shape : m_shapes) {
+            next = std::max(next, shape.ordinal + 1);
+        }
+        QHash<uint32_t, uint32_t> remap;
+        QVector<ImageOcclusionShape> copies;
+        for (int index : m_selected) {
+            ImageOcclusionShape copy = m_shapes.at(index);
+            auto it = remap.constFind(copy.ordinal);
+            if (it == remap.constEnd()) {
+                remap.insert(copy.ordinal, next);
+                copy.ordinal = next;
+                ++next;
+            } else {
+                copy.ordinal = it.value();
+            }
+            copy.rect.translate(10, 10);
+            copies.push_back(copy);
+        }
+        const int firstNew = m_shapes.size();
+        m_shapes += copies;
+        m_selected.clear();
+        for (int i = firstNew; i < m_shapes.size(); ++i) {
+            m_selected.push_back(i);
+        }
+        changed();
     }
 
     QRectF imageRect() const
@@ -444,13 +526,14 @@ public:
 
     void addShape(const QString &kind, const QRectF &imageCoords)
     {
+        pushUndo();
         uint32_t next = 1;
         for (const ImageOcclusionShape &shape : m_shapes) {
             next = std::max(next, shape.ordinal + 1);
         }
         m_shapes.push_back(ImageOcclusionShape{kind, imageCoords, next});
-        m_selected = m_shapes.size() - 1;
-        update();
+        m_selected = {int(m_shapes.size() - 1)};
+        changed();
     }
 
 protected:
@@ -481,20 +564,34 @@ protected:
             } else {
                 path.addRect(box);
             }
-            painter.fillPath(path, QColor(232, 84, 84, i == m_selected ? 130 : 90));
-            painter.setPen(QPen(i == m_selected ? QColor(255, 214, 102) : QColor(255, 120, 120),
-                                i == m_selected ? 2.2 : 1.4,
-                                i == m_selected ? Qt::DashLine : Qt::SolidLine));
+            painter.fillPath(path, QColor(232, 84, 84, isSelected(i) ? 130 : 90));
+            painter.setPen(QPen(isSelected(i) ? QColor(255, 214, 102) : QColor(255, 120, 120),
+                                isSelected(i) ? 2.2 : 1.4,
+                                isSelected(i) ? Qt::DashLine : Qt::SolidLine));
             painter.drawPath(path);
             painter.setPen(Qt::white);
             painter.drawText(box, Qt::AlignCenter, QString::number(shape.ordinal));
         }
 
-        if (m_dragging && !m_rubber.isNull()) {
+        // B65 · eight resize handles around the selection (single shape or
+        // group box); they only accept the mouse in the select tool.
+        if (m_tool == QLatin1String("select") && !m_selected.isEmpty()) {
+            painter.setPen(QPen(QColor(255, 214, 102), 1.4, Qt::DashLine));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRect(toWidget(selectionBounds()));
+            painter.setBrush(QColor(255, 255, 255));
+            painter.setPen(QPen(QColor(40, 44, 52), 1.2));
+            for (int handle = TopLeft; handle <= BottomRight; ++handle) {
+                painter.drawRect(handleRect(handle));
+            }
+        }
+
+        if (m_gesture == DrawGesture || m_gesture == RubberGesture) {
             const QRectF box = toWidget(m_rubber.normalized());
+            const bool rubber = m_gesture == RubberGesture;
             painter.setPen(QPen(QColor(255, 214, 102), 1.6, Qt::DashLine));
-            painter.setBrush(QColor(255, 214, 102, 45));
-            if (m_tool == QLatin1String("ellipse")) {
+            painter.setBrush(QColor(255, 214, 102, rubber ? 30 : 45));
+            if (!rubber && m_tool == QLatin1String("ellipse")) {
                 painter.drawEllipse(box);
             } else {
                 painter.drawRect(box);
@@ -509,20 +606,60 @@ protected:
         }
         const QPointF imagePoint = toImage(event->position());
         if (m_tool == QLatin1String("select")) {
-            m_selected = -1;
+            if (!m_selected.isEmpty()) {
+                const int handle = handleAt(event->position());
+                if (handle != None) {
+                    m_gesture = ResizeGesture;
+                    m_activeHandle = handle;
+                    m_gestureBounds = selectionBounds();
+                    for (int index : m_selected) {
+                        m_gestureRects.push_back(m_shapes.at(index).rect);
+                    }
+                    return;
+                }
+            }
+            int hit = -1;
             for (int i = m_shapes.size() - 1; i >= 0; --i) {
                 if (m_shapes.at(i).rect.contains(imagePoint)) {
-                    m_selected = i;
-                    m_moveOrigin = imagePoint;
-                    m_moveRect = m_shapes.at(i).rect;
+                    hit = i;
                     break;
                 }
             }
+            if (hit >= 0) {
+                if (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier)) {
+                    if (m_selected.contains(hit)) {
+                        m_selected.removeAll(hit);
+                    } else {
+                        m_selected.push_back(hit);
+                        std::sort(m_selected.begin(), m_selected.end());
+                    }
+                    update();
+                    return;
+                }
+                if (!m_selected.contains(hit)) {
+                    m_selected = {hit};
+                }
+                m_gesture = MoveGesture;
+                m_gestureStart = imagePoint;
+                m_gestureRects.clear();
+                for (int index : m_selected) {
+                    m_gestureRects.push_back(m_shapes.at(index).rect);
+                }
+                m_moved = false;
+                update();
+                return;
+            }
+            if (!(event->modifiers() & Qt::ShiftModifier)) {
+                m_selected.clear();
+            }
+            m_gesture = RubberGesture;
+            m_gestureStart = imagePoint;
+            m_rubber = QRectF(imagePoint, QSizeF());
             update();
             return;
         }
-        m_dragging = true;
-        m_dragStart = imagePoint;
+        m_gesture = DrawGesture;
+        m_gestureStart = imagePoint;
         m_rubber = QRectF(imagePoint, QSizeF());
         update();
     }
@@ -533,15 +670,47 @@ protected:
             return;
         }
         const QPointF imagePoint = toImage(event->position());
-        if (m_dragging) {
-            m_rubber = QRectF(m_dragStart, imagePoint).normalized();
+        switch (m_gesture) {
+        case DrawGesture:
+        case RubberGesture:
+            m_rubber = QRectF(m_gestureStart, imagePoint).normalized();
+            update();
+            return;
+        case MoveGesture: {
+            const QPointF delta = imagePoint - m_gestureStart;
+            if (!delta.isNull()) {
+                m_moved = true;
+            }
+            for (int k = 0; k < m_selected.size() && k < m_gestureRects.size(); ++k) {
+                m_shapes[m_selected.at(k)].rect = m_gestureRects.at(k).translated(delta);
+            }
             update();
             return;
         }
-        if (m_selected >= 0 && m_selected < m_shapes.size() && event->buttons() & Qt::LeftButton) {
-            const QPointF delta = imagePoint - m_moveOrigin;
-            m_shapes[m_selected].rect = m_moveRect.translated(delta);
+        case ResizeGesture: {
+            const QRectF bounds = resizedBounds(m_gestureBounds, m_activeHandle, imagePoint);
+            if (m_selected.size() == 1) {
+                m_shapes[m_selected.first()].rect = bounds;
+            } else if (!m_gestureBounds.isEmpty()) {
+                const double sx = bounds.width() / m_gestureBounds.width();
+                const double sy = bounds.height() / m_gestureBounds.height();
+                for (int k = 0; k < m_selected.size() && k < m_gestureRects.size(); ++k) {
+                    const QRectF original = m_gestureRects.at(k);
+                    m_shapes[m_selected.at(k)].rect =
+                        QRectF(bounds.left() + (original.left() - m_gestureBounds.left()) * sx,
+                               bounds.top() + (original.top() - m_gestureBounds.top()) * sy,
+                               original.width() * sx, original.height() * sy);
+                }
+            }
+            m_moved = true;
             update();
+            return;
+        }
+        case NoGesture:
+            break;
+        }
+        if (m_tool == QLatin1String("select")) {
+            updateCursor(event->position());
         }
     }
 
@@ -550,10 +719,11 @@ protected:
         if (event->button() != Qt::LeftButton) {
             return;
         }
-        if (m_dragging) {
-            m_dragging = false;
-            const QRectF box = QRectF(m_dragStart, toImage(event->position())).normalized();
+        switch (m_gesture) {
+        case DrawGesture: {
+            const QRectF box = QRectF(m_gestureStart, toImage(event->position())).normalized();
             m_rubber = QRectF();
+            m_gesture = NoGesture;
             if (box.width() >= 4 && box.height() >= 4) {
                 addShape(m_tool == QLatin1String("ellipse") ? QStringLiteral("ellipse")
                                                             : QStringLiteral("rect"),
@@ -561,34 +731,285 @@ protected:
             } else {
                 update();
             }
-            if (QWidget *dialog = parentWidget()) {
-                QMetaObject::invokeMethod(dialog, "updateSaveState", Qt::DirectConnection);
+            return;
+        }
+        case RubberGesture: {
+            const QRectF box = QRectF(m_gestureStart, toImage(event->position())).normalized();
+            m_rubber = QRectF();
+            m_gesture = NoGesture;
+            for (int i = 0; i < m_shapes.size(); ++i) {
+                if (m_shapes.at(i).rect.intersects(box) && !m_selected.contains(i)) {
+                    m_selected.push_back(i);
+                }
             }
+            std::sort(m_selected.begin(), m_selected.end());
+            update();
+            return;
+        }
+        case MoveGesture:
+            if (m_moved) {
+                QVector<ImageOcclusionShape> before = m_shapes;
+                for (int k = 0; k < m_selected.size() && k < m_gestureRects.size(); ++k) {
+                    before[m_selected.at(k)] = ImageOcclusionShape{
+                        before.at(m_selected.at(k)).kind, m_gestureRects.at(k),
+                        before.at(m_selected.at(k)).ordinal};
+                }
+                pushUndoSnapshot(before);
+            }
+            m_gesture = NoGesture;
+            m_gestureRects.clear();
+            m_moved = false;
+            update();
+            return;
+        case ResizeGesture:
+            if (m_moved) {
+                QVector<ImageOcclusionShape> before = m_shapes;
+                for (int k = 0; k < m_selected.size() && k < m_gestureRects.size(); ++k) {
+                    before[m_selected.at(k)] = ImageOcclusionShape{
+                        before.at(m_selected.at(k)).kind, m_gestureRects.at(k),
+                        before.at(m_selected.at(k)).ordinal};
+                }
+                pushUndoSnapshot(before);
+            }
+            m_gesture = NoGesture;
+            m_activeHandle = None;
+            m_gestureRects.clear();
+            m_moved = false;
+            update();
+            return;
+        case NoGesture:
+            break;
         }
     }
 
     void keyPressEvent(QKeyEvent *event) override
     {
+        const bool control = event->modifiers() & Qt::ControlModifier;
+        if (control && event->key() == Qt::Key_A) {
+            selectAll();
+            return;
+        }
+        if (control && event->key() == Qt::Key_D) {
+            duplicateSelected();
+            return;
+        }
+        if (control && event->key() == Qt::Key_Z) {
+            if (event->modifiers() & Qt::ShiftModifier) {
+                redo();
+            } else {
+                undo();
+            }
+            return;
+        }
+        if (control && event->key() == Qt::Key_Y) {
+            redo();
+            return;
+        }
         if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
             removeSelected();
-            if (QWidget *dialog = parentWidget()) {
-                QMetaObject::invokeMethod(dialog, "updateSaveState", Qt::DirectConnection);
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) {
+            m_selected.clear();
+            update();
+            return;
+        }
+        int dx = 0;
+        int dy = 0;
+        switch (event->key()) {
+        case Qt::Key_Left: dx = -1; break;
+        case Qt::Key_Right: dx = 1; break;
+        case Qt::Key_Up: dy = -1; break;
+        case Qt::Key_Down: dy = 1; break;
+        default: break;
+        }
+        if ((dx != 0 || dy != 0) && !m_selected.isEmpty()) {
+            const int step = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+            pushUndo();
+            for (int index : m_selected) {
+                m_shapes[index].rect.translate(dx * step, dy * step);
             }
+            changed();
             return;
         }
         QWidget::keyPressEvent(event);
     }
 
 private:
+    enum Handle
+    {
+        None = -1,
+        TopLeft = 0,
+        Top,
+        TopRight,
+        Left,
+        Right,
+        BottomLeft,
+        Bottom,
+        BottomRight,
+    };
+
+    enum Gesture
+    {
+        NoGesture,
+        DrawGesture,
+        MoveGesture,
+        ResizeGesture,
+        RubberGesture,
+    };
+
+    static constexpr double kHandleSize = 7.0;
+
+    void resetHistory()
+    {
+        m_undo.clear();
+        m_redo.clear();
+    }
+
+    /// Snapshot the current state before a structural change.
+    void pushUndo()
+    {
+        pushUndoSnapshot(m_shapes);
+    }
+
+    void pushUndoSnapshot(const QVector<ImageOcclusionShape> &before)
+    {
+        m_undo.push_back(before);
+        if (m_undo.size() > 100) {
+            m_undo.removeFirst();
+        }
+        m_redo.clear();
+    }
+
+    void changed()
+    {
+        update();
+        if (QWidget *dialog = parentWidget()) {
+            QMetaObject::invokeMethod(dialog, "updateSaveState", Qt::DirectConnection);
+        }
+    }
+
+    QRectF selectionBounds() const
+    {
+        QRectF bounds;
+        for (int index : m_selected) {
+            if (index >= 0 && index < m_shapes.size()) {
+                bounds = bounds.isNull() ? m_shapes.at(index).rect
+                                         : bounds.united(m_shapes.at(index).rect);
+            }
+        }
+        return bounds;
+    }
+
+    /// Widget-space centre of one of the eight handles.
+    QPointF handleCenter(int handle) const
+    {
+        const QRectF box = toWidget(selectionBounds());
+        const double cx = box.center().x();
+        const double cy = box.center().y();
+        switch (handle) {
+        case TopLeft: return box.topLeft();
+        case Top: return QPointF(cx, box.top());
+        case TopRight: return box.topRight();
+        case Left: return QPointF(box.left(), cy);
+        case Right: return QPointF(box.right(), cy);
+        case BottomLeft: return box.bottomLeft();
+        case Bottom: return QPointF(cx, box.bottom());
+        case BottomRight: return box.bottomRight();
+        default: return {};
+        }
+    }
+
+    QRectF handleRect(int handle) const
+    {
+        const QPointF center = handleCenter(handle);
+        return QRectF(center.x() - kHandleSize / 2.0, center.y() - kHandleSize / 2.0,
+                      kHandleSize, kHandleSize);
+    }
+
+    int handleAt(const QPointF &widgetPoint) const
+    {
+        for (int handle = TopLeft; handle <= BottomRight; ++handle) {
+            if (handleRect(handle).adjusted(-3, -3, 3, 3).contains(widgetPoint)) {
+                return handle;
+            }
+        }
+        return None;
+    }
+
+    void updateCursor(const QPointF &widgetPoint)
+    {
+        const int handle = handleAt(widgetPoint);
+        switch (handle) {
+        case TopLeft:
+        case BottomRight:
+            setCursor(Qt::SizeFDiagCursor);
+            break;
+        case TopRight:
+        case BottomLeft:
+            setCursor(Qt::SizeBDiagCursor);
+            break;
+        case Top:
+        case Bottom:
+            setCursor(Qt::SizeVerCursor);
+            break;
+        case Left:
+        case Right:
+            setCursor(Qt::SizeHorCursor);
+            break;
+        default:
+            setCursor(Qt::ArrowCursor);
+            break;
+        }
+    }
+
+    /// Moves the grabbed edge/corner to `point`, keeping the opposite edge
+    /// fixed and enforcing a 4-pixel minimum.
+    static QRectF resizedBounds(const QRectF &start, int handle, const QPointF &point)
+    {
+        QRectF box = start;
+        switch (handle) {
+        case TopLeft: box.setTopLeft(point); break;
+        case Top: box.setTop(point.y()); break;
+        case TopRight: box.setTopRight(point); break;
+        case Left: box.setLeft(point.x()); break;
+        case Right: box.setRight(point.x()); break;
+        case BottomLeft: box.setBottomLeft(point); break;
+        case Bottom: box.setBottom(point.y()); break;
+        case BottomRight: box.setBottomRight(point); break;
+        default: break;
+        }
+        const double minimum = 4.0;
+        if (box.width() < minimum) {
+            if (handle == TopLeft || handle == Left || handle == BottomLeft) {
+                box.setLeft(box.right() - minimum);
+            } else {
+                box.setRight(box.left() + minimum);
+            }
+        }
+        if (box.height() < minimum) {
+            if (handle == TopLeft || handle == Top || handle == TopRight) {
+                box.setTop(box.bottom() - minimum);
+            } else {
+                box.setBottom(box.top() + minimum);
+            }
+        }
+        return box.normalized();
+    }
+
     QImage m_image;
     QVector<ImageOcclusionShape> m_shapes;
-    int m_selected = -1;
+    QVector<int> m_selected;
     QString m_tool = QStringLiteral("rect");
-    bool m_dragging = false;
-    QPointF m_dragStart;
+    Gesture m_gesture = NoGesture;
+    int m_activeHandle = None;
+    QPointF m_gestureStart;
     QRectF m_rubber;
-    QPointF m_moveOrigin;
-    QRectF m_moveRect;
+    QRectF m_gestureBounds;
+    QVector<QRectF> m_gestureRects;
+    bool m_moved = false;
+    QVector<QVector<ImageOcclusionShape>> m_undo;
+    QVector<QVector<ImageOcclusionShape>> m_redo;
 };
 
 ImageOcclusionDialog::ImageOcclusionDialog(AnkiBackend *backend, qint64 deckId, QWidget *parent)
@@ -640,12 +1061,22 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
     select->setProperty("tool", true);
     auto *remove = new QPushButton(QStringLiteral("删除所选"), this);
     remove->setObjectName(QStringLiteral("deleteShape"));
-    auto *hint = new QLabel(QStringLiteral("在图上拖动绘制；选择后拖动可移动，Delete 删除"), this);
+    // B65 · 多选、复制与撤销也能从按钮触发，键盘快捷键同效。
+    auto *selectAllButton = new QPushButton(QStringLiteral("全选"), this);
+    selectAllButton->setObjectName(QStringLiteral("selectAllShapes"));
+    auto *duplicate = new QPushButton(QStringLiteral("复制"), this);
+    duplicate->setObjectName(QStringLiteral("duplicateShape"));
+    duplicate->setToolTip(QStringLiteral("复制所选遮挡并分配新的序号（Ctrl+D）"));
+    auto *hint = new QLabel(
+        QStringLiteral("拖动绘制；选择后可多选、拖角缩放，方向键微调；Ctrl+Z 撤销，Ctrl+D 复制"),
+        this);
     hint->setObjectName(QStringLiteral("hint"));
     toolRow->addWidget(rect);
     toolRow->addWidget(ellipse);
     toolRow->addWidget(select);
     toolRow->addWidget(remove);
+    toolRow->addWidget(selectAllButton);
+    toolRow->addWidget(duplicate);
     toolRow->addWidget(hint, 1);
     layout->addLayout(toolRow);
 
@@ -688,6 +1119,14 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
         m_canvas->removeSelected();
         updateSaveState();
     });
+    connect(selectAllButton, &QPushButton::clicked, this, [this]() {
+        m_canvas->setTool(QStringLiteral("select"));
+        m_canvas->selectAll();
+    });
+    connect(duplicate, &QPushButton::clicked, this, [this]() {
+        m_canvas->duplicateSelected();
+        updateSaveState();
+    });
     connect(rect, &QPushButton::clicked, this, [this, rect, ellipse, select]() {
         m_canvas->setTool(QStringLiteral("rect"));
         rect->setChecked(true);
@@ -723,6 +1162,16 @@ int ImageOcclusionDialog::shapeCount() const
 QString ImageOcclusionDialog::occlusionField() const
 {
     return m_canvas ? ankio::encodeOcclusionField(m_canvas->shapes()) : QString();
+}
+
+QVector<ImageOcclusionShape> ImageOcclusionDialog::shapes() const
+{
+    return m_canvas ? m_canvas->shapes() : QVector<ImageOcclusionShape>();
+}
+
+int ImageOcclusionDialog::selectedCount() const
+{
+    return m_canvas ? m_canvas->selectionCount() : 0;
 }
 
 bool ImageOcclusionDialog::loadImage(const QString &path)

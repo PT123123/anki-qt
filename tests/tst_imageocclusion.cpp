@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSet>
 
 #include "anki_backend.h"
 #include "imageocclusion.h"
@@ -167,6 +168,7 @@ private slots:
     void backendRejectsNonIoNote();
     void dialogGatesSaveUntilShape();
     void dialogEditsExistingNote();
+    void canvasMultiSelectUndoAndResize();
 };
 
 void TestImageOcclusion::encodesRectAndEllipse()
@@ -496,6 +498,109 @@ void TestImageOcclusion::dialogEditsExistingNote()
     QCOMPARE(reloaded.header, QStringLiteral("改后标题"));
     QCOMPARE(reloaded.shapes.size(), 2);
     QCOMPARE(reloaded.shapes.at(1).ordinal, 2u);
+    backend.shutdown();
+}
+
+void TestImageOcclusion::canvasMultiSelectUndoAndResize()
+{
+    const QString dir = freshDir(QStringLiteral("canvas-edit"));
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dllPath(), &error), qPrintable(error));
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"), dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"), &error),
+             qPrintable(error));
+
+    ImageOcclusionDialog dialog(&backend, 1);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(dialog.loadImage(makeImage(dir + QStringLiteral("/canvas.png"))));
+
+    auto *canvas = dialog.findChild<QWidget *>(QStringLiteral("canvas"));
+    QVERIFY(canvas != nullptr);
+    auto *save = dialog.findChild<QPushButton *>(QStringLiteral("save"));
+    QVERIFY(save != nullptr);
+    canvas->setFocus(Qt::OtherFocusReason);
+
+    const QPoint center = canvas->rect().center();
+    const QPoint firstA = center - QPoint(90, 70);
+    const QPoint firstB = center - QPoint(50, 40);
+    const QPoint secondA = center + QPoint(30, 20);
+    const QPoint secondB = center + QPoint(70, 50);
+    auto draw = [canvas](const QPoint &from, const QPoint &to) {
+        QTest::mousePress(canvas, Qt::LeftButton, {}, from);
+        QTest::mouseMove(canvas, to);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, to);
+    };
+    draw(firstA, firstB);
+    draw(secondA, secondB);
+    QCOMPARE(dialog.shapeCount(), 2);
+    QCOMPARE(dialog.selectedCount(), 1);
+
+    auto *selectTool = dialog.findChild<QPushButton *>(QStringLiteral("toolSelect"));
+    QVERIFY(selectTool != nullptr);
+    QTest::mouseClick(selectTool, Qt::LeftButton);
+
+    // Plain click selects one; Shift+click extends the selection.
+    QTest::mouseClick(canvas, Qt::LeftButton, {}, (firstA + firstB) / 2);
+    QCOMPARE(dialog.selectedCount(), 1);
+    QTest::mouseClick(canvas, Qt::LeftButton, Qt::ShiftModifier, (secondA + secondB) / 2);
+    QCOMPARE(dialog.selectedCount(), 2);
+
+    // Ctrl+D duplicates the selection with fresh ordinals, Ctrl+Z reverts it.
+    QTest::keyClick(canvas, Qt::Key_D, Qt::ControlModifier);
+    QCOMPARE(dialog.shapeCount(), 4);
+    QCOMPARE(dialog.selectedCount(), 2);
+    QSet<uint32_t> ordinals;
+    for (const ImageOcclusionShape &shape : dialog.shapes()) {
+        ordinals.insert(shape.ordinal);
+    }
+    QCOMPARE(ordinals.size(), 4);
+    QVERIFY(ordinals.contains(1) && ordinals.contains(2) && ordinals.contains(3)
+            && ordinals.contains(4));
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(dialog.shapeCount(), 2);
+    QTest::keyClick(canvas, Qt::Key_Y, Qt::ControlModifier);
+    QCOMPARE(dialog.shapeCount(), 4);
+
+    // Ctrl+A + Delete empties the canvas and re-disables saving.
+    QTest::keyClick(canvas, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(dialog.selectedCount(), 4);
+    QTest::keyClick(canvas, Qt::Key_Delete);
+    QCOMPARE(dialog.shapeCount(), 0);
+    QVERIFY(!save->isEnabled());
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(dialog.shapeCount(), 4);
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(dialog.shapeCount(), 2);
+
+    // Dragging the bottom-right handle grows the selected shape; Ctrl+Z
+    // restores the pre-drag geometry.
+    QTest::mouseClick(canvas, Qt::LeftButton, {}, (firstA + firstB) / 2);
+    QCOMPARE(dialog.selectedCount(), 1);
+    const double beforeWidth = dialog.shapes().first().rect.width();
+    const QPoint handle = firstB;
+    QTest::mousePress(canvas, Qt::LeftButton, {}, handle);
+    QTest::mouseMove(canvas, handle + QPoint(30, 15));
+    QTest::mouseRelease(canvas, Qt::LeftButton, {}, handle + QPoint(30, 15));
+    QVERIFY2(dialog.shapes().first().rect.width() > beforeWidth + 1.0,
+             "bottom-right handle must enlarge the shape");
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    QVERIFY(qAbs(dialog.shapes().first().rect.width() - beforeWidth) < 0.01);
+
+    // Rubber-band selection over empty space picks up both shapes.
+    QTest::mouseClick(canvas, Qt::LeftButton, {}, QPoint(4, 4)); // deselect
+    QCOMPARE(dialog.selectedCount(), 0);
+    QTest::mousePress(canvas, Qt::LeftButton, {}, QPoint(4, 4));
+    QTest::mouseMove(canvas, secondB + QPoint(10, 10));
+    QTest::mouseRelease(canvas, Qt::LeftButton, {}, secondB + QPoint(10, 10));
+    QCOMPARE(dialog.selectedCount(), 2);
+
+    const QString snapDir = qEnvironmentVariable("ANKI_QT_SNAP_DIR");
+    if (!snapDir.isEmpty()) {
+        QDir().mkpath(snapDir);
+        dialog.grab().save(snapDir + QStringLiteral("/imageocclusion-handles.png"));
+    }
     backend.shutdown();
 }
 
