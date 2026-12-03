@@ -72,6 +72,7 @@ add_library(anki_core STATIC
     src/typeanswer.cpp
     src/flaglabels.cpp
     src/addons.cpp
+    src/fsrssim.cpp
 )
 target_include_directories(anki_core PUBLIC src "${WEBVIEW2_ROOT}/include")
 target_link_libraries(anki_core PUBLIC Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::Concurrent
@@ -510,4 +511,14 @@ target_compile_definitions(tst_customstudy PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_
 anki_test(customstudy tst_customstudy)
 set_tests_properties(customstudy PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/customstudy-collection"
+)
+
+# B57 · FSRS simulator: request/review/workload wire contract, both scheduler
+# calls against the real dll, and one offscreen render per mode.
+add_executable(tst_fsrssim tests/tst_fsrssim.cpp)
+target_link_libraries(tst_fsrssim PRIVATE anki_core Qt6::Test)
+target_compile_definitions(tst_fsrssim PRIVATE ANKI_CXX_DLL_DEFAULT="${ANKI_CXX_DLL}")
+anki_test(fsrssim tst_fsrssim)
+set_tests_properties(fsrssim PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ANKI_QT_COL_DIR=${CMAKE_BINARY_DIR}/fsrssim-collection"
 )

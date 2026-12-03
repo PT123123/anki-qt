@@ -34,6 +34,16 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 迁移 gpui 的「FSRS 学习量模拟器」并补默认参数回退（B57）。
+  ① `src/fsrssim.{h,cpp}`：两页对话框（每日复习模拟 / 目标保留率工作量），模式分段控件、
+  七天简单日芯片（100% / 50% / 0% 循环）、天数与额外新卡输入、汇总卡片与 12 段聚合柱状图；
+  工作量页可在记忆量 / 每日用时 / 每日复习数 / 每小时新增记忆四种指标间切换。
+  ② 协议：`scheduler` 13/33 `simulate_fsrs_review`、13/34 `simulate_fsrs_workload`；请求 15 个
+  字段（packed 重复浮点、optional 封禁阈值），两个响应（逐日数组 / 保留率 map）解码。
+  ③ `DeckConfigsForUpdate` 增加解析 `defaults`（字段 3）：预设尚未保存 FSRS 参数时回退到
+  Anki 的 FSRS-6 默认权重，并在对话框状态行说明。
+  ④ 入口：牌组右键「FSRS 学习量模拟器…」与「牌组选项」对话框按钮。
+  门：新 CTest `fsrssim` 7 条（请求编码、两个响应解码、真 dll 两种模拟、两页离屏渲染截图）。
 - **2026-12-03:** 迁移 gpui 的「自定义学习」并加强为六种模式（B56）。
   ① `src/customstudy.{h,cpp}`：左侧模式导航 + 右侧自适应面板（深/浅色同源 QSS，圆角卡片、
   主按钮强调色），额度页显示「今日还可增加 X 张 / 已额外增加 Y 张」。
@@ -1477,6 +1487,24 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
+
+#### B57 · FSRS 学习量模拟器（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui `run_fsrs_simulator`。两页共用同一请求：参数、每日新卡/复习上限、最大间隔、
+  简单日、复习排序、封禁阈值全部取自当前预设；「每日复习模拟」输出逐日复习/新卡/耗时并聚合为
+  12 段柱状图，「目标保留率工作量」比较 70–97% 各档的复习量、耗时与期末记忆量，可切换四种
+  曲线指标。预设未保存 FSRS 参数时使用 `defaults` 里的 FSRS-6 权重并提示，不写回集合。
+- 独占文件：`src/fsrssim.{h,cpp}`（新）、`tests/tst_fsrssim.cpp`（新门）
+- 共享文件（已登记）：`src/api.h` + `backend/src/api.rs`（13/33、13/34）、
+  `src/sched_codec.{h,cpp}`（请求编码 + 两个响应解码）、
+  `src/deckoptions.{h,cpp}`（Config FSRS 字段 + `defaults` 解析）、
+  `src/anki_backend.{h,cpp}`（`simulateFsrsReview` / `simulateFsrsWorkload`）、
+  `src/main.cpp`（右键入口）、`src/deckoptions.cpp`（选项对话框按钮）、`CMakeLists.txt`、
+  `justfile`（`check-fsrssim`）
+- 视觉：对话框自绘 QSS（深/浅色同源），汇总卡片 + 圆角渐变柱状条；两页离屏截图核对
+  （`out/snap/fsrssim-review.png`、`out/snap/fsrssim-workload.png`）。
+- 实测（2026-12-03）：`fsrssim` 7/7——请求线格式（packed 浮点、optional 0 阈值、preset 搜索）、
+  两个响应解码、真 dll 30 天复习与工作量模拟、两页渲染与结果文案；全量 `just verify` 通过。
 
 #### B56 · 自定义学习（六种模式，2026-12-03）
 - 状态：✅ 已完成并验证（2026-12-03）

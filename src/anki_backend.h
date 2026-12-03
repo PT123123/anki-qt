@@ -53,6 +53,12 @@ public:
     /// 「自定义学习进程」筛选牌组。Defaults 给出可增加量与常用标签。
     bool customStudy(const CustomStudyRequestData &request, QString *error);
     CustomStudyDefaults customStudyDefaults(qint64 deckId, QString *error);
+    /// B57 · FSRS simulator (scheduler 33/34). Both calls run synchronously and
+    /// can take a second or two for a long horizon, so keep them off the GUI
+    /// thread when the horizon is large.
+    FsrsReviewSimulation simulateFsrsReview(const FsrsSimulationRequest &request, QString *error);
+    FsrsWorkloadSimulation simulateFsrsWorkload(const FsrsSimulationRequest &request,
+                                                QString *error);
     /// Exports one deck (with its children) as .apkg; returns the note count.
     qint64 exportDeckApkg(const QString &outPath, qint64 deckId, QString *error);
 

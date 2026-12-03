@@ -85,6 +85,8 @@ pub const SCHED_SORT_CARDS: u32 = 21;
 pub const SCHED_CUSTOM_STUDY: u32 = 27;
 pub const SCHED_CUSTOM_STUDY_DEFAULTS: u32 = 28;
 pub const SCHED_REPOSITION_DEFAULTS: u32 = 29;
+pub const SCHED_SIMULATE_FSRS_REVIEW: u32 = 33;
+pub const SCHED_SIMULATE_FSRS_WORKLOAD: u32 = 34;
 
 /// anki.cards.BackendCardsService
 pub const SVC_CARDS: u32 = 5;

@@ -82,6 +82,8 @@ inline constexpr uint32_t kSchedulerSortCards = 21;
 inline constexpr uint32_t kSchedulerCustomStudy = 27;
 inline constexpr uint32_t kSchedulerCustomStudyDefaults = 28;
 inline constexpr uint32_t kSchedulerRepositionDefaults = 29;
+inline constexpr uint32_t kSchedulerSimulateFsrsReview = 33;
+inline constexpr uint32_t kSchedulerSimulateFsrsWorkload = 34;
 
 inline constexpr uint32_t kServiceCards = 5;
 inline constexpr uint32_t kCardsGet = 0;

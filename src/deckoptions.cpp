@@ -1,6 +1,7 @@
 #include "deckoptions.h"
 
 #include "anki_backend.h"
+#include "fsrssim.h"
 #include "proto_wire.h"
 
 #include <QDoubleSpinBox>
@@ -149,6 +150,159 @@ QVector<float> stepsFromString(const QString &text, bool *ok)
 
 namespace ankodec {
 
+namespace {
+
+/// Parses one DeckConfig body (id/name/Config) into `entry`. Shared by the
+/// all_config list and the `defaults` entry, which carries Anki's fallback
+/// FSRS-6 weights when a preset has not been saved yet.
+bool parseDeckConfig(const QByteArray &config, DeckConfigEntry *entry, QString *error)
+{
+    entry->raw = config;
+    ankiwire::Reader configReader(config);
+    while (!configReader.atEnd()) {
+        const auto field = configReader.nextTag();
+        if (!field) {
+            fail(error, configReader.error());
+            return false;
+        }
+        if (field->first == 1 && field->second == 0) {
+            const auto id = configReader.readVarint();
+            if (!id) {
+                fail(error, configReader.error());
+                return false;
+            }
+            entry->id = static_cast<qint64>(*id);
+        } else if (field->first == 2 && field->second == 2) {
+            const auto name = configReader.readLengthDelimited();
+            if (!name) {
+                fail(error, configReader.error());
+                return false;
+            }
+            entry->name = QString::fromUtf8(*name);
+        } else if (field->first == 5 && field->second == 2) {
+            const auto body = configReader.readLengthDelimited();
+            if (!body) {
+                fail(error, configReader.error());
+                return false;
+            }
+            entry->configRaw = *body;
+        } else if (!configReader.skip(field->second)) {
+            fail(error, configReader.error());
+            return false;
+        }
+    }
+    if (entry->configRaw.isEmpty()) {
+        return true;
+    }
+
+    // Config: learn_steps=1 / relearn_steps=2 (packed float), fsrs params 3/5/6,
+    // easy_days=4, new_per_day=9, reviews_per_day=10, initial_ease=11 (wt5),
+    // maximum_review_interval=16, leech_action=21, leech_threshold=22,
+    // disable_autoplay=23, skip_question_when_replaying=26, review_order=33,
+    // question_action=36, desired_retention=37, historical_retention=40.
+    ankiwire::Reader bodyReader(entry->configRaw);
+    while (!bodyReader.atEnd()) {
+        const auto field = bodyReader.nextTag();
+        if (!field) {
+            fail(error, bodyReader.error());
+            return false;
+        }
+        const bool varint = field->second == 0;
+        if (varint
+            && (field->first == 9 || field->first == 10 || field->first == 16
+                || field->first == 21 || field->first == 22 || field->first == 33
+                || field->first == 36 || field->first == 43)) {
+            const auto value = bodyReader.readVarint();
+            if (!value) {
+                fail(error, bodyReader.error());
+                return false;
+            }
+            const auto asUint = static_cast<uint32_t>(*value);
+            switch (field->first) {
+            case 9: entry->newPerDay = asUint; break;
+            case 10: entry->reviewsPerDay = asUint; break;
+            case 16: entry->maximumReviewInterval = asUint; break;
+            case 21: entry->leechAction = static_cast<int>(asUint); break;
+            case 22: entry->leechThreshold = asUint; break;
+            case 33: entry->reviewOrder = static_cast<int>(asUint); break;
+            case 36: entry->questionAction = static_cast<int>(asUint); break;
+            case 43: entry->answerAction = static_cast<int>(asUint); break;
+            }
+        } else if (varint && (field->first == 23 || field->first == 26)) {
+            const auto value = bodyReader.readVarint();
+            if (!value) {
+                fail(error, bodyReader.error());
+                return false;
+            }
+            if (field->first == 23) {
+                entry->disableAutoplay = *value != 0;
+            } else {
+                entry->skipQuestionWhenReplayingAnswer = *value != 0;
+            }
+        } else if (field->second == 5
+                   && (field->first == 11 || field->first == 37 || field->first == 40
+                       || field->first == 41 || field->first == 42)) {
+            const auto bytes = bodyReader.readFixedBytes(4);
+            if (!bytes) {
+                fail(error, bodyReader.error());
+                return false;
+            }
+            const float value = readFixed32(bytes->constData());
+            switch (field->first) {
+            case 11: entry->initialEase = value; break;
+            case 37: entry->desiredRetention = value; break;
+            case 40: entry->historicalRetention = value; break;
+            case 41: entry->secondsToShowQuestion = value; break;
+            case 42: entry->secondsToShowAnswer = value; break;
+            }
+        } else if (!bodyReader.skip(field->second)) {
+            fail(error, bodyReader.error());
+            return false;
+        }
+    }
+
+    auto readFloats = [error](const QByteArray &body, int field,
+                              QVector<float> *out) -> bool {
+        ankiwire::Reader r(body);
+        while (!r.atEnd()) {
+            const auto t = r.nextTag();
+            if (!t) {
+                fail(error, r.error());
+                return false;
+            }
+            if (t->first == field && t->second == 2) {
+                const auto blob = r.readLengthDelimited();
+                if (!blob || blob->size() % 4 != 0) {
+                    fail(error, QStringLiteral("步长字段长度异常"));
+                    return false;
+                }
+                for (int i = 0; i < blob->size(); i += 4) {
+                    out->push_back(readFixed32(blob->constData() + i));
+                }
+            } else if (t->first == field && t->second == 5) {
+                const auto bytes = r.readFixedBytes(4);
+                if (!bytes) {
+                    fail(error, r.error());
+                    return false;
+                }
+                out->push_back(readFixed32(bytes->constData()));
+            } else if (!r.skip(t->second)) {
+                fail(error, r.error());
+                return false;
+            }
+        }
+        return true;
+    };
+    return readFloats(entry->configRaw, 1, &entry->learnSteps)
+        && readFloats(entry->configRaw, 2, &entry->relearnSteps)
+        && readFloats(entry->configRaw, 4, &entry->easyDaysPercentages)
+        && readFloats(entry->configRaw, 6, &entry->fsrsParams6)
+        && readFloats(entry->configRaw, 5, &entry->fsrsParams5)
+        && readFloats(entry->configRaw, 3, &entry->fsrsParams4);
+}
+
+} // namespace
+
 DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QString *error)
 {
     DeckConfigsForUpdateData data;
@@ -180,153 +334,7 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                         fail(error, extraReader.error());
                         return {};
                     }
-                    entry.raw = *config;
-                    ankiwire::Reader configReader(*config);
-                    while (!configReader.atEnd()) {
-                        const auto field = configReader.nextTag();
-                        if (!field) {
-                            fail(error, configReader.error());
-                            return {};
-                        }
-                        if (field->first == 1 && field->second == 0) {
-                            const auto id = configReader.readVarint();
-                            if (!id) {
-                                fail(error, configReader.error());
-                                return {};
-                            }
-                            entry.id = static_cast<qint64>(*id);
-                        } else if (field->first == 2 && field->second == 2) {
-                            const auto name = configReader.readLengthDelimited();
-                            if (!name) {
-                                fail(error, configReader.error());
-                                return {};
-                            }
-                            entry.name = QString::fromUtf8(*name);
-                        } else if (field->first == 5 && field->second == 2) {
-                            const auto body = configReader.readLengthDelimited();
-                            if (!body) {
-                                fail(error, configReader.error());
-                                return {};
-                            }
-                            entry.configRaw = *body;
-                        } else if (!configReader.skip(field->second)) {
-                            fail(error, configReader.error());
-                            return {};
-                        }
-                    }
-                    // Config: learn_steps=1 / relearn_steps=2 (packed float),
-                    // new_per_day=9, reviews_per_day=10, initial_ease=11 (wt5),
-                    // disable_autoplay=23, skip_question_when_replaying_answer=26.
-                    ankiwire::Reader bodyReader(entry.configRaw);
-                    while (!bodyReader.atEnd()) {
-                        const auto field = bodyReader.nextTag();
-                        if (!field) {
-                            fail(error, bodyReader.error());
-                            return {};
-                        }
-                        if (field->first == 9 && field->second == 0) {
-                            const auto value = bodyReader.readVarint();
-                            if (!value) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.newPerDay = static_cast<uint32_t>(*value);
-                        } else if (field->first == 10 && field->second == 0) {
-                            const auto value = bodyReader.readVarint();
-                            if (!value) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.reviewsPerDay = static_cast<uint32_t>(*value);
-                        } else if (field->first == 11 && field->second == 5) {
-                            const auto bytes = bodyReader.readFixedBytes(4);
-                            if (!bytes) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.initialEase = readFixed32(bytes->constData());
-                        } else if (field->first == 23 && field->second == 0) {
-                            const auto value = bodyReader.readVarint();
-                            if (!value) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.disableAutoplay = *value != 0;
-                        } else if (field->first == 26 && field->second == 0) {
-                            const auto value = bodyReader.readVarint();
-                            if (!value) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.skipQuestionWhenReplayingAnswer = *value != 0;
-                        } else if (field->first == 36 && field->second == 0) {
-                            const auto value = bodyReader.readVarint();
-                            if (!value) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.questionAction = static_cast<int>(*value);
-                        } else if (field->first == 41 && field->second == 5) {
-                            const auto bytes = bodyReader.readFixedBytes(4);
-                            if (!bytes) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.secondsToShowQuestion = readFixed32(bytes->constData());
-                        } else if (field->first == 42 && field->second == 5) {
-                            const auto bytes = bodyReader.readFixedBytes(4);
-                            if (!bytes) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.secondsToShowAnswer = readFixed32(bytes->constData());
-                        } else if (field->first == 43 && field->second == 0) {
-                            const auto value = bodyReader.readVarint();
-                            if (!value) {
-                                fail(error, bodyReader.error());
-                                return {};
-                            }
-                            entry.answerAction = static_cast<int>(*value);
-                        } else if (!bodyReader.skip(field->second)) {
-                            fail(error, bodyReader.error());
-                            return {};
-                        }
-                    }
-                    auto readFloats = [error](const QByteArray &body, int field,
-                                              QVector<float> *out) -> bool {
-                        ankiwire::Reader r(body);
-                        while (!r.atEnd()) {
-                            const auto t = r.nextTag();
-                            if (!t) {
-                                fail(error, r.error());
-                                return false;
-                            }
-                            if (t->first == field && t->second == 2) {
-                                const auto blob = r.readLengthDelimited();
-                                if (!blob || blob->size() % 4 != 0) {
-                                    fail(error, QStringLiteral("步长字段长度异常"));
-                                    return false;
-                                }
-                                for (int i = 0; i < blob->size(); i += 4) {
-                                    out->push_back(readFixed32(blob->constData() + i));
-                                }
-                            } else if (t->first == field && t->second == 5) {
-                                const auto bytes = r.readFixedBytes(4);
-                                if (!bytes) {
-                                    fail(error, r.error());
-                                    return false;
-                                }
-                                out->push_back(readFixed32(bytes->constData()));
-                            } else if (!r.skip(t->second)) {
-                                fail(error, r.error());
-                                return false;
-                            }
-                        }
-                        return true;
-                    };
-                    if (!readFloats(entry.configRaw, 1, &entry.learnSteps)
-                        || !readFloats(entry.configRaw, 2, &entry.relearnSteps)
-                        || !readFloats(entry.configRaw, 4, &entry.easyDaysPercentages)) {
+                    if (!parseDeckConfig(*config, &entry, error)) {
                         return {};
                     }
                 } else if (!extraReader.skip(inner->second)) {
@@ -335,6 +343,17 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                 }
             }
             data.configs.push_back(entry);
+        } else if (tag->first == 3 && tag->second == 2) {
+            // DeckConfigsForUpdate.defaults: Anki's fallback config, whose
+            // fsrs_params_6 holds the FSRS-6 defaults for unsaved presets.
+            const auto body = reader.readLengthDelimited();
+            if (!body) {
+                fail(error, reader.error());
+                return {};
+            }
+            if (!parseDeckConfig(*body, &data.defaults, error)) {
+                return {};
+            }
         } else if (tag->first == 2 && tag->second == 2) {
             // CurrentDeck { string name = 1; int64 config_id = 2; … }
             const auto deck = reader.readLengthDelimited();
@@ -368,6 +387,22 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                     return {};
                 }
             }
+        } else if (tag->first == 7 && tag->second == 0) {
+            // DeckConfigsForUpdate.new_cards_ignore_review_limit
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.newCardsIgnoreReviewLimit = *value != 0;
+        } else if (tag->first == 8 && tag->second == 0) {
+            // DeckConfigsForUpdate.fsrs (collection-level switch)
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.fsrs = *value != 0;
         } else if (!reader.skip(tag->second)) {
             fail(error, reader.error());
             return {};
@@ -472,6 +507,16 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     form->addRow(QStringLiteral("重学步长"), m_relearnSteps);
     form->addRow(QStringLiteral("初始难易度"), m_initialEase);
     layout->addLayout(form);
+
+    // B57 · FSRS 模拟器入口。模拟只读预设参数，不写回集合。
+    auto *simulatorButton = new QPushButton(QStringLiteral("FSRS 学习量模拟器…"), this);
+    simulatorButton->setEnabled(config != nullptr);
+    const QString deckName = data.deckName;
+    connect(simulatorButton, &QPushButton::clicked, this, [this, deckName]() {
+        FsrsSimulatorDialog dialog(m_backend, m_deckId, deckName, this);
+        dialog.exec();
+    });
+    layout->addWidget(simulatorButton);
 
     auto *buttons = new QVBoxLayout();
     auto *saveButton = new QPushButton(QStringLiteral("保存"), this);

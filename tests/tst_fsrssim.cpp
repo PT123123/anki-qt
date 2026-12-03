@@ -1,0 +1,403 @@
+#include <QtTest>
+
+#include <QDir>
+#include <QFileInfo>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPixmap>
+#include <QPushButton>
+
+#include <cstring>
+
+#include "anki_backend.h"
+#include "fsrssim.h"
+#include "proto_wire.h"
+#include "sched_codec.h"
+
+// B57 gate: the FSRS simulator request/reply wire contract, then both scheduler
+// calls against the real dll. The dialog is rendered in both modes offscreen so
+// a broken layout fails here instead of shipping.
+
+namespace {
+
+QString dllPath()
+{
+    const QString fromEnv = qEnvironmentVariable("ANKI_QT_BACKEND_DLL");
+    return fromEnv.isEmpty() ? QStringLiteral(ANKI_CXX_DLL_DEFAULT) : fromEnv;
+}
+
+QString freshDir(const QString &tag)
+{
+    QString root = qEnvironmentVariable("ANKI_QT_COL_DIR");
+    if (root.isEmpty()) {
+        root = QDir::tempPath() + QStringLiteral("/anki-qt-fsrssim-collection");
+    }
+    const QString dir = root + QStringLiteral("/") + tag;
+    if (QDir(dir).exists()) {
+        QDir(dir).removeRecursively();
+    }
+    QDir().mkpath(dir + QStringLiteral("/media"));
+    return dir;
+}
+
+QByteArray packedFloats(const QVector<float> &values)
+{
+    QByteArray body;
+    body.reserve(values.size() * 4);
+    for (const float value : values) {
+        char bytes[4];
+        memcpy(bytes, &value, sizeof(bytes));
+        body.append(bytes, 4);
+    }
+    return body;
+}
+
+QByteArray packedVarints(const QVector<uint32_t> &values)
+{
+    QByteArray body;
+    for (const uint32_t value : values) {
+        ankiwire::appendVarint(body, value);
+    }
+    return body;
+}
+
+// Returns the raw body of the first occurrence of `field`.
+QByteArray fieldBody(const QByteArray &message, int field, int wireType)
+{
+    ankiwire::Reader reader(message);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            return {};
+        }
+        if (tag->first == field && tag->second == wireType) {
+            if (wireType == 0) {
+                const auto value = reader.readVarint();
+                if (!value) {
+                    return {};
+                }
+                return QByteArray::number(static_cast<qulonglong>(*value));
+            }
+            if (wireType == 5) {
+                const auto bytes = reader.readFixedBytes(4);
+                return bytes ? *bytes : QByteArray();
+            }
+            const auto body = reader.readLengthDelimited();
+            return body ? *body : QByteArray();
+        }
+        if (!reader.skip(tag->second)) {
+            return {};
+        }
+    }
+    return {};
+}
+
+QVector<float> decodePackedFloats(const QByteArray &body)
+{
+    QVector<float> values;
+    for (int i = 0; i + 3 < body.size(); i += 4) {
+        float value = 0;
+        memcpy(&value, body.constData() + i, sizeof(value));
+        values.push_back(value);
+    }
+    return values;
+}
+
+QVector<uint32_t> decodePackedVarints(const QByteArray &body)
+{
+    QVector<uint32_t> values;
+    ankiwire::Reader reader(body);
+    while (!reader.atEnd()) {
+        const auto value = reader.readVarint();
+        if (!value) {
+            break;
+        }
+        values.push_back(static_cast<uint32_t>(*value));
+    }
+    return values;
+}
+
+float fieldFloat(const QByteArray &message, int field)
+{
+    float value = 0;
+    const QByteArray bytes = fieldBody(message, field, 5);
+    if (bytes.size() == 4) {
+        memcpy(&value, bytes.constData(), sizeof(value));
+    }
+    return value;
+}
+
+QByteArray mapEntry(const QByteArray &keyBytes, const QByteArray &valueBytes, bool floatValue)
+{
+    QByteArray entry;
+    ankiwire::appendTag(entry, 1, 0);
+    entry.append(keyBytes);
+    ankiwire::appendTag(entry, 2, floatValue ? 5 : 0);
+    entry.append(valueBytes);
+    return entry;
+}
+
+/// Anki's FSRS-6 defaults, used when a preset has no saved parameters yet.
+QVector<float> defaultFsrsParams()
+{
+    return {0.212f,   1.2931f, 2.3065f, 8.2956f, 6.4133f, 0.8334f, 3.0194f,
+            0.001f,   1.8722f, 0.1666f, 0.796f,  1.4835f, 0.0614f, 0.2629f,
+            1.6483f,  0.6014f, 1.8729f, 0.5425f, 0.0912f, 0.0658f, 0.1542f};
+}
+
+QPushButton *buttonByText(QWidget *root, const QString &text)
+{
+    for (QPushButton *button : root->findChildren<QPushButton *>()) {
+        if (button->text() == text) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+class TestFsrsSim : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void encodesSimulationRequest();
+    void decodesReviewReply();
+    void decodesWorkloadReply();
+    void backendRunsBothSimulations();
+    void dialogBuildsAndRenders();
+};
+
+void TestFsrsSim::encodesSimulationRequest()
+{
+    FsrsSimulationRequest request;
+    request.params = {0.4f, 1.5f, 0.9f};
+    request.desiredRetention = 0.9f;
+    request.deckSize = 100;
+    request.daysToSimulate = 30;
+    request.newLimit = 20;
+    request.reviewLimit = 200;
+    request.maxInterval = 36500;
+    request.search = QStringLiteral("preset:\"默认\" -is:suspended");
+    request.newCardsIgnoreReviewLimit = true;
+    request.easyDaysPercentages = {1.0f, 0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    request.reviewOrder = 7;
+    request.suspendAfterLapse = true;
+    request.suspendAfterLapseCount = 8;
+    request.historicalRetention = 0.85f;
+    request.learningStepCount = 3;
+    request.relearningStepCount = 2;
+
+    const QByteArray wire = ankodec::encodeSimulateFsrsRequest(request);
+    QVERIFY(decodePackedFloats(fieldBody(wire, 1, 2)) == request.params);
+    QCOMPARE(fieldFloat(wire, 2), 0.9f);
+    QCOMPARE(fieldBody(wire, 3, 0), QByteArray("100"));
+    QCOMPARE(fieldBody(wire, 4, 0), QByteArray("30"));
+    QCOMPARE(fieldBody(wire, 5, 0), QByteArray("20"));
+    QCOMPARE(fieldBody(wire, 6, 0), QByteArray("200"));
+    QCOMPARE(fieldBody(wire, 7, 0), QByteArray("36500"));
+    QCOMPARE(QString::fromUtf8(fieldBody(wire, 8, 2)), request.search);
+    QCOMPARE(fieldBody(wire, 9, 0), QByteArray("1"));
+    QVERIFY(decodePackedFloats(fieldBody(wire, 10, 2)) == request.easyDaysPercentages);
+    QCOMPARE(fieldBody(wire, 11, 0), QByteArray("7"));
+    QCOMPARE(fieldBody(wire, 12, 0), QByteArray("8"));
+    QCOMPARE(fieldFloat(wire, 13), 0.85f);
+    QCOMPARE(fieldBody(wire, 14, 0), QByteArray("3"));
+    QCOMPARE(fieldBody(wire, 15, 0), QByteArray("2"));
+
+    // optional uint32: a 0 threshold must still be on the wire when set.
+    request.suspendAfterLapseCount = 0;
+    const QByteArray zero = ankodec::encodeSimulateFsrsRequest(request);
+    QVERIFY(!fieldBody(zero, 12, 2).isEmpty() || !fieldBody(zero, 12, 0).isEmpty());
+    QCOMPARE(fieldBody(zero, 12, 0), QByteArray("0"));
+}
+
+void TestFsrsSim::decodesReviewReply()
+{
+    QByteArray reply;
+    ankiwire::appendMessage(reply, 1, packedFloats({0.5f, 1.5f}));
+    ankiwire::appendMessage(reply, 2, packedVarints({10, 20, 5}));
+    ankiwire::appendMessage(reply, 3, packedVarints({4, 0, 1}));
+    ankiwire::appendMessage(reply, 4, packedFloats({120.0f, 60.5f, 30.0f}));
+
+    QString error;
+    const FsrsReviewSimulation simulation = ankodec::decodeSimulateFsrsReview(reply, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(simulation.accumulatedKnowledge == QVector<float>({0.5f, 1.5f}));
+    QVERIFY(simulation.dailyReviewCount == QVector<uint32_t>({10, 20, 5}));
+    QVERIFY(simulation.dailyNewCount == QVector<uint32_t>({4, 0, 1}));
+    QVERIFY(simulation.dailyTimeCost == QVector<float>({120.0f, 60.5f, 30.0f}));
+}
+
+void TestFsrsSim::decodesWorkloadReply()
+{
+    QByteArray key70;
+    ankiwire::appendVarint(key70, 70);
+    QByteArray key90;
+    ankiwire::appendVarint(key90, 90);
+
+    QByteArray valueCost70;
+    ankiwire::appendFloat(valueCost70, 0, 3600.0f);
+    valueCost70.remove(0, 1);
+    QByteArray valueCost90;
+    ankiwire::appendFloat(valueCost90, 0, 7200.5f);
+    valueCost90.remove(0, 1);
+
+    QByteArray reply;
+    ankiwire::appendMessage(reply, 1, mapEntry(key70, valueCost70, true));
+    ankiwire::appendMessage(reply, 1, mapEntry(key90, valueCost90, true));
+    ankiwire::appendFloat(reply, 2, 1234.0f);
+    ankiwire::appendMessage(reply, 3, mapEntry(key70, valueCost70, true));
+    ankiwire::appendMessage(reply, 3, mapEntry(key90, valueCost90, true));
+    ankiwire::appendMessage(reply, 4, mapEntry(key70, QByteArray(1, '\x05'), false));
+
+    QString error;
+    const FsrsWorkloadSimulation simulation = ankodec::decodeSimulateFsrsWorkload(reply, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(simulation.reviewlessEndMemorized, 1234.0f);
+    QCOMPARE(simulation.cost.value(70), 3600.0f);
+    QCOMPARE(simulation.cost.value(90), 7200.5f);
+    QCOMPARE(simulation.memorized.value(90), 7200.5f);
+    QCOMPARE(simulation.reviewCount.value(70), 5U);
+}
+
+void TestFsrsSim::backendRunsBothSimulations()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll),
+             qPrintable(QStringLiteral("backend dll not built: %1").arg(dll)));
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+    const QString dir = freshDir(QStringLiteral("backend"));
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"), dir + QStringLiteral("/media.db"),
+                           &error),
+             qPrintable(error));
+
+    const qint64 deckId = backend.addDeck(QStringLiteral("B57 模拟"), &error);
+    QVERIFY2(deckId > 0, qPrintable(error));
+    const qint64 notetypeId = backend.defaultNotetypeId(&error);
+    QVERIFY2(notetypeId > 0, qPrintable(error));
+    QVERIFY2(backend.addNote(notetypeId, deckId,
+                             {QStringLiteral("B57 正面"), QStringLiteral("B57 背面")}, &error),
+             qPrintable(error));
+
+    const DeckConfigsForUpdateData configs = backend.getDeckConfigsForUpdate(deckId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const DeckConfigEntry *current = configs.current();
+    QVERIFY(current != nullptr);
+    QVERIFY2(!configs.defaults.fsrsParams6.isEmpty(),
+             "the defaults entry did not carry Anki's FSRS-6 weights");
+
+    FsrsSimulationRequest request;
+    request.params = current->fsrsParams6;
+    if (request.params.isEmpty()) {
+        request.params = configs.defaults.fsrsParams6;
+    }
+    if (request.params.isEmpty()) {
+        request.params = defaultFsrsParams();
+    }
+    request.desiredRetention = current->desiredRetention > 0 ? current->desiredRetention : 0.9f;
+    request.deckSize = 100;
+    request.daysToSimulate = 30;
+    request.newLimit = current->newPerDay;
+    request.reviewLimit = current->reviewsPerDay;
+    request.maxInterval = current->maximumReviewInterval;
+    request.search = QStringLiteral("deck:* -is:suspended");
+    request.easyDaysPercentages = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    request.reviewOrder = current->reviewOrder;
+    request.learningStepCount = static_cast<uint32_t>(current->learnSteps.size());
+    request.relearningStepCount = static_cast<uint32_t>(current->relearnSteps.size());
+    QCOMPARE(request.params.size(), 21);
+
+    const FsrsReviewSimulation review = backend.simulateFsrsReview(request, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(review.dailyReviewCount.size(), 30);
+    QCOMPARE(review.dailyNewCount.size(), 30);
+    QCOMPARE(review.dailyTimeCost.size(), 30);
+    QCOMPARE(review.accumulatedKnowledge.size(), 30);
+
+    const FsrsWorkloadSimulation workload = backend.simulateFsrsWorkload(request, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(!workload.memorized.isEmpty(), "workload simulation returned no retention rows");
+    QVERIFY2(!workload.cost.isEmpty(), "workload simulation returned no cost rows");
+    QCOMPARE(workload.reviewCount.size(), workload.memorized.size());
+    for (const auto memorized : workload.memorized) {
+        QVERIFY(memorized >= 0);
+    }
+
+    backend.shutdown();
+}
+
+void TestFsrsSim::dialogBuildsAndRenders()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), "backend dll not built");
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+    const QString dir = freshDir(QStringLiteral("dialog"));
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"), dir + QStringLiteral("/media.db"),
+                           &error),
+             qPrintable(error));
+    const qint64 deckId = backend.addDeck(QStringLiteral("B57 对话框"), &error);
+    QVERIFY2(deckId > 0, qPrintable(error));
+
+    FsrsSimulatorDialog dialog(&backend, deckId, QStringLiteral("B57 对话框"), nullptr);
+    dialog.show();
+    QTest::qWait(50);
+
+    // Keep the horizon short; the default 365 days is unnecessary here.
+    const QList<QLineEdit *> inputs = dialog.findChildren<QLineEdit *>();
+    QVERIFY(inputs.size() >= 2);
+    inputs[0]->setText(QStringLiteral("30"));
+    inputs[1]->setText(QStringLiteral("20"));
+
+    QPushButton *run = buttonByText(&dialog, QStringLiteral("运行模拟"));
+    QVERIFY(run != nullptr);
+
+    QLabel *summary = dialog.findChild<QLabel *>(QStringLiteral("fsrsSummary"));
+    QVERIFY(summary == nullptr || summary->text().isEmpty());
+
+    QTest::mouseClick(run, Qt::LeftButton);
+    QTest::qWait(100);
+    QLabel *reviewSummary = dialog.findChild<QLabel *>(QStringLiteral("fsrsSummary"));
+    QVERIFY(reviewSummary != nullptr);
+    QVERIFY2(reviewSummary->text().contains(QStringLiteral("模拟")),
+             qPrintable(reviewSummary->text()));
+
+    const QPixmap reviewShot = dialog.grab();
+    QVERIFY2(!reviewShot.isNull() && reviewShot.width() > 600 && reviewShot.height() > 500,
+             "the FSRS simulator dialog did not render");
+
+    QPushButton *workloadMode = buttonByText(&dialog, QStringLiteral("目标保留率工作量"));
+    QVERIFY(workloadMode != nullptr);
+    QTest::mouseClick(workloadMode, Qt::LeftButton);
+    QTest::qWait(20);
+    QTest::mouseClick(run, Qt::LeftButton);
+    QTest::qWait(100);
+
+    QLabel *workloadSummary = dialog.findChild<QLabel *>(QStringLiteral("fsrsSummary"));
+    QVERIFY(workloadSummary != nullptr);
+    QVERIFY2(workloadSummary->text().contains(QStringLiteral("工作量模拟")),
+             qPrintable(workloadSummary->text()));
+
+    const QString snapDir = qEnvironmentVariable("ANKI_QT_SNAP_DIR");
+    if (!snapDir.isEmpty()) {
+        QDir().mkpath(snapDir);
+        QVERIFY2(reviewShot.save(snapDir + QStringLiteral("/fsrssim-review.png")),
+                 "could not save the review snapshot");
+        QVERIFY2(dialog.grab().save(snapDir + QStringLiteral("/fsrssim-workload.png")),
+                 "could not save the workload snapshot");
+    }
+
+    backend.shutdown();
+}
+
+QTEST_MAIN(TestFsrsSim)
+#include "tst_fsrssim.moc"

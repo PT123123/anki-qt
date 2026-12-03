@@ -74,6 +74,28 @@ std::optional<quint64> findVarint(const QByteArray &body, int field)
     return std::nullopt;
 }
 
+float readLittleEndianFloat(const char *data)
+{
+    float value = 0;
+    std::memcpy(&value, data, sizeof(value));
+    return value;
+}
+
+void appendPackedFloats(QByteArray &out, int field, const QVector<float> &values)
+{
+    if (values.isEmpty()) {
+        return;
+    }
+    QByteArray body;
+    body.reserve(values.size() * 4);
+    for (const float value : values) {
+        char bytes[4];
+        std::memcpy(bytes, &value, sizeof(bytes));
+        body.append(bytes, 4);
+    }
+    ankiwire::appendMessage(out, field, body);
+}
+
 // RenderedTemplateNode { oneof value { string text = 1;
 //   RenderedTemplateReplacement replacement = 2; } }
 // RenderedTemplateReplacement { string field_name = 1; string current_text = 2; ... }
@@ -320,6 +342,218 @@ CustomStudyDefaults decodeCustomStudyDefaults(const QByteArray &reply, QString *
         }
     }
     return defaults;
+}
+
+QByteArray encodeSimulateFsrsRequest(const FsrsSimulationRequest &request)
+{
+    QByteArray out;
+    appendPackedFloats(out, 1, request.params);
+    if (request.desiredRetention != 0) {
+        ankiwire::appendFloat(out, 2, request.desiredRetention);
+    }
+    ankiwire::appendInt64(out, 3, request.deckSize);
+    ankiwire::appendInt64(out, 4, request.daysToSimulate);
+    ankiwire::appendInt64(out, 5, request.newLimit);
+    ankiwire::appendInt64(out, 6, request.reviewLimit);
+    ankiwire::appendInt64(out, 7, request.maxInterval);
+    ankiwire::appendString(out, 8, request.search);
+    ankiwire::appendBool(out, 9, request.newCardsIgnoreReviewLimit);
+    appendPackedFloats(out, 10, request.easyDaysPercentages);
+    ankiwire::appendInt64(out, 11, request.reviewOrder);
+    if (request.suspendAfterLapse) {
+        // proto3 `optional`: presence matters, so a 0 threshold is still sent.
+        ankiwire::appendTag(out, 12, 0);
+        ankiwire::appendVarint(out, request.suspendAfterLapseCount);
+    }
+    if (request.historicalRetention != 0) {
+        ankiwire::appendFloat(out, 13, request.historicalRetention);
+    }
+    ankiwire::appendInt64(out, 14, request.learningStepCount);
+    ankiwire::appendInt64(out, 15, request.relearningStepCount);
+    return out;
+}
+
+namespace {
+
+// Reads both the packed (wire type 2) and unpacked (wire type 5) forms of a
+// repeated float, appending to `out`.
+bool readRepeatedFloat(ankiwire::Reader &reader, int wireType, QVector<float> *out, QString *error)
+{
+    if (wireType == 5) {
+        const auto bytes = reader.readFixedBytes(4);
+        if (!bytes) {
+            fail(error, reader.error());
+            return false;
+        }
+        out->push_back(readLittleEndianFloat(bytes->constData()));
+        return true;
+    }
+    if (wireType != 2) {
+        return reader.skip(wireType);
+    }
+    const auto blob = reader.readLengthDelimited();
+    if (!blob) {
+        fail(error, reader.error());
+        return false;
+    }
+    if (blob->size() % 4 != 0) {
+        fail(error, QStringLiteral("重复浮点字段长度异常"));
+        return false;
+    }
+    for (int i = 0; i < blob->size(); i += 4) {
+        out->push_back(readLittleEndianFloat(blob->constData() + i));
+    }
+    return true;
+}
+
+bool readRepeatedVarint(ankiwire::Reader &reader, int wireType, QVector<uint32_t> *out,
+                        QString *error)
+{
+    if (wireType == 0) {
+        const auto value = reader.readVarint();
+        if (!value) {
+            fail(error, reader.error());
+            return false;
+        }
+        out->push_back(static_cast<uint32_t>(*value));
+        return true;
+    }
+    if (wireType != 2) {
+        return reader.skip(wireType);
+    }
+    const auto blob = reader.readLengthDelimited();
+    if (!blob) {
+        fail(error, reader.error());
+        return false;
+    }
+    ankiwire::Reader packed(*blob);
+    while (!packed.atEnd()) {
+        const auto value = packed.readVarint();
+        if (!value) {
+            fail(error, packed.error());
+            return false;
+        }
+        out->push_back(static_cast<uint32_t>(*value));
+    }
+    return true;
+}
+
+} // namespace
+
+FsrsReviewSimulation decodeSimulateFsrsReview(const QByteArray &reply, QString *error)
+{
+    FsrsReviewSimulation simulation;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        bool ok = true;
+        switch (tag->first) {
+        case 1:
+            ok = readRepeatedFloat(reader, tag->second, &simulation.accumulatedKnowledge, error);
+            break;
+        case 2:
+            ok = readRepeatedVarint(reader, tag->second, &simulation.dailyReviewCount, error);
+            break;
+        case 3:
+            ok = readRepeatedVarint(reader, tag->second, &simulation.dailyNewCount, error);
+            break;
+        case 4:
+            ok = readRepeatedFloat(reader, tag->second, &simulation.dailyTimeCost, error);
+            break;
+        default:
+            ok = reader.skip(tag->second);
+            break;
+        }
+        if (!ok) {
+            if (error && error->isEmpty()) {
+                *error = reader.error();
+            }
+            return {};
+        }
+    }
+    return simulation;
+}
+
+FsrsWorkloadSimulation decodeSimulateFsrsWorkload(const QByteArray &reply, QString *error)
+{
+    FsrsWorkloadSimulation simulation;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        if (tag->first == 2 && tag->second == 5) {
+            const auto bytes = reader.readFixedBytes(4);
+            if (!bytes) {
+                fail(error, reader.error());
+                return {};
+            }
+            simulation.reviewlessEndMemorized = readLittleEndianFloat(bytes->constData());
+            continue;
+        }
+        if ((tag->first == 1 || tag->first == 3 || tag->first == 4) && tag->second == 2) {
+            const auto entry = reader.readLengthDelimited();
+            if (!entry) {
+                fail(error, reader.error());
+                return {};
+            }
+            ankiwire::Reader entryReader(*entry);
+            uint32_t key = 0;
+            float floatValue = 0;
+            uint32_t intValue = 0;
+            while (!entryReader.atEnd()) {
+                const auto inner = entryReader.nextTag();
+                if (!inner) {
+                    fail(error, entryReader.error());
+                    return {};
+                }
+                if (inner->first == 1 && inner->second == 0) {
+                    const auto value = entryReader.readVarint();
+                    if (!value) {
+                        fail(error, entryReader.error());
+                        return {};
+                    }
+                    key = static_cast<uint32_t>(*value);
+                } else if (inner->first == 2 && inner->second == 5) {
+                    const auto bytes = entryReader.readFixedBytes(4);
+                    if (!bytes) {
+                        fail(error, entryReader.error());
+                        return {};
+                    }
+                    floatValue = readLittleEndianFloat(bytes->constData());
+                } else if (inner->first == 2 && inner->second == 0) {
+                    const auto value = entryReader.readVarint();
+                    if (!value) {
+                        fail(error, entryReader.error());
+                        return {};
+                    }
+                    intValue = static_cast<uint32_t>(*value);
+                } else if (!entryReader.skip(inner->second)) {
+                    fail(error, entryReader.error());
+                    return {};
+                }
+            }
+            if (tag->first == 1) {
+                simulation.cost.insert(key, floatValue);
+            } else if (tag->first == 3) {
+                simulation.memorized.insert(key, floatValue);
+            } else {
+                simulation.reviewCount.insert(key, intValue);
+            }
+            continue;
+        }
+        if (!reader.skip(tag->second)) {
+            fail(error, reader.error());
+            return {};
+        }
+    }
+    return simulation;
 }
 
 QByteArray encodeSetCurrentDeck(qint64 deckId)

@@ -229,6 +229,28 @@ CustomStudyDefaults AnkiBackend::customStudyDefaults(qint64 deckId, QString *err
     return ankodec::decodeCustomStudyDefaults(reply, error);
 }
 
+FsrsReviewSimulation AnkiBackend::simulateFsrsReview(const FsrsSimulationRequest &request,
+                                                     QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerSimulateFsrsReview,
+             ankodec::encodeSimulateFsrsRequest(request), &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeSimulateFsrsReview(reply, error);
+}
+
+FsrsWorkloadSimulation AnkiBackend::simulateFsrsWorkload(const FsrsSimulationRequest &request,
+                                                         QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerSimulateFsrsWorkload,
+             ankodec::encodeSimulateFsrsRequest(request), &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeSimulateFsrsWorkload(reply, error);
+}
+
 qint64 AnkiBackend::exportDeckApkg(const QString &outPath, qint64 deckId, QString *error)
 {
     const QByteArray request =

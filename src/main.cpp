@@ -35,6 +35,7 @@
 #include "customstudy.h"
 #include "deckoptions.h"
 #include "editor.h"
+#include "fsrssim.h"
 #include "notetypes.h"
 #include "reviewer.h"
 #include "settings.h"
@@ -703,6 +704,7 @@ private:
         if (!filtered) {
             customAction = menu.addAction(QStringLiteral("自定义学习…"));
         }
+        QAction *fsrsAction = menu.addAction(QStringLiteral("FSRS 学习量模拟器…"));
         menu.addSeparator();
         QAction *renameAction = menu.addAction(QStringLiteral("重命名牌组…"));
         QAction *moveAction = menu.addAction(QStringLiteral("移动到…"));
@@ -723,6 +725,9 @@ private:
             startDeck(item);
         } else if (chosen == customAction) {
             openCustomStudyFor(item);
+        } else if (chosen == fsrsAction) {
+            FsrsSimulatorDialog dialog(m_backend, deckId, item->text(), this);
+            dialog.exec();
         } else if (chosen == renameAction) {
             renameDeck(item);
         } else if (chosen == moveAction) {

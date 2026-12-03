@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -329,6 +330,48 @@ struct CustomStudyDefaults
     uint32_t availableReviewInChildren = 0;
 };
 
+/// B57 · anki.scheduler.SimulateFsrsReviewRequest, shared by the review and
+/// workload simulations. The dialog fills it from the deck preset; when no
+/// preset data is available the test supplies Anki's FSRS-6 defaults.
+struct FsrsSimulationRequest
+{
+    QVector<float> params;        // 1, FSRS-6 weights
+    float desiredRetention = 0;   // 2, 0.70–0.97
+    uint32_t deckSize = 0;        // 3, extra new cards added during the run
+    uint32_t daysToSimulate = 0;  // 4, 1–3650
+    uint32_t newLimit = 0;        // 5, new_per_day
+    uint32_t reviewLimit = 0;     // 6, reviews_per_day
+    uint32_t maxInterval = 0;     // 7, maximum_review_interval
+    QString search = QStringLiteral("-is:suspended"); // 8, usually preset:"…"
+    bool newCardsIgnoreReviewLimit = false; // 9
+    QVector<float> easyDaysPercentages; // 10, 7 weekday weights (1 / 0.5 / 0)
+    int reviewOrder = 0;                // 11, deck_config ReviewCardOrder
+    bool suspendAfterLapse = false;     // 12 optional: only sent when set
+    uint32_t suspendAfterLapseCount = 0;
+    float historicalRetention = 0;      // 13
+    uint32_t learningStepCount = 0;     // 14
+    uint32_t relearningStepCount = 0;   // 15
+};
+
+/// anki.scheduler.SimulateFsrsReviewResponse; one entry per simulated day.
+struct FsrsReviewSimulation
+{
+    QVector<float> accumulatedKnowledge; // 1
+    QVector<uint32_t> dailyReviewCount;  // 2
+    QVector<uint32_t> dailyNewCount;     // 3
+    QVector<float> dailyTimeCost;        // 4, seconds
+};
+
+/// anki.scheduler.SimulateFsrsWorkloadResponse. The three maps are keyed by
+/// the target retention percentage (70…97).
+struct FsrsWorkloadSimulation
+{
+    QMap<uint32_t, float> cost;            // 1, seconds
+    float reviewlessEndMemorized = 0;      // 2
+    QMap<uint32_t, float> memorized;       // 3
+    QMap<uint32_t, uint32_t> reviewCount;  // 4
+};
+
 namespace ankodec {
 
 QByteArray encodeEmpty();
@@ -344,6 +387,12 @@ QByteArray encodeGetQueuedCards(uint32_t fetchLimit, bool intradayLearningOnly);
 
 QByteArray encodeCustomStudyRequest(const CustomStudyRequestData &request);
 CustomStudyDefaults decodeCustomStudyDefaults(const QByteArray &reply, QString *error);
+
+// B57 · FSRS simulator (scheduler 13/33 review, 13/34 workload). Both calls
+// take the same request; the reply differs.
+QByteArray encodeSimulateFsrsRequest(const FsrsSimulationRequest &request);
+FsrsReviewSimulation decodeSimulateFsrsReview(const QByteArray &reply, QString *error);
+FsrsWorkloadSimulation decodeSimulateFsrsWorkload(const QByteArray &reply, QString *error);
 
 
 // anki.decks.DeckId { int64 did = 1; }

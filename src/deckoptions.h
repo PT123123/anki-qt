@@ -27,6 +27,17 @@ struct DeckConfigEntry
     QVector<float> learnSteps;   // minutes
     QVector<float> relearnSteps; // minutes
     QVector<float> easyDaysPercentages; // Config field 4: 7 weekday weights
+    // B57 · FSRS simulator inputs. fsrsParams6/5/4 (fields 6/5/3) are the
+    // preset's saved weights; the shell hands them to the backend untouched.
+    QVector<float> fsrsParams6;
+    QVector<float> fsrsParams5;
+    QVector<float> fsrsParams4;
+    float desiredRetention = 0;        // field 37
+    float historicalRetention = 0;     // field 40
+    uint32_t maximumReviewInterval = 0; // field 16
+    int reviewOrder = 0;               // field 33
+    int leechAction = 0;               // field 21
+    uint32_t leechThreshold = 0;       // field 22
     // Reviewer audio policy. Both are stored inverted in the proto, so the
     // proto3 defaults (false) mean autoplay on and replay-question on.
     bool disableAutoplay = false;
@@ -58,8 +69,14 @@ enum DeckAnswerAction {
 struct DeckConfigsForUpdateData
 {
     QVector<DeckConfigEntry> configs;
+    /// DeckConfigsForUpdate.defaults: Anki's fallback preset. Its
+    /// fsrs_params_6 holds the FSRS-6 defaults for a preset that has not been
+    /// saved yet, so the simulator can still run.
+    DeckConfigEntry defaults;
     qint64 currentConfigId = 0;
     QString deckName;
+    bool fsrs = false;                     // collection-level FSRS switch
+    bool newCardsIgnoreReviewLimit = false;
 
     const DeckConfigEntry *current() const
     {
