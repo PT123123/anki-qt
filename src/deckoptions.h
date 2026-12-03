@@ -8,10 +8,12 @@
 #include <cstdint>
 
 class AnkiBackend;
+class QCheckBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
 
 /// One DeckConfig entry from deck_config get_deck_configs_for_update. The raw
 /// bytes are kept verbatim; editing rewrites only the Config sub-fields the
@@ -96,6 +98,17 @@ struct DeckConfigsForUpdateData
     }
 };
 
+/// Collection-level switches carried by UpdateDeckConfigsRequest. A plain
+/// options save must send the user's choices; the backend's two-argument
+/// overload preserves the stored values for callers that don't edit them.
+struct DeckConfigSwitches
+{
+    QString cardStateCustomizer;
+    bool newCardsIgnoreReviewLimit = false;
+    bool fsrs = false;
+    bool applyAllParentLimits = false;
+};
+
 namespace ankodec {
 
 DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QString *error);
@@ -115,10 +128,16 @@ QByteArray wrapDeckConfig(const QByteArray &originalDeckConfigRaw, const QByteAr
 /// preserving FSRS weights and every other sub-field byte-for-byte.
 QByteArray encodeEditedEasyDays(const QByteArray &originalConfigRaw, const QVector<float> &percentages);
 
-/// Rewrites only Config.fsrs_params_6 (field 6, packed float), preserving every
+/// Rewrites Config.fsrs_params_6 (field 6, packed float), preserving every
 /// other sub-field (including unknown `other` bytes) byte-for-byte.
 QByteArray encodeConfigWithFsrsParams(const QByteArray &originalConfigRaw,
                                       const QVector<float> &params);
+
+/// Rewrites the FSRS block of a Config body: easy_days_percentages (4),
+/// maximum_review_interval (16) and desired_retention (37).
+QByteArray encodeConfigWithFsrsEdits(const QByteArray &originalConfigRaw,
+                                     const QVector<float> &easyDaysPercentages,
+                                     uint32_t maximumReviewInterval, float desiredRetention);
 
 // anki.deck_config.UpdateDeckConfigsRequest { int64 target_deck_id = 1;
 //   repeated DeckConfig configs = 2; string card_state_customizer = 6;
@@ -147,6 +166,8 @@ private slots:
 
 private:
     void reloadConfig();
+    void updateEasyDayChip(int index);
+    void cycleEasyDay(int index);
 
     AnkiBackend *m_backend = nullptr;
     qint64 m_deckId = 0;
@@ -160,6 +181,12 @@ private:
     QLineEdit *m_learnSteps = nullptr;
     QLineEdit *m_relearnSteps = nullptr;
     QDoubleSpinBox *m_initialEase = nullptr;
+    QCheckBox *m_fsrsEnabled = nullptr;
+    QDoubleSpinBox *m_desiredRetention = nullptr;
+    QSpinBox *m_maximumInterval = nullptr;
+    QCheckBox *m_newCardsIgnoreReviewLimit = nullptr;
+    QVector<QPushButton *> m_easyDayChips;
+    QVector<float> m_easyDays;
     QPushButton *m_optimizeButton = nullptr;
     QLabel *m_fsrsStatus = nullptr;
 };

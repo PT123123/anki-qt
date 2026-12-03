@@ -2,10 +2,13 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPixmap>
 #include <QPushButton>
+#include <QSpinBox>
 
 #include <cstring>
 
@@ -168,9 +171,11 @@ private slots:
     void encodesComputeParamsRequest();
     void decodesComputeParamsReply();
     void rewritesOnlyFsrsParams();
+    void rewritesFsrsEdits();
     void encodesDeckConfigUpdateFlags();
     void backendRunsBothSimulations();
     void dialogBuildsAndRenders();
+    void dialogSavesFsrsEdits();
 };
 
 void TestFsrsSim::encodesSimulationRequest()
@@ -320,6 +325,29 @@ void TestFsrsSim::rewritesOnlyFsrsParams()
     QCOMPARE(fieldFloat(rewritten, 37), 0.9f);
     QCOMPARE(QString::fromUtf8(fieldBody(rewritten, 45, 2)), QStringLiteral("deck:日语"));
     QCOMPARE(QString::fromUtf8(fieldBody(rewritten, 46, 2)), QStringLiteral("2026-01-01"));
+}
+
+void TestFsrsSim::rewritesFsrsEdits()
+{
+    QByteArray config;
+    ankiwire::appendMessage(config, 1, packedFloats({1.0f, 10.0f}));
+    ankiwire::appendMessage(config, 4, packedFloats({1, 1, 1, 1, 1, 1, 1}));
+    ankiwire::appendMessage(config, 6, packedFloats({0.1f}));
+    ankiwire::appendInt64(config, 9, 20);
+    ankiwire::appendInt64(config, 16, 100);
+    ankiwire::appendFloat(config, 37, 0.9f);
+
+    const QVector<float> easyDays = {1.0f, 0.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    const QByteArray rewritten =
+        ankodec::encodeConfigWithFsrsEdits(config, easyDays, 365, 0.85f);
+    QVERIFY(!rewritten.isEmpty());
+    QVERIFY(decodePackedFloats(fieldBody(rewritten, 4, 2)) == easyDays);
+    QCOMPARE(fieldBody(rewritten, 16, 0), QByteArray("365"));
+    QCOMPARE(fieldFloat(rewritten, 37), 0.85f);
+    // Unrelated fields, including the trained weights, are untouched.
+    QVERIFY(decodePackedFloats(fieldBody(rewritten, 6, 2)) == QVector<float>({0.1f}));
+    QVERIFY(decodePackedFloats(fieldBody(rewritten, 1, 2)) == QVector<float>({1.0f, 10.0f}));
+    QCOMPARE(fieldBody(rewritten, 9, 0), QByteArray("20"));
 }
 
 void TestFsrsSim::encodesDeckConfigUpdateFlags()
@@ -478,6 +506,60 @@ void TestFsrsSim::dialogBuildsAndRenders()
         QVERIFY2(dialog.grab().save(snapDir + QStringLiteral("/fsrssim-workload.png")),
                  "could not save the workload snapshot");
     }
+
+    backend.shutdown();
+}
+
+void TestFsrsSim::dialogSavesFsrsEdits()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), "backend dll not built");
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+    const QString dir = freshDir(QStringLiteral("options"));
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"), dir + QStringLiteral("/media.db"),
+                           &error),
+             qPrintable(error));
+    const qint64 deckId = backend.addDeck(QStringLiteral("B60 选项"), &error);
+    QVERIFY2(deckId > 0, qPrintable(error));
+
+    DeckOptionsDialog dialog(&backend, deckId, nullptr);
+    dialog.show();
+    QTest::qWait(30);
+
+    auto *retention = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("desiredRetention"));
+    auto *maxInterval = dialog.findChild<QSpinBox *>(QStringLiteral("maxInterval"));
+    auto *fsrsEnabled = dialog.findChild<QCheckBox *>(QStringLiteral("fsrsEnabled"));
+    auto *ignoreLimit = dialog.findChild<QCheckBox *>(QStringLiteral("newCardsIgnore"));
+    QVERIFY(retention && maxInterval && fsrsEnabled && ignoreLimit);
+    retention->setValue(0.85);
+    maxInterval->setValue(180);
+    fsrsEnabled->setChecked(true);
+    ignoreLimit->setChecked(true);
+
+    const QString snapDir = qEnvironmentVariable("ANKI_QT_SNAP_DIR");
+    if (!snapDir.isEmpty()) {
+        QDir().mkpath(snapDir);
+        QVERIFY(dialog.grab().save(snapDir + QStringLiteral("/deckoptions-fsrs.png")));
+    }
+
+    QPushButton *save = dialog.findChild<QPushButton *>(QStringLiteral("save"));
+    QVERIFY(save != nullptr);
+    QTest::mouseClick(save, Qt::LeftButton);
+    QTest::qWait(30);
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+
+    const DeckConfigsForUpdateData configs = backend.getDeckConfigsForUpdate(deckId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(configs.fsrs, "the FSRS switch was not written back");
+    QVERIFY(configs.newCardsIgnoreReviewLimit);
+    const DeckConfigEntry *config = configs.current();
+    QVERIFY(config != nullptr);
+    QCOMPARE(config->desiredRetention, 0.85f);
+    QCOMPARE(config->maximumReviewInterval, 180U);
 
     backend.shutdown();
 }

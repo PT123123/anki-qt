@@ -44,6 +44,10 @@ public:
     /// collection history. deckIsFiltered gates the rebuild/empty actions: a
     /// normal deck has no filtered kind, so rslib would reject those calls.
     bool renameDeck(qint64 deckId, const QString &newName, QString *error);
+    /// B60 · explicit collection switches for a deck options save. The
+    /// two-argument overload below re-reads and preserves them instead.
+    bool updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw,
+                           const DeckConfigSwitches &switches, QString *error);
     /// B59 · 新建筛选牌组（decks 19 → 20）。模板配置原样保留，只替换名称、
     /// 搜索条件与 reschedule；返回新牌组 id，失败为 -1。
     qint64 createFilteredDeck(const FilteredDeckUpdate &update, QString *error);

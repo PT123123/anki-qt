@@ -5,8 +5,10 @@
 #include "proto_wire.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDate>
 #include <QDoubleSpinBox>
+#include <QFont>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -14,6 +16,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSpinBox>
 #include <QStringList>
 #include <QVBoxLayout>
 
@@ -434,6 +437,21 @@ QByteArray encodeConfigWithFsrsParams(const QByteArray &originalConfigRaw,
     return out;
 }
 
+QByteArray encodeConfigWithFsrsEdits(const QByteArray &originalConfigRaw,
+                                     const QVector<float> &easyDaysPercentages,
+                                     uint32_t maximumReviewInterval, float desiredRetention)
+{
+    QByteArray out;
+    if (!copyFieldsExcept(originalConfigRaw, {4, 16, 37}, &out)) {
+        return {};
+    }
+    appendFloatList(out, 4, easyDaysPercentages);
+    ankiwire::appendTag(out, 37, 5);
+    appendFixed32(out, desiredRetention);
+    ankiwire::appendInt64(out, 16, maximumReviewInterval);
+    return out;
+}
+
 QByteArray wrapDeckConfig(const QByteArray &originalDeckConfigRaw, const QByteArray &newConfigBody)
 {
     QByteArray out;
@@ -465,7 +483,7 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     : QDialog(parent), m_backend(backend), m_deckId(deckId)
 {
     setWindowTitle(QStringLiteral("牌组选项"));
-    setMinimumWidth(360);
+    setMinimumWidth(640);
 
     QString error;
     m_data = m_backend->getDeckConfigsForUpdate(deckId, &error);
@@ -507,6 +525,78 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     form->addRow(QStringLiteral("学习步长"), m_learnSteps);
     form->addRow(QStringLiteral("重学步长"), m_relearnSteps);
     form->addRow(QStringLiteral("初始难易度"), m_initialEase);
+
+    // B60 · FSRS 区块：目标保留率、最大间隔、简单日与两个集合级开关。
+    auto *fsrsTitle = new QLabel(QStringLiteral("FSRS"), this);
+    QFont sectionFont = fsrsTitle->font();
+    sectionFont.setBold(true);
+    fsrsTitle->setFont(sectionFont);
+    form->addRow(fsrsTitle);
+    m_fsrsEnabled = new QCheckBox(QStringLiteral("启用 FSRS 调度"), this);
+    m_fsrsEnabled->setObjectName(QStringLiteral("fsrsEnabled"));
+    m_fsrsEnabled->setToolTip(QStringLiteral("关闭后回到旧的 SM-2 调度，但保留已训练的参数"));
+    m_desiredRetention = new QDoubleSpinBox(this);
+    m_desiredRetention->setObjectName(QStringLiteral("desiredRetention"));
+    m_desiredRetention->setRange(0.70, 0.97);
+    m_desiredRetention->setSingleStep(0.01);
+    m_desiredRetention->setDecimals(2);
+    m_desiredRetention->setValue(0.90);
+    m_maximumInterval = new QSpinBox(this);
+    m_maximumInterval->setObjectName(QStringLiteral("maxInterval"));
+    m_maximumInterval->setRange(1, 36500);
+    m_maximumInterval->setSuffix(QStringLiteral(" 天"));
+    m_maximumInterval->setValue(36500);
+    m_newCardsIgnoreReviewLimit = new QCheckBox(
+        QStringLiteral("新卡不受每日复习上限限制"), this);
+    m_newCardsIgnoreReviewLimit->setObjectName(QStringLiteral("newCardsIgnore"));
+
+    auto *easyRow = new QWidget(this);
+    auto *easyLayout = new QHBoxLayout(easyRow);
+    easyLayout->setContentsMargins(0, 0, 0, 0);
+    easyLayout->setSpacing(4);
+    static const char *const kWeekdays[7] = {"周一", "周二", "周三", "周四", "周五", "周六",
+                                             "周日"};
+    for (int i = 0; i < 7; ++i) {
+        auto *chip = new QPushButton(QString::fromUtf8(kWeekdays[i]), easyRow);
+        chip->setObjectName(QStringLiteral("easyDay"));
+        chip->setCursor(Qt::PointingHandCursor);
+        chip->setToolTip(QStringLiteral("点击在 100% → 50% → 0% 之间切换"));
+        connect(chip, &QPushButton::clicked, this, [this, i]() { cycleEasyDay(i); });
+        m_easyDayChips.push_back(chip);
+        easyLayout->addWidget(chip);
+    }
+    easyLayout->addStretch(1);
+
+    form->addRow(m_fsrsEnabled);
+    form->addRow(QStringLiteral("目标保留率"), m_desiredRetention);
+    form->addRow(QStringLiteral("最大间隔"), m_maximumInterval);
+    form->addRow(QStringLiteral("简单日负荷"), easyRow);
+    form->addRow(m_newCardsIgnoreReviewLimit);
+
+    if (config) {
+        m_easyDays = config->easyDaysPercentages.size() == 7
+            ? config->easyDaysPercentages
+            : QVector<float>(7, 1.0f);
+        m_desiredRetention->setValue(config->desiredRetention > 0
+                                         ? config->desiredRetention
+                                         : 0.90);
+        m_maximumInterval->setValue(config->maximumReviewInterval > 0
+                                        ? static_cast<int>(config->maximumReviewInterval)
+                                        : 36500);
+        m_fsrsEnabled->setChecked(m_data.fsrs);
+        m_newCardsIgnoreReviewLimit->setChecked(m_data.newCardsIgnoreReviewLimit);
+    } else {
+        m_easyDays = QVector<float>(7, 1.0f);
+        m_fsrsEnabled->setEnabled(false);
+        m_newCardsIgnoreReviewLimit->setEnabled(false);
+        m_desiredRetention->setEnabled(false);
+        m_maximumInterval->setEnabled(false);
+        easyRow->setEnabled(false);
+    }
+    for (int i = 0; i < m_easyDayChips.size(); ++i) {
+        updateEasyDayChip(i);
+    }
+
     layout->addLayout(form);
 
     // B58 · FSRS 优化器：读取当前预设的复习历史训练参数，成功后写回同一预设。
@@ -533,6 +623,7 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
 
     auto *buttons = new QVBoxLayout();
     auto *saveButton = new QPushButton(QStringLiteral("保存"), this);
+    saveButton->setObjectName(QStringLiteral("save"));
     auto *cancelButton = new QPushButton(QStringLiteral("取消"), this);
     saveButton->setEnabled(config != nullptr);
     buttons->addWidget(saveButton);
@@ -688,6 +779,40 @@ void DeckOptionsDialog::optimizeFsrs()
     QMessageBox::information(this, QStringLiteral("FSRS 优化"), detail);
 }
 
+void DeckOptionsDialog::updateEasyDayChip(int index)
+{
+    if (index < 0 || index >= m_easyDayChips.size() || index >= m_easyDays.size()) {
+        return;
+    }
+    static const char *const kWeekdays[7] = {"周一", "周二", "周三", "周四", "周五", "周六",
+                                             "周日"};
+    const float value = m_easyDays[index];
+    QPushButton *chip = m_easyDayChips[index];
+    const QString percent = value >= 0.999f ? QStringLiteral("100%")
+        : value >= 0.499f                   ? QStringLiteral("50%")
+                                            : QStringLiteral("0%");
+    chip->setText(QStringLiteral("%1 %2").arg(QString::fromUtf8(kWeekdays[index]), percent));
+    if (value >= 0.999f) {
+        chip->setStyleSheet(QStringLiteral("padding:4px 6px;"));
+    } else if (value >= 0.499f) {
+        chip->setStyleSheet(QStringLiteral(
+            "padding:4px 6px; background:#ffe6b0; border:1px solid #e0a030;"));
+    } else {
+        chip->setStyleSheet(QStringLiteral(
+            "padding:4px 6px; color:#8a8f98; border:1px dashed #b9bec6;"));
+    }
+}
+
+void DeckOptionsDialog::cycleEasyDay(int index)
+{
+    if (index < 0 || index >= m_easyDays.size()) {
+        return;
+    }
+    const float current = m_easyDays[index];
+    m_easyDays[index] = current >= 0.999f ? 0.5f : (current >= 0.499f ? 0.0f : 1.0f);
+    updateEasyDayChip(index);
+}
+
 void DeckOptionsDialog::save()
 {
     bool newOk = false;
@@ -712,15 +837,34 @@ void DeckOptionsDialog::save()
                              QStringLiteral("重建配置失败（原配置无法解析）。"));
         return;
     }
-    const QByteArray wrapped = ankodec::wrapDeckConfig(m_originalRaw, newConfig);
+    QByteArray withFsrs;
+    if (m_haveConfig) {
+        withFsrs = ankodec::encodeConfigWithFsrsEdits(
+            newConfig, m_easyDays, static_cast<uint32_t>(m_maximumInterval->value()),
+            static_cast<float>(m_desiredRetention->value()));
+        if (withFsrs.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("牌组选项"),
+                                 QStringLiteral("重建 FSRS 配置失败（原配置无法解析）。"));
+            return;
+        }
+    } else {
+        withFsrs = newConfig;
+    }
+    const QByteArray wrapped = ankodec::wrapDeckConfig(m_originalRaw, withFsrs);
     if (wrapped.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("牌组选项"),
                              QStringLiteral("封装配置失败（原配置无法解析）。"));
         return;
     }
 
+    DeckConfigSwitches switches;
+    switches.cardStateCustomizer = m_data.cardStateCustomizer;
+    switches.newCardsIgnoreReviewLimit = m_newCardsIgnoreReviewLimit->isChecked();
+    switches.fsrs = m_fsrsEnabled->isChecked();
+    switches.applyAllParentLimits = m_data.applyAllParentLimits;
+
     QString error;
-    if (!m_backend->updateDeckConfigs(m_deckId, wrapped, &error)) {
+    if (!m_backend->updateDeckConfigs(m_deckId, wrapped, switches, &error)) {
         QMessageBox::warning(this, QStringLiteral("保存牌组选项"),
                              error.isEmpty() ? QStringLiteral("保存失败") : error);
         return;

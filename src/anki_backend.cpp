@@ -1098,6 +1098,16 @@ DeckConfigsForUpdateData AnkiBackend::getDeckConfigsForUpdate(qint64 deckId, QSt
     return ankodec::decodeDeckConfigsForUpdate(reply, error);
 }
 
+bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw,
+                                    const DeckConfigSwitches &switches, QString *error)
+{
+    const QByteArray request = ankodec::encodeUpdateDeckConfigs(
+        deckId, deckConfigRaw, switches.cardStateCustomizer,
+        switches.newCardsIgnoreReviewLimit, switches.fsrs, switches.applyAllParentLimits);
+    QByteArray ignored;
+    return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate, request, &ignored, error);
+}
+
 bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw, QString *error)
 {
     // The request's collection-level switches have no proto presence: omitting
@@ -1107,11 +1117,12 @@ bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigR
     if (error && !error->isEmpty()) {
         return false;
     }
-    const QByteArray request = ankodec::encodeUpdateDeckConfigs(
-        deckId, deckConfigRaw, current.cardStateCustomizer, current.newCardsIgnoreReviewLimit,
-        current.fsrs, current.applyAllParentLimits);
-    QByteArray ignored;
-    return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate, request, &ignored, error);
+    DeckConfigSwitches switches;
+    switches.cardStateCustomizer = current.cardStateCustomizer;
+    switches.newCardsIgnoreReviewLimit = current.newCardsIgnoreReviewLimit;
+    switches.fsrs = current.fsrs;
+    switches.applyAllParentLimits = current.applyAllParentLimits;
+    return updateDeckConfigs(deckId, deckConfigRaw, switches, error);
 }
 
 QVector<NotetypeName> AnkiBackend::notetypeNames(QString *error)
