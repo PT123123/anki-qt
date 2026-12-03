@@ -14,6 +14,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -21,6 +22,8 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSet>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -416,7 +419,7 @@ public:
         }
         m_redo.push_back(m_shapes);
         m_shapes = m_undo.takeLast();
-        m_selected.clear();
+        trimSelection();
         changed();
     }
 
@@ -427,7 +430,7 @@ public:
         }
         m_undo.push_back(m_shapes);
         m_shapes = m_redo.takeLast();
-        m_selected.clear();
+        trimSelection();
         changed();
     }
 
@@ -485,6 +488,103 @@ public:
         m_selected.clear();
         for (int i = firstNew; i < m_shapes.size(); ++i) {
             m_selected.push_back(i);
+        }
+        changed();
+    }
+
+    /// B67 · alignment targets the group box for 2+ shapes and the image
+    /// canvas for a single shape, matching Anki's editor.
+    void alignSelected(const QString &mode)
+    {
+        if (m_selected.isEmpty()) {
+            return;
+        }
+        const QRectF target = m_selected.size() > 1 ? selectionBounds()
+                                                     : QRectF(QPointF(0, 0), QSizeF(m_image.size()));
+        QVector<int> indexes;
+        QVector<QRectF> rects;
+        for (int index : m_selected) {
+            QRectF rect = m_shapes.at(index).rect;
+            if (mode == QLatin1String("left")) {
+                rect.moveLeft(target.left());
+            } else if (mode == QLatin1String("hcenter")) {
+                rect.moveLeft(target.center().x() - rect.width() / 2.0);
+            } else if (mode == QLatin1String("right")) {
+                rect.moveLeft(target.right() - rect.width());
+            } else if (mode == QLatin1String("top")) {
+                rect.moveTop(target.top());
+            } else if (mode == QLatin1String("vcenter")) {
+                rect.moveTop(target.center().y() - rect.height() / 2.0);
+            } else if (mode == QLatin1String("bottom")) {
+                rect.moveTop(target.bottom() - rect.height());
+            }
+            if (rect != m_shapes.at(index).rect) {
+                indexes.push_back(index);
+                rects.push_back(rect);
+            }
+        }
+        if (indexes.isEmpty()) {
+            return;
+        }
+        pushUndo();
+        for (int k = 0; k < indexes.size(); ++k) {
+            m_shapes[indexes.at(k)].rect = rects.at(k);
+        }
+        changed();
+    }
+
+    /// B67 · merge groups: every selected shape shares the smallest selected
+    /// cloze ordinal, so they reveal together as one card.
+    void mergeSelected()
+    {
+        if (m_selected.size() < 2) {
+            return;
+        }
+        uint32_t ordinal = m_shapes.at(m_selected.first()).ordinal;
+        for (int index : m_selected) {
+            ordinal = std::min(ordinal, m_shapes.at(index).ordinal);
+        }
+        bool anyDifferent = false;
+        for (int index : m_selected) {
+            anyDifferent = anyDifferent || m_shapes.at(index).ordinal != ordinal;
+        }
+        if (!anyDifferent) {
+            return;
+        }
+        pushUndo();
+        for (int index : m_selected) {
+            m_shapes[index].ordinal = ordinal;
+        }
+        changed();
+    }
+
+    /// B67 · split groups: the first shape of a shared ordinal keeps it, the
+    /// rest get fresh ordinals so each becomes its own card.
+    void splitSelected()
+    {
+        if (m_selected.isEmpty()) {
+            return;
+        }
+        uint32_t next = 1;
+        for (const ImageOcclusionShape &shape : m_shapes) {
+            next = std::max(next, shape.ordinal + 1);
+        }
+        QSet<uint32_t> seen;
+        QVector<int> changedIndexes;
+        for (int index : m_selected) {
+            const uint32_t ordinal = m_shapes.at(index).ordinal;
+            if (seen.contains(ordinal)) {
+                changedIndexes.push_back(index);
+            } else {
+                seen.insert(ordinal);
+            }
+        }
+        if (changedIndexes.isEmpty()) {
+            return;
+        }
+        pushUndo();
+        for (int index : changedIndexes) {
+            m_shapes[index].ordinal = next++;
         }
         changed();
     }
@@ -882,6 +982,17 @@ protected:
             redo();
             return;
         }
+        if ((event->modifiers() & Qt::ShiftModifier) && !control) {
+            switch (event->key()) {
+            case Qt::Key_L: alignSelected(QStringLiteral("left")); return;
+            case Qt::Key_H: alignSelected(QStringLiteral("hcenter")); return;
+            case Qt::Key_R: alignSelected(QStringLiteral("right")); return;
+            case Qt::Key_T: alignSelected(QStringLiteral("top")); return;
+            case Qt::Key_V: alignSelected(QStringLiteral("vcenter")); return;
+            case Qt::Key_B: alignSelected(QStringLiteral("bottom")); return;
+            default: break;
+            }
+        }
         if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
             removeSelected();
             return;
@@ -967,6 +1078,19 @@ private:
             m_undo.removeFirst();
         }
         m_redo.clear();
+    }
+
+    /// Undo/redo can change the shape count; keep only indexes that still
+    /// exist so the selection survives where it can.
+    void trimSelection()
+    {
+        QVector<int> kept;
+        for (int index : m_selected) {
+            if (index >= 0 && index < m_shapes.size()) {
+                kept.push_back(index);
+            }
+        }
+        m_selected = kept;
     }
 
     void changed()
@@ -1164,9 +1288,43 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
     auto *resetViewButton = new QPushButton(QStringLiteral("复位视图"), this);
     resetViewButton->setObjectName(QStringLiteral("resetView"));
     resetViewButton->setToolTip(QStringLiteral("Ctrl+滚轮缩放，滚轮平移，空格/中键拖动平移"));
+    // B67 · 对齐（多选按组包围盒、单选按画布）+ 成组/拆组。
+    auto *alignButton = new QToolButton(this);
+    alignButton->setObjectName(QStringLiteral("alignShapes"));
+    alignButton->setText(QStringLiteral("对齐"));
+    alignButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    alignButton->setPopupMode(QToolButton::InstantPopup);
+    auto *alignMenu = new QMenu(alignButton);
+    alignButton->setMenu(alignMenu);
+    struct AlignEntry
+    {
+        const char *text;
+        const char *mode;
+        const char *objectName;
+    };
+    const AlignEntry alignEntries[] = {
+        {"左对齐 (Shift+L)", "left", "alignLeft"},
+        {"水平居中 (Shift+H)", "hcenter", "alignHCenter"},
+        {"右对齐 (Shift+R)", "right", "alignRight"},
+        {"顶对齐 (Shift+T)", "top", "alignTop"},
+        {"垂直居中 (Shift+V)", "vcenter", "alignVCenter"},
+        {"底对齐 (Shift+B)", "bottom", "alignBottom"},
+    };
+    for (const auto &entry : alignEntries) {
+        QAction *action = alignMenu->addAction(QString::fromUtf8(entry.text));
+        action->setObjectName(QString::fromLatin1(entry.objectName));
+        const QString mode = QString::fromLatin1(entry.mode);
+        connect(action, &QAction::triggered, this,
+                [this, mode]() { m_canvas->alignSelected(mode); });
+    }
+    auto *groupButton = new QPushButton(QStringLiteral("成组"), this);
+    groupButton->setObjectName(QStringLiteral("groupShapes"));
+    groupButton->setToolTip(QStringLiteral("把所选遮挡合成同一张卡（共用最小序号）"));
+    auto *splitButton = new QPushButton(QStringLiteral("拆组"), this);
+    splitButton->setObjectName(QStringLiteral("splitShapes"));
+    splitButton->setToolTip(QStringLiteral("把所选里共用序号的遮挡拆成各自一张卡"));
     auto *hint = new QLabel(
-        QStringLiteral("拖动绘制；选择后可多选、拖角缩放，方向键微调；Ctrl+Z 撤销，Ctrl+D 复制"),
-        this);
+        QStringLiteral("拖动绘制；选择后可多选、缩放、对齐；Shift+字母对齐，Ctrl+Z 撤销"), this);
     hint->setObjectName(QStringLiteral("hint"));
     toolRow->addWidget(rect);
     toolRow->addWidget(ellipse);
@@ -1174,6 +1332,9 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
     toolRow->addWidget(remove);
     toolRow->addWidget(selectAllButton);
     toolRow->addWidget(duplicate);
+    toolRow->addWidget(alignButton);
+    toolRow->addWidget(groupButton);
+    toolRow->addWidget(splitButton);
     toolRow->addWidget(resetViewButton);
     toolRow->addWidget(hint, 1);
     layout->addLayout(toolRow);
@@ -1227,6 +1388,14 @@ QPushButton[tool="true"]:checked { background: #dfe8ff; border-color: #3b6ef5; c
     });
     connect(resetViewButton, &QPushButton::clicked, this, [this]() {
         m_canvas->resetView();
+    });
+    connect(groupButton, &QPushButton::clicked, this, [this]() {
+        m_canvas->mergeSelected();
+        updateSaveState();
+    });
+    connect(splitButton, &QPushButton::clicked, this, [this]() {
+        m_canvas->splitSelected();
+        updateSaveState();
     });
     connect(rect, &QPushButton::clicked, this, [this, rect, ellipse, select]() {
         m_canvas->setTool(QStringLiteral("rect"));

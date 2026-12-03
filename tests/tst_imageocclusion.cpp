@@ -172,6 +172,7 @@ private slots:
     void dialogEditsExistingNote();
     void canvasMultiSelectUndoAndResize();
     void canvasZoomsAndPans();
+    void canvasAlignsAndGroups();
 };
 
 void TestImageOcclusion::encodesRectAndEllipse()
@@ -662,6 +663,77 @@ void TestImageOcclusion::canvasZoomsAndPans()
     QVERIFY(dialog.zoom() > 1.05);
     QVERIFY2(qAbs(dialog.pan().x()) < 1.0 && qAbs(dialog.pan().y()) < 1.0,
              "zooming around the widget centre must not shift the pan");
+    backend.shutdown();
+}
+
+void TestImageOcclusion::canvasAlignsAndGroups()
+{
+    const QString dir = freshDir(QStringLiteral("canvas-align"));
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dllPath(), &error), qPrintable(error));
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"), dir + QStringLiteral("/media"),
+                           dir + QStringLiteral("/media.db"), &error),
+             qPrintable(error));
+
+    ImageOcclusionDialog dialog(&backend, 1);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(dialog.loadImage(makeImage(dir + QStringLiteral("/align.png"))));
+
+    auto *canvas = dialog.findChild<QWidget *>(QStringLiteral("canvas"));
+    QVERIFY(canvas != nullptr);
+    canvas->setFocus(Qt::OtherFocusReason);
+    const QPoint center = canvas->rect().center();
+    auto draw = [canvas](const QPoint &from, const QPoint &to) {
+        QTest::mousePress(canvas, Qt::LeftButton, {}, from);
+        QTest::mouseMove(canvas, to);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, to);
+    };
+    draw(center - QPoint(90, 70), center - QPoint(50, 40));
+    draw(center + QPoint(20, 30), center + QPoint(90, 70));
+    QCOMPARE(dialog.shapeCount(), 2);
+
+    auto *selectTool = dialog.findChild<QPushButton *>(QStringLiteral("toolSelect"));
+    QVERIFY(selectTool != nullptr);
+    QTest::mouseClick(selectTool, Qt::LeftButton);
+    QTest::keyClick(canvas, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(dialog.selectedCount(), 2);
+
+    // Align to the group box: both tops / lefts / rights meet.
+    QTest::keyClick(canvas, Qt::Key_T, Qt::ShiftModifier);
+    QVERIFY(qAbs(dialog.shapes().at(0).rect.top() - dialog.shapes().at(1).rect.top()) < 0.01);
+    QTest::keyClick(canvas, Qt::Key_L, Qt::ShiftModifier);
+    QVERIFY(qAbs(dialog.shapes().at(0).rect.left() - dialog.shapes().at(1).rect.left()) < 0.01);
+    QTest::keyClick(canvas, Qt::Key_R, Qt::ShiftModifier);
+    QVERIFY(qAbs(dialog.shapes().at(0).rect.right() - dialog.shapes().at(1).rect.right()) < 0.01);
+    QTest::keyClick(canvas, Qt::Key_B, Qt::ShiftModifier);
+    QVERIFY(qAbs(dialog.shapes().at(0).rect.bottom() - dialog.shapes().at(1).rect.bottom()) < 0.01);
+
+    // Undo unwinds each alignment.
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    QVERIFY(qAbs(dialog.shapes().at(0).rect.bottom() - dialog.shapes().at(1).rect.bottom()) > 1.0);
+    QTest::keyClick(canvas, Qt::Key_Y, Qt::ControlModifier);
+    QVERIFY(qAbs(dialog.shapes().at(0).rect.bottom() - dialog.shapes().at(1).rect.bottom()) < 0.01);
+
+    // Merge: one shared ordinal; split: the second shape gets a fresh one.
+    auto *groupButton = dialog.findChild<QPushButton *>(QStringLiteral("groupShapes"));
+    auto *splitButton = dialog.findChild<QPushButton *>(QStringLiteral("splitShapes"));
+    QVERIFY(groupButton != nullptr && splitButton != nullptr);
+    QTest::keyClick(canvas, Qt::Key_A, Qt::ControlModifier); // undo/redo cleared it
+    QCOMPARE(dialog.selectedCount(), 2);
+    QTest::mouseClick(groupButton, Qt::LeftButton);
+    QCOMPARE(dialog.shapes().at(0).ordinal, dialog.shapes().at(1).ordinal);
+    QTest::mouseClick(splitButton, Qt::LeftButton);
+    QVERIFY(dialog.shapes().at(0).ordinal != dialog.shapes().at(1).ordinal);
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(dialog.shapes().at(0).ordinal, dialog.shapes().at(1).ordinal);
+
+    const QString snapDir = qEnvironmentVariable("ANKI_QT_SNAP_DIR");
+    if (!snapDir.isEmpty()) {
+        QDir().mkpath(snapDir);
+        dialog.grab().save(snapDir + QStringLiteral("/imageocclusion-align.png"));
+    }
     backend.shutdown();
 }
 
