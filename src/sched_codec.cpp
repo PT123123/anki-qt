@@ -556,6 +556,73 @@ FsrsWorkloadSimulation decodeSimulateFsrsWorkload(const QByteArray &reply, QStri
     return simulation;
 }
 
+QByteArray encodeComputeFsrsParamsRequest(const FsrsParamsRequest &request)
+{
+    QByteArray out;
+    ankiwire::appendString(out, 1, request.search);
+    appendPackedFloats(out, 2, request.currentParams);
+    if (request.ignoreRevlogsBeforeMs > 0) {
+        ankiwire::appendTag(out, 3, 0);
+        ankiwire::appendVarint(out, static_cast<quint64>(request.ignoreRevlogsBeforeMs));
+    }
+    ankiwire::appendInt64(out, 4, request.numOfRelearningSteps);
+    ankiwire::appendBool(out, 5, request.healthCheck);
+    return out;
+}
+
+FsrsParamsResult decodeComputeFsrsParams(const QByteArray &reply, QString *error)
+{
+    FsrsParamsResult result;
+    ankiwire::Reader reader(reply);
+    while (!reader.atEnd()) {
+        const auto tag = reader.nextTag();
+        if (!tag) {
+            fail(error, reader.error());
+            return {};
+        }
+        bool ok = true;
+        switch (tag->first) {
+        case 1:
+            ok = readRepeatedFloat(reader, tag->second, &result.params, error);
+            break;
+        case 2:
+            if (tag->second == 0) {
+                const auto value = reader.readVarint();
+                if (value) {
+                    result.fsrsItems = static_cast<uint32_t>(*value);
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = reader.skip(tag->second);
+            }
+            break;
+        case 3:
+            if (tag->second == 0) {
+                const auto value = reader.readVarint();
+                if (value) {
+                    result.healthCheckPassed = *value != 0;
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = reader.skip(tag->second);
+            }
+            break;
+        default:
+            ok = reader.skip(tag->second);
+            break;
+        }
+        if (!ok) {
+            if (error && error->isEmpty()) {
+                *error = reader.error();
+            }
+            return {};
+        }
+    }
+    return result;
+}
+
 QByteArray encodeSetCurrentDeck(qint64 deckId)
 {
     QByteArray out;

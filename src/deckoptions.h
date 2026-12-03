@@ -9,7 +9,9 @@
 
 class AnkiBackend;
 class QDoubleSpinBox;
+class QLabel;
 class QLineEdit;
+class QPushButton;
 
 /// One DeckConfig entry from deck_config get_deck_configs_for_update. The raw
 /// bytes are kept verbatim; editing rewrites only the Config sub-fields the
@@ -38,6 +40,8 @@ struct DeckConfigEntry
     int reviewOrder = 0;               // field 33
     int leechAction = 0;               // field 21
     uint32_t leechThreshold = 0;       // field 22
+    QString paramSearch;               // field 45, optimizer search override
+    QString ignoreRevlogsBeforeDate;   // field 46, "YYYY-MM-DD" or empty
     // Reviewer audio policy. Both are stored inverted in the proto, so the
     // proto3 defaults (false) mean autoplay on and replay-question on.
     bool disableAutoplay = false;
@@ -77,6 +81,9 @@ struct DeckConfigsForUpdateData
     QString deckName;
     bool fsrs = false;                     // collection-level FSRS switch
     bool newCardsIgnoreReviewLimit = false;
+    bool applyAllParentLimits = false;
+    bool fsrsHealthCheck = false;
+    QString cardStateCustomizer;
 
     const DeckConfigEntry *current() const
     {
@@ -108,9 +115,20 @@ QByteArray wrapDeckConfig(const QByteArray &originalDeckConfigRaw, const QByteAr
 /// preserving FSRS weights and every other sub-field byte-for-byte.
 QByteArray encodeEditedEasyDays(const QByteArray &originalConfigRaw, const QVector<float> &percentages);
 
+/// Rewrites only Config.fsrs_params_6 (field 6, packed float), preserving every
+/// other sub-field (including unknown `other` bytes) byte-for-byte.
+QByteArray encodeConfigWithFsrsParams(const QByteArray &originalConfigRaw,
+                                      const QVector<float> &params);
+
 // anki.deck_config.UpdateDeckConfigsRequest { int64 target_deck_id = 1;
-//   repeated DeckConfig configs = 2; } — mode NORMAL(0) is the elided default.
-QByteArray encodeUpdateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw);
+//   repeated DeckConfig configs = 2; string card_state_customizer = 6;
+//   bool new_cards_ignore_review_limit = 7; bool fsrs = 8;
+//   bool apply_all_parent_limits = 9; } — every field must round-trip, or a
+//   plain options save would silently disable FSRS / wipe the customizer.
+QByteArray encodeUpdateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw,
+                                   const QString &cardStateCustomizer,
+                                   bool newCardsIgnoreReviewLimit, bool fsrs,
+                                   bool applyAllParentLimits);
 
 } // namespace ankodec
 
@@ -125,10 +143,16 @@ public:
 
 private slots:
     void save();
+    void optimizeFsrs();
 
 private:
+    void reloadConfig();
+
     AnkiBackend *m_backend = nullptr;
     qint64 m_deckId = 0;
+    DeckConfigsForUpdateData m_data;
+    DeckConfigEntry m_config;
+    bool m_haveConfig = false;
     QByteArray m_originalRaw;
     QByteArray m_originalConfigRaw;
     QLineEdit *m_newPerDay = nullptr;
@@ -136,4 +160,6 @@ private:
     QLineEdit *m_learnSteps = nullptr;
     QLineEdit *m_relearnSteps = nullptr;
     QDoubleSpinBox *m_initialEase = nullptr;
+    QPushButton *m_optimizeButton = nullptr;
+    QLabel *m_fsrsStatus = nullptr;
 };

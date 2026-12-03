@@ -4,8 +4,12 @@
 #include "fsrssim.h"
 #include "proto_wire.h"
 
+#include <QApplication>
+#include <QDate>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -186,6 +190,17 @@ bool parseDeckConfig(const QByteArray &config, DeckConfigEntry *entry, QString *
                 return false;
             }
             entry->configRaw = *body;
+        } else if (field->second == 2 && (field->first == 45 || field->first == 46)) {
+            const auto text = configReader.readLengthDelimited();
+            if (!text) {
+                fail(error, configReader.error());
+                return false;
+            }
+            if (field->first == 45) {
+                entry->paramSearch = QString::fromUtf8(*text);
+            } else {
+                entry->ignoreRevlogsBeforeDate = QString::fromUtf8(*text);
+            }
         } else if (!configReader.skip(field->second)) {
             fail(error, configReader.error());
             return false;
@@ -403,6 +418,27 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                 return {};
             }
             data.fsrs = *value != 0;
+        } else if (tag->first == 9 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.applyAllParentLimits = *value != 0;
+        } else if (tag->first == 11 && tag->second == 0) {
+            const auto value = reader.readVarint();
+            if (!value) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.fsrsHealthCheck = *value != 0;
+        } else if (tag->first == 6 && tag->second == 2) {
+            const auto text = reader.readLengthDelimited();
+            if (!text) {
+                fail(error, reader.error());
+                return {};
+            }
+            data.cardStateCustomizer = QString::fromUtf8(*text);
         } else if (!reader.skip(tag->second)) {
             fail(error, reader.error());
             return {};
@@ -443,6 +479,17 @@ QByteArray encodeEditedEasyDays(const QByteArray &originalConfigRaw, const QVect
     return out;
 }
 
+QByteArray encodeConfigWithFsrsParams(const QByteArray &originalConfigRaw,
+                                      const QVector<float> &params)
+{
+    QByteArray out;
+    if (!copyFieldsExcept(originalConfigRaw, {6}, &out)) {
+        return {};
+    }
+    appendFloatList(out, 6, params);
+    return out;
+}
+
 QByteArray wrapDeckConfig(const QByteArray &originalDeckConfigRaw, const QByteArray &newConfigBody)
 {
     QByteArray out;
@@ -453,11 +500,18 @@ QByteArray wrapDeckConfig(const QByteArray &originalDeckConfigRaw, const QByteAr
     return out;
 }
 
-QByteArray encodeUpdateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw)
+QByteArray encodeUpdateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw,
+                                   const QString &cardStateCustomizer,
+                                   bool newCardsIgnoreReviewLimit, bool fsrs,
+                                   bool applyAllParentLimits)
 {
     QByteArray out;
     ankiwire::appendInt64(out, 1, deckId);
     ankiwire::appendMessage(out, 2, deckConfigRaw);
+    ankiwire::appendString(out, 6, cardStateCustomizer);
+    ankiwire::appendBool(out, 7, newCardsIgnoreReviewLimit);
+    ankiwire::appendBool(out, 8, fsrs);
+    ankiwire::appendBool(out, 9, applyAllParentLimits);
     return out;
 }
 
@@ -470,8 +524,8 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     setMinimumWidth(360);
 
     QString error;
-    const DeckConfigsForUpdateData data = m_backend->getDeckConfigsForUpdate(deckId, &error);
-    const DeckConfigEntry *config = data.current();
+    m_data = m_backend->getDeckConfigsForUpdate(deckId, &error);
+    const DeckConfigEntry *config = m_data.current();
 
     auto *layout = new QVBoxLayout(this);
     auto *form = new QFormLayout();
@@ -486,8 +540,11 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     m_initialEase->setDecimals(2);
 
     if (config) {
+        m_config = *config;
+        m_haveConfig = true;
         setWindowTitle(QStringLiteral("牌组选项 — %1（配置：%2）")
-                           .arg(data.deckName.isEmpty() ? QStringLiteral("?") : data.deckName,
+                           .arg(m_data.deckName.isEmpty() ? QStringLiteral("?")
+                                                          : m_data.deckName,
                                 config->name));
         m_originalRaw = config->raw;
         m_originalConfigRaw = config->configRaw;
@@ -508,10 +565,22 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     form->addRow(QStringLiteral("初始难易度"), m_initialEase);
     layout->addLayout(form);
 
+    // B58 · FSRS 优化器：读取当前预设的复习历史训练参数，成功后写回同一预设。
+    auto *fsrsRow = new QHBoxLayout();
+    m_optimizeButton = new QPushButton(QStringLiteral("优化 FSRS 参数"), this);
+    m_optimizeButton->setEnabled(m_haveConfig);
+    m_optimizeButton->setToolTip(QStringLiteral("用当前预设的复习历史训练 FSRS-6 参数并保存"));
+    m_fsrsStatus = new QLabel(this);
+    m_fsrsStatus->setWordWrap(true);
+    fsrsRow->addWidget(m_optimizeButton);
+    fsrsRow->addWidget(m_fsrsStatus, 1);
+    layout->addLayout(fsrsRow);
+    connect(m_optimizeButton, &QPushButton::clicked, this, &DeckOptionsDialog::optimizeFsrs);
+
     // B57 · FSRS 模拟器入口。模拟只读预设参数，不写回集合。
     auto *simulatorButton = new QPushButton(QStringLiteral("FSRS 学习量模拟器…"), this);
     simulatorButton->setEnabled(config != nullptr);
-    const QString deckName = data.deckName;
+    const QString deckName = m_data.deckName;
     connect(simulatorButton, &QPushButton::clicked, this, [this, deckName]() {
         FsrsSimulatorDialog dialog(m_backend, m_deckId, deckName, this);
         dialog.exec();
@@ -529,9 +598,150 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     connect(saveButton, &QPushButton::clicked, this, &DeckOptionsDialog::save);
     connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
 
+    if (m_haveConfig) {
+        int paramCount = m_config.fsrsParams6.size();
+        if (paramCount == 0) {
+            paramCount = m_config.fsrsParams5.size();
+        }
+        if (paramCount == 0) {
+            paramCount = m_config.fsrsParams4.size();
+        }
+        m_fsrsStatus->setText(
+            paramCount > 0
+                ? QStringLiteral("已保存 %1 个 FSRS 参数%2")
+                      .arg(paramCount)
+                      .arg(m_data.fsrs ? QString() : QStringLiteral(" · 集合未启用 FSRS"))
+                : QStringLiteral("尚未保存 FSRS 参数；优化后写入当前预设。"));
+    } else {
+        m_fsrsStatus->setText(QStringLiteral("无法读取预设，FSRS 功能不可用。"));
+    }
+
     if (!error.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("牌组选项"), error);
     }
+}
+
+void DeckOptionsDialog::reloadConfig()
+{
+    QString error;
+    m_data = m_backend->getDeckConfigsForUpdate(m_deckId, &error);
+    const DeckConfigEntry *config = m_data.current();
+    m_haveConfig = config != nullptr;
+    if (config) {
+        m_config = *config;
+        m_originalRaw = config->raw;
+        m_originalConfigRaw = config->configRaw;
+    }
+    if (m_optimizeButton) {
+        m_optimizeButton->setEnabled(m_haveConfig);
+    }
+    if (m_fsrsStatus) {
+        if (m_haveConfig) {
+            int paramCount = m_config.fsrsParams6.size();
+            if (paramCount == 0) {
+                paramCount = m_config.fsrsParams5.size();
+            }
+            if (paramCount == 0) {
+                paramCount = m_config.fsrsParams4.size();
+            }
+            m_fsrsStatus->setText(QStringLiteral("已保存 %1 个 FSRS 参数%2")
+                                      .arg(paramCount)
+                                      .arg(m_data.fsrs ? QString()
+                                                       : QStringLiteral(" · 集合未启用 FSRS")));
+        } else {
+            m_fsrsStatus->setText(QStringLiteral("无法读取预设，FSRS 功能不可用。"));
+        }
+    }
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("牌组选项"), error);
+    }
+}
+
+void DeckOptionsDialog::optimizeFsrs()
+{
+    if (!m_haveConfig) {
+        return;
+    }
+    qint64 ignoreMs = 0;
+    const QString date = m_config.ignoreRevlogsBeforeDate.trimmed();
+    if (!date.isEmpty()) {
+        const QDate parsed = QDate::fromString(date, QStringLiteral("yyyy-MM-dd"));
+        if (!parsed.isValid()) {
+            QMessageBox::warning(
+                this, QStringLiteral("FSRS 优化"),
+                QStringLiteral("FSRS 忽略日期无效：%1（请使用 YYYY-MM-DD）。").arg(date));
+            return;
+        }
+        // Anki stores the cutoff as UTC days since the epoch.
+        ignoreMs = parsed.startOfDay(Qt::UTC).toMSecsSinceEpoch();
+    }
+
+    FsrsParamsRequest request;
+    request.search = m_config.paramSearch.trimmed();
+    if (request.search.isEmpty()) {
+        QString preset = m_config.name;
+        preset.replace(QStringLiteral("\\"), QStringLiteral("\\\\"));
+        preset.replace(QStringLiteral("\""), QStringLiteral("\\\""));
+        request.search = QStringLiteral("preset:\"%1\" -is:suspended").arg(preset);
+    }
+    request.currentParams = m_config.fsrsParams6;
+    if (request.currentParams.isEmpty()) {
+        request.currentParams = m_config.fsrsParams5;
+    }
+    if (request.currentParams.isEmpty()) {
+        request.currentParams = m_config.fsrsParams4;
+    }
+    request.ignoreRevlogsBeforeMs = ignoreMs;
+    request.numOfRelearningSteps = static_cast<uint32_t>(m_config.relearnSteps.size());
+    request.healthCheck = m_data.fsrsHealthCheck;
+
+    m_optimizeButton->setEnabled(false);
+    m_optimizeButton->setText(QStringLiteral("优化中…"));
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QApplication::processEvents();
+    QString error;
+    const FsrsParamsResult result = m_backend->computeFsrsParams(request, &error);
+    QApplication::restoreOverrideCursor();
+    m_optimizeButton->setText(QStringLiteral("优化 FSRS 参数"));
+    m_optimizeButton->setEnabled(true);
+
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("FSRS 优化"),
+                             QStringLiteral("FSRS 优化失败：%1").arg(error));
+        return;
+    }
+    if (result.params.isEmpty()) {
+        QMessageBox::warning(
+            this, QStringLiteral("FSRS 优化"),
+            QStringLiteral("FSRS 优化没有返回参数；请确认集合中有足够的复习记录。"));
+        return;
+    }
+
+    const QByteArray newConfig =
+        ankodec::encodeConfigWithFsrsParams(m_originalConfigRaw, result.params);
+    const QByteArray wrapped = newConfig.isEmpty()
+        ? QByteArray()
+        : ankodec::wrapDeckConfig(m_originalRaw, newConfig);
+    if (wrapped.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("FSRS 优化"),
+                             QStringLiteral("重建调度预设失败（原配置无法解析）。"));
+        return;
+    }
+    if (!m_backend->updateDeckConfigs(m_deckId, wrapped, &error)) {
+        QMessageBox::warning(this, QStringLiteral("FSRS 优化"),
+                             error.isEmpty() ? QStringLiteral("保存失败") : error);
+        return;
+    }
+
+    reloadConfig();
+    QString detail = QStringLiteral("已用 %1 条复习记录训练并保存 %2 个 FSRS-6 参数。")
+                         .arg(result.fsrsItems)
+                         .arg(result.params.size());
+    if (m_data.fsrsHealthCheck) {
+        detail += result.healthCheckPassed ? QStringLiteral("\n健康检查通过。")
+                                           : QStringLiteral("\n健康检查未通过，参数仍已保存。");
+    }
+    QMessageBox::information(this, QStringLiteral("FSRS 优化"), detail);
 }
 
 void DeckOptionsDialog::save()

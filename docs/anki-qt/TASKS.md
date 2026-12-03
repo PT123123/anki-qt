@@ -34,6 +34,15 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 迁移 gpui 的 FSRS 参数优化器，并修复牌组选项保存会清空集合级开关的问题（B58）。
+  ① `scheduler` 13/30 `compute_fsrs_params`：请求（搜索、当前参数、忽略日期、重学步数、健康检查）
+  与响应（新参数、复习条数、optional 健康检查结果）编解码；`DeckOptionsDialog` 增加
+  「优化 FSRS 参数」按钮，成功后只改写 Config 字段 6 并写回当前预设。
+  ② `UpdateDeckConfigsRequest` 之前只带 `target_deck_id` 与 `configs`，proto3 会把缺省字段写成
+  false —— 普通保存牌组选项会关闭 FSRS 并清空自定义脚本。现在 `updateDeckConfigs` 先读取当前
+  集合开关（customizer / fsrs / new_cards_ignore / apply_all_parent_limits）再原样回写。
+  ③ `DeckConfigsForUpdate` 增加解析字段 6/9/11 与 Config 45/46（参数搜索、忽略日期）。
+  门：`fsrssim` 扩到 9 条（新增优化器请求/响应、参数重写保留其它字段、更新请求开关）。
 - **2026-12-03:** 迁移 gpui 的「FSRS 学习量模拟器」并补默认参数回退（B57）。
   ① `src/fsrssim.{h,cpp}`：两页对话框（每日复习模拟 / 目标保留率工作量），模式分段控件、
   七天简单日芯片（100% / 50% / 0% 循环）、天数与额外新卡输入、汇总卡片与 12 段聚合柱状图；
@@ -1487,6 +1496,21 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
+
+#### B58 · FSRS 参数优化器 + 集合级开关回写（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui `get_fsrs_params`。`DeckOptionsDialog` 的「优化 FSRS 参数」用当前预设的
+  搜索（或 `param_search` 覆盖）、忽略日期、重学步数训练 FSRS-6 权重；成功后只替换 Config
+  字段 6（packed float），其余字段与未知字节原样保留，再写回同一预设。健康检查由集合开关
+  `fsrs_health_check` 控制，结果在完成后提示。
+- 附带修复：`UpdateDeckConfigsRequest` 的 `card_state_customizer`(6)、
+  `new_cards_ignore_review_limit`(7)、`fsrs`(8)、`apply_all_parent_limits`(9) 无 proto 存在性，
+  之前未发送导致保存即写成 false（关闭 FSRS、清空自定义脚本）。`updateDeckConfigs` 现在先
+  读取当前值并原样回写，所有调用方（选项对话框、FSRS Helper）同时受益。
+- 独占文件：`src/fsrssim.*` 继续承载测试门；新增逻辑在 `src/deckoptions.*`
+- 共享文件（已登记）：`src/api.h` + `backend/src/api.rs`（13/30）、`src/sched_codec.*`、
+  `src/anki_backend.*`
+- 实测（2026-12-03）：`fsrssim` 9/9；全量 `just verify` 通过。
 
 #### B57 · FSRS 学习量模拟器（2026-12-03）
 - 状态：✅ 已完成并验证（2026-12-03）

@@ -251,6 +251,16 @@ FsrsWorkloadSimulation AnkiBackend::simulateFsrsWorkload(const FsrsSimulationReq
     return ankodec::decodeSimulateFsrsWorkload(reply, error);
 }
 
+FsrsParamsResult AnkiBackend::computeFsrsParams(const FsrsParamsRequest &request, QString *error)
+{
+    QByteArray reply;
+    if (!run(ankiapi::kServiceScheduler, ankiapi::kSchedulerComputeFsrsParams,
+             ankodec::encodeComputeFsrsParamsRequest(request), &reply, error)) {
+        return {};
+    }
+    return ankodec::decodeComputeFsrsParams(reply, error);
+}
+
 qint64 AnkiBackend::exportDeckApkg(const QString &outPath, qint64 deckId, QString *error)
 {
     const QByteArray request =
@@ -1062,7 +1072,16 @@ DeckConfigsForUpdateData AnkiBackend::getDeckConfigsForUpdate(qint64 deckId, QSt
 
 bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw, QString *error)
 {
-    const QByteArray request = ankodec::encodeUpdateDeckConfigs(deckId, deckConfigRaw);
+    // The request's collection-level switches have no proto presence: omitting
+    // them would write false, silently disabling FSRS and wiping the customizer.
+    // Re-read the current values so every caller preserves them.
+    const DeckConfigsForUpdateData current = getDeckConfigsForUpdate(deckId, error);
+    if (error && !error->isEmpty()) {
+        return false;
+    }
+    const QByteArray request = ankodec::encodeUpdateDeckConfigs(
+        deckId, deckConfigRaw, current.cardStateCustomizer, current.newCardsIgnoreReviewLimit,
+        current.fsrs, current.applyAllParentLimits);
     QByteArray ignored;
     return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate, request, &ignored, error);
 }

@@ -372,6 +372,26 @@ struct FsrsWorkloadSimulation
     QMap<uint32_t, uint32_t> reviewCount;  // 4
 };
 
+/// B58 · anki.scheduler.ComputeFsrsParamsRequest (13/30). Trains new FSRS-6
+/// weights from the preset's review history.
+struct FsrsParamsRequest
+{
+    QString search;                    // 1, preset:"…" -is:suspended
+    QVector<float> currentParams;      // 2
+    qint64 ignoreRevlogsBeforeMs = 0;  // 3
+    uint32_t numOfRelearningSteps = 0; // 4
+    bool healthCheck = false;          // 5
+};
+
+/// anki.scheduler.ComputeFsrsParamsResponse. `healthCheckPassed` is an
+/// optional bool: only an explicit false means the check failed.
+struct FsrsParamsResult
+{
+    QVector<float> params;      // 1
+    uint32_t fsrsItems = 0;     // 2
+    bool healthCheckPassed = true; // 3
+};
+
 namespace ankodec {
 
 QByteArray encodeEmpty();
@@ -393,6 +413,10 @@ CustomStudyDefaults decodeCustomStudyDefaults(const QByteArray &reply, QString *
 QByteArray encodeSimulateFsrsRequest(const FsrsSimulationRequest &request);
 FsrsReviewSimulation decodeSimulateFsrsReview(const QByteArray &reply, QString *error);
 FsrsWorkloadSimulation decodeSimulateFsrsWorkload(const QByteArray &reply, QString *error);
+
+// B58 · FSRS optimizer (scheduler 13/30).
+QByteArray encodeComputeFsrsParamsRequest(const FsrsParamsRequest &request);
+FsrsParamsResult decodeComputeFsrsParams(const QByteArray &reply, QString *error);
 
 
 // anki.decks.DeckId { int64 did = 1; }

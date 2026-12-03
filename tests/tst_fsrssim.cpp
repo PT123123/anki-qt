@@ -165,6 +165,10 @@ private slots:
     void encodesSimulationRequest();
     void decodesReviewReply();
     void decodesWorkloadReply();
+    void encodesComputeParamsRequest();
+    void decodesComputeParamsReply();
+    void rewritesOnlyFsrsParams();
+    void encodesDeckConfigUpdateFlags();
     void backendRunsBothSimulations();
     void dialogBuildsAndRenders();
 };
@@ -260,6 +264,85 @@ void TestFsrsSim::decodesWorkloadReply()
     QCOMPARE(simulation.cost.value(90), 7200.5f);
     QCOMPARE(simulation.memorized.value(90), 7200.5f);
     QCOMPARE(simulation.reviewCount.value(70), 5U);
+}
+
+void TestFsrsSim::encodesComputeParamsRequest()
+{
+    FsrsParamsRequest request;
+    request.search = QStringLiteral("preset:\"默认\" -is:suspended");
+    request.currentParams = {0.2f, 1.3f};
+    request.ignoreRevlogsBeforeMs = 1700000000000LL;
+    request.numOfRelearningSteps = 2;
+    request.healthCheck = true;
+
+    const QByteArray wire = ankodec::encodeComputeFsrsParamsRequest(request);
+    QCOMPARE(QString::fromUtf8(fieldBody(wire, 1, 2)), request.search);
+    QVERIFY(decodePackedFloats(fieldBody(wire, 2, 2)) == request.currentParams);
+    QCOMPARE(fieldBody(wire, 3, 0), QByteArray("1700000000000"));
+    QCOMPARE(fieldBody(wire, 4, 0), QByteArray("2"));
+    QCOMPARE(fieldBody(wire, 5, 0), QByteArray("1"));
+}
+
+void TestFsrsSim::decodesComputeParamsReply()
+{
+    QByteArray reply;
+    ankiwire::appendMessage(reply, 1, packedFloats({0.212f, 1.2931f, 2.3065f}));
+    ankiwire::appendInt64(reply, 2, 4321);
+    // optional bool: an explicit false keeps its presence on the wire.
+    ankiwire::appendTag(reply, 3, 0);
+    ankiwire::appendVarint(reply, 0);
+
+    QString error;
+    const FsrsParamsResult result = ankodec::decodeComputeFsrsParams(reply, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(result.params == QVector<float>({0.212f, 1.2931f, 2.3065f}));
+    QCOMPARE(result.fsrsItems, 4321U);
+    QCOMPARE(result.healthCheckPassed, false);
+}
+
+void TestFsrsSim::rewritesOnlyFsrsParams()
+{
+    QByteArray config;
+    ankiwire::appendInt64(config, 9, 20);
+    ankiwire::appendMessage(config, 2, packedFloats({10.0f, 1440.0f}));
+    ankiwire::appendMessage(config, 6, packedFloats({0.1f, 0.2f}));
+    ankiwire::appendFloat(config, 37, 0.9f);
+    ankiwire::appendString(config, 45, QStringLiteral("deck:日语"));
+    ankiwire::appendString(config, 46, QStringLiteral("2026-01-01"));
+
+    const QVector<float> params = {0.212f, 1.2931f, 2.3065f, 8.2956f};
+    const QByteArray rewritten = ankodec::encodeConfigWithFsrsParams(config, params);
+    QVERIFY(!rewritten.isEmpty());
+    QVERIFY(decodePackedFloats(fieldBody(rewritten, 6, 2)) == params);
+    // Everything else stays byte-identical.
+    QCOMPARE(fieldBody(rewritten, 9, 0), QByteArray("20"));
+    QVERIFY(decodePackedFloats(fieldBody(rewritten, 2, 2)) == QVector<float>({10.0f, 1440.0f}));
+    QCOMPARE(fieldFloat(rewritten, 37), 0.9f);
+    QCOMPARE(QString::fromUtf8(fieldBody(rewritten, 45, 2)), QStringLiteral("deck:日语"));
+    QCOMPARE(QString::fromUtf8(fieldBody(rewritten, 46, 2)), QStringLiteral("2026-01-01"));
+}
+
+void TestFsrsSim::encodesDeckConfigUpdateFlags()
+{
+    QByteArray config;
+    ankiwire::appendMessage(config, 2, packedFloats({1.0f}));
+
+    const QByteArray wire = ankodec::encodeUpdateDeckConfigs(
+        42, config, QStringLiteral("pycmd('x')"), true, true, true);
+    QCOMPARE(fieldBody(wire, 1, 0), QByteArray("42"));
+    QVERIFY(!fieldBody(wire, 2, 2).isEmpty());
+    QCOMPARE(QString::fromUtf8(fieldBody(wire, 6, 2)), QStringLiteral("pycmd('x')"));
+    QCOMPARE(fieldBody(wire, 7, 0), QByteArray("1"));
+    QCOMPARE(fieldBody(wire, 8, 0), QByteArray("1"));
+    QCOMPARE(fieldBody(wire, 9, 0), QByteArray("1"));
+
+    // Default flags must be omitted from the wire, not written as false.
+    const QByteArray plain =
+        ankodec::encodeUpdateDeckConfigs(42, config, QString(), false, false, false);
+    QVERIFY(fieldBody(plain, 6, 2).isEmpty());
+    QVERIFY(fieldBody(plain, 7, 0).isEmpty());
+    QVERIFY(fieldBody(plain, 8, 0).isEmpty());
+    QVERIFY(fieldBody(plain, 9, 0).isEmpty());
 }
 
 void TestFsrsSim::backendRunsBothSimulations()

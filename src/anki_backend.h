@@ -59,6 +59,9 @@ public:
     FsrsReviewSimulation simulateFsrsReview(const FsrsSimulationRequest &request, QString *error);
     FsrsWorkloadSimulation simulateFsrsWorkload(const FsrsSimulationRequest &request,
                                                 QString *error);
+    /// B58 · 用当前预设的复习历史训练 FSRS-6 参数（scheduler 13/30）。结果由调用方
+    /// 写回预设；没有足够复习记录时 params 为空。
+    FsrsParamsResult computeFsrsParams(const FsrsParamsRequest &request, QString *error);
     /// Exports one deck (with its children) as .apkg; returns the note count.
     qint64 exportDeckApkg(const QString &outPath, qint64 deckId, QString *error);
 
