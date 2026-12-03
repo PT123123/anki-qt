@@ -48,6 +48,11 @@ public:
     /// two-argument overload below re-reads and preserves them instead.
     bool updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw,
                            const DeckConfigSwitches &switches, QString *error);
+    /// B61 · 预设管理。复制会新建预设并应用到该牌组；重命名保留 id；删除会把
+    /// 引用它的牌组恢复为默认预设。
+    bool duplicateDeckConfig(qint64 deckId, const QString &name, QString *error);
+    bool renameDeckConfig(qint64 deckId, const QString &name, QString *error);
+    bool removeDeckConfig(qint64 deckId, QString *error);
     /// B59 · 新建筛选牌组（decks 19 → 20）。模板配置原样保留，只替换名称、
     /// 搜索条件与 reschedule；返回新牌组 id，失败为 -1。
     qint64 createFilteredDeck(const FilteredDeckUpdate &update, QString *error);

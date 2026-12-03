@@ -86,6 +86,8 @@ struct DeckConfigsForUpdateData
     bool applyAllParentLimits = false;
     bool fsrsHealthCheck = false;
     QString cardStateCustomizer;
+    /// Raw CurrentDeck.Limits body; echoed back so per-deck overrides survive.
+    QByteArray currentDeckLimitsRaw;
 
     const DeckConfigEntry *current() const
     {
@@ -107,6 +109,23 @@ struct DeckConfigSwitches
     bool newCardsIgnoreReviewLimit = false;
     bool fsrs = false;
     bool applyAllParentLimits = false;
+    bool fsrsHealthCheck = false;
+    QByteArray currentDeckLimitsRaw;
+};
+
+/// B61 · full UpdateDeckConfigsRequest payload. Preset rename/duplicate/remove
+/// reuse it with several configs or removed_config_ids.
+struct DeckConfigUpdateRequest
+{
+    QVector<QByteArray> configs;
+    QVector<qint64> removedConfigIds;
+    QByteArray currentDeckLimitsRaw;
+    QString cardStateCustomizer;
+    bool newCardsIgnoreReviewLimit = false;
+    bool fsrs = false;
+    bool applyAllParentLimits = false;
+    bool fsrsHealthCheck = false;
+    int mode = 0; // 0 NORMAL, 1 APPLY_TO_CHILDREN
 };
 
 namespace ankodec {
@@ -140,14 +159,17 @@ QByteArray encodeConfigWithFsrsEdits(const QByteArray &originalConfigRaw,
                                      uint32_t maximumReviewInterval, float desiredRetention);
 
 // anki.deck_config.UpdateDeckConfigsRequest { int64 target_deck_id = 1;
-//   repeated DeckConfig configs = 2; string card_state_customizer = 6;
+//   repeated DeckConfig configs = 2; repeated int64 removed_config_ids = 3;
+//   mode = 4; string card_state_customizer = 5; Limits limits = 6;
 //   bool new_cards_ignore_review_limit = 7; bool fsrs = 8;
-//   bool apply_all_parent_limits = 9; } — every field must round-trip, or a
-//   plain options save would silently disable FSRS / wipe the customizer.
-QByteArray encodeUpdateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw,
-                                   const QString &cardStateCustomizer,
-                                   bool newCardsIgnoreReviewLimit, bool fsrs,
-                                   bool applyAllParentLimits);
+//   bool apply_all_parent_limits = 9; bool fsrs_health_check = 11; } — every
+//   field must round-trip, or a plain options save would silently disable FSRS,
+//   wipe the customizer and drop per-deck limits.
+QByteArray encodeUpdateDeckConfigs(qint64 deckId, const DeckConfigUpdateRequest &request);
+
+/// Rewrites DeckConfig.id/name (fields 1/2), keeping mtime/usn/Config verbatim.
+/// id 0 is elided, which tells update_deck_configs to create a new preset.
+QByteArray encodeDeckConfigIdentity(const QByteArray &raw, qint64 id, const QString &name);
 
 } // namespace ankodec
 
@@ -163,9 +185,13 @@ public:
 private slots:
     void save();
     void optimizeFsrs();
+    void duplicatePreset();
+    void renamePreset();
+    void removePreset();
 
 private:
     void reloadConfig();
+    void updatePresetUi();
     void updateEasyDayChip(int index);
     void cycleEasyDay(int index);
 
@@ -189,4 +215,6 @@ private:
     QVector<float> m_easyDays;
     QPushButton *m_optimizeButton = nullptr;
     QLabel *m_fsrsStatus = nullptr;
+    QLabel *m_presetLabel = nullptr;
+    QPushButton *m_deletePreset = nullptr;
 };

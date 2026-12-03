@@ -1101,11 +1101,17 @@ DeckConfigsForUpdateData AnkiBackend::getDeckConfigsForUpdate(qint64 deckId, QSt
 bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw,
                                     const DeckConfigSwitches &switches, QString *error)
 {
-    const QByteArray request = ankodec::encodeUpdateDeckConfigs(
-        deckId, deckConfigRaw, switches.cardStateCustomizer,
-        switches.newCardsIgnoreReviewLimit, switches.fsrs, switches.applyAllParentLimits);
+    DeckConfigUpdateRequest request;
+    request.configs.push_back(deckConfigRaw);
+    request.currentDeckLimitsRaw = switches.currentDeckLimitsRaw;
+    request.cardStateCustomizer = switches.cardStateCustomizer;
+    request.newCardsIgnoreReviewLimit = switches.newCardsIgnoreReviewLimit;
+    request.fsrs = switches.fsrs;
+    request.applyAllParentLimits = switches.applyAllParentLimits;
+    request.fsrsHealthCheck = switches.fsrsHealthCheck;
     QByteArray ignored;
-    return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate, request, &ignored, error);
+    return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate,
+               ankodec::encodeUpdateDeckConfigs(deckId, request), &ignored, error);
 }
 
 bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw, QString *error)
@@ -1122,7 +1128,138 @@ bool AnkiBackend::updateDeckConfigs(qint64 deckId, const QByteArray &deckConfigR
     switches.newCardsIgnoreReviewLimit = current.newCardsIgnoreReviewLimit;
     switches.fsrs = current.fsrs;
     switches.applyAllParentLimits = current.applyAllParentLimits;
+    switches.fsrsHealthCheck = current.fsrsHealthCheck;
+    switches.currentDeckLimitsRaw = current.currentDeckLimitsRaw;
     return updateDeckConfigs(deckId, deckConfigRaw, switches, error);
+}
+
+namespace {
+
+/// Fills the collection-level half of an UpdateDeckConfigsRequest from the
+/// current state, so preset operations never reset unrelated switches.
+DeckConfigUpdateRequest presetRequestBase(const DeckConfigsForUpdateData &current)
+{
+    DeckConfigUpdateRequest request;
+    request.currentDeckLimitsRaw = current.currentDeckLimitsRaw;
+    request.cardStateCustomizer = current.cardStateCustomizer;
+    request.newCardsIgnoreReviewLimit = current.newCardsIgnoreReviewLimit;
+    request.fsrs = current.fsrs;
+    request.applyAllParentLimits = current.applyAllParentLimits;
+    request.fsrsHealthCheck = current.fsrsHealthCheck;
+    return request;
+}
+
+} // namespace
+
+bool AnkiBackend::duplicateDeckConfig(qint64 deckId, const QString &name, QString *error)
+{
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("请输入新预设名称");
+        }
+        return false;
+    }
+    const DeckConfigsForUpdateData current = getDeckConfigsForUpdate(deckId, error);
+    if (error && !error->isEmpty()) {
+        return false;
+    }
+    const DeckConfigEntry *config = current.current();
+    if (!config) {
+        if (error) {
+            *error = QStringLiteral("找不到当前调度预设");
+        }
+        return false;
+    }
+    const QByteArray frame = ankodec::encodeDeckConfigIdentity(config->raw, 0, trimmed);
+    if (frame.isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("无法读取当前预设");
+        }
+        return false;
+    }
+    DeckConfigUpdateRequest request = presetRequestBase(current);
+    request.configs.push_back(frame);
+    QByteArray ignored;
+    return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate,
+               ankodec::encodeUpdateDeckConfigs(deckId, request), &ignored, error);
+}
+
+bool AnkiBackend::renameDeckConfig(qint64 deckId, const QString &name, QString *error)
+{
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("预设名称不能为空");
+        }
+        return false;
+    }
+    const DeckConfigsForUpdateData current = getDeckConfigsForUpdate(deckId, error);
+    if (error && !error->isEmpty()) {
+        return false;
+    }
+    const DeckConfigEntry *config = current.current();
+    if (!config) {
+        if (error) {
+            *error = QStringLiteral("找不到当前调度预设");
+        }
+        return false;
+    }
+    const QByteArray frame = ankodec::encodeDeckConfigIdentity(config->raw, config->id, trimmed);
+    if (frame.isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("无法读取当前预设");
+        }
+        return false;
+    }
+    DeckConfigUpdateRequest request = presetRequestBase(current);
+    request.configs.push_back(frame);
+    QByteArray ignored;
+    return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate,
+               ankodec::encodeUpdateDeckConfigs(deckId, request), &ignored, error);
+}
+
+bool AnkiBackend::removeDeckConfig(qint64 deckId, QString *error)
+{
+    const DeckConfigsForUpdateData current = getDeckConfigsForUpdate(deckId, error);
+    if (error && !error->isEmpty()) {
+        return false;
+    }
+    const DeckConfigEntry *config = current.current();
+    if (!config) {
+        if (error) {
+            *error = QStringLiteral("找不到当前调度预设");
+        }
+        return false;
+    }
+    if (config->id == 1) {
+        if (error) {
+            *error = QStringLiteral("不能删除默认预设");
+        }
+        return false;
+    }
+    QByteArray defaultRaw;
+    for (const DeckConfigEntry &entry : current.configs) {
+        if (entry.id == 1) {
+            defaultRaw = entry.raw;
+            break;
+        }
+    }
+    if (defaultRaw.isEmpty() && current.defaults.id == 1) {
+        defaultRaw = current.defaults.raw;
+    }
+    if (defaultRaw.isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("找不到默认调度预设");
+        }
+        return false;
+    }
+    DeckConfigUpdateRequest request = presetRequestBase(current);
+    request.configs.push_back(defaultRaw);
+    request.removedConfigIds.push_back(config->id);
+    QByteArray ignored;
+    return run(ankiapi::kServiceDeckConfig, ankiapi::kDeckConfigUpdate,
+               ankodec::encodeUpdateDeckConfigs(deckId, request), &ignored, error);
 }
 
 QVector<NotetypeName> AnkiBackend::notetypeNames(QString *error)

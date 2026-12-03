@@ -173,6 +173,8 @@ private slots:
     void rewritesOnlyFsrsParams();
     void rewritesFsrsEdits();
     void encodesDeckConfigUpdateFlags();
+    void rewritesPresetIdentity();
+    void backendManagesPresets();
     void backendRunsBothSimulations();
     void dialogBuildsAndRenders();
     void dialogSavesFsrsEdits();
@@ -354,23 +356,110 @@ void TestFsrsSim::encodesDeckConfigUpdateFlags()
 {
     QByteArray config;
     ankiwire::appendMessage(config, 2, packedFloats({1.0f}));
+    QByteArray limits;
+    ankiwire::appendInt64(limits, 2, 5);
 
-    const QByteArray wire = ankodec::encodeUpdateDeckConfigs(
-        42, config, QStringLiteral("pycmd('x')"), true, true, true);
+    DeckConfigUpdateRequest request;
+    request.configs = {config};
+    request.currentDeckLimitsRaw = limits;
+    request.cardStateCustomizer = QStringLiteral("pycmd('x')");
+    request.newCardsIgnoreReviewLimit = true;
+    request.fsrs = true;
+    request.applyAllParentLimits = true;
+    request.fsrsHealthCheck = true;
+    request.mode = 1;
+
+    const QByteArray wire = ankodec::encodeUpdateDeckConfigs(42, request);
     QCOMPARE(fieldBody(wire, 1, 0), QByteArray("42"));
     QVERIFY(!fieldBody(wire, 2, 2).isEmpty());
-    QCOMPARE(QString::fromUtf8(fieldBody(wire, 6, 2)), QStringLiteral("pycmd('x')"));
+    QCOMPARE(fieldBody(wire, 4, 0), QByteArray("1"));
+    QCOMPARE(QString::fromUtf8(fieldBody(wire, 5, 2)), QStringLiteral("pycmd('x')"));
+    QCOMPARE(fieldBody(wire, 6, 2), limits);
     QCOMPARE(fieldBody(wire, 7, 0), QByteArray("1"));
     QCOMPARE(fieldBody(wire, 8, 0), QByteArray("1"));
     QCOMPARE(fieldBody(wire, 9, 0), QByteArray("1"));
+    QCOMPARE(fieldBody(wire, 11, 0), QByteArray("1"));
 
-    // Default flags must be omitted from the wire, not written as false.
-    const QByteArray plain =
-        ankodec::encodeUpdateDeckConfigs(42, config, QString(), false, false, false);
-    QVERIFY(fieldBody(plain, 6, 2).isEmpty());
-    QVERIFY(fieldBody(plain, 7, 0).isEmpty());
-    QVERIFY(fieldBody(plain, 8, 0).isEmpty());
-    QVERIFY(fieldBody(plain, 9, 0).isEmpty());
+    // Defaults are omitted from the wire, not written as false.
+    DeckConfigUpdateRequest plain;
+    plain.configs = {config};
+    const QByteArray bare = ankodec::encodeUpdateDeckConfigs(42, plain);
+    QVERIFY(fieldBody(bare, 4, 0).isEmpty());
+    QVERIFY(fieldBody(bare, 5, 2).isEmpty());
+    QVERIFY(fieldBody(bare, 6, 2).isEmpty());
+    QVERIFY(fieldBody(bare, 7, 0).isEmpty());
+    QVERIFY(fieldBody(bare, 8, 0).isEmpty());
+    QVERIFY(fieldBody(bare, 9, 0).isEmpty());
+    QVERIFY(fieldBody(bare, 11, 0).isEmpty());
+}
+
+void TestFsrsSim::rewritesPresetIdentity()
+{
+    QByteArray frame;
+    ankiwire::appendInt64(frame, 1, 3);
+    ankiwire::appendString(frame, 2, QStringLiteral("旧预设"));
+    ankiwire::appendInt64(frame, 3, 12345);
+    ankiwire::appendInt64(frame, 4, 7);
+    QByteArray configBody;
+    ankiwire::appendInt64(configBody, 9, 20);
+    ankiwire::appendMessage(frame, 5, configBody);
+
+    const QByteArray clone =
+        ankodec::encodeDeckConfigIdentity(frame, 0, QStringLiteral("新预设"));
+    QVERIFY(fieldBody(clone, 1, 0).isEmpty()); // id 0 → new preset
+    QCOMPARE(QString::fromUtf8(fieldBody(clone, 2, 2)), QStringLiteral("新预设"));
+    QCOMPARE(fieldBody(clone, 3, 0), QByteArray("12345"));
+    QCOMPARE(fieldBody(clone, 4, 0), QByteArray("7"));
+    QCOMPARE(fieldBody(clone, 5, 2), configBody);
+
+    const QByteArray renamed =
+        ankodec::encodeDeckConfigIdentity(frame, 3, QStringLiteral("改名"));
+    QCOMPARE(fieldBody(renamed, 1, 0), QByteArray("3"));
+    QCOMPARE(QString::fromUtf8(fieldBody(renamed, 2, 2)), QStringLiteral("改名"));
+}
+
+void TestFsrsSim::backendManagesPresets()
+{
+    const QString dll = dllPath();
+    QVERIFY2(QFileInfo::exists(dll), "backend dll not built");
+
+    AnkiBackend backend;
+    QString error;
+    QVERIFY2(backend.load(dll, &error), qPrintable(error));
+    const QString dir = freshDir(QStringLiteral("presets"));
+    QVERIFY2(backend.start(dir + QStringLiteral("/collection.anki2"),
+                           dir + QStringLiteral("/media"), dir + QStringLiteral("/media.db"),
+                           &error),
+             qPrintable(error));
+    const qint64 deckId = backend.addDeck(QStringLiteral("B61 预设"), &error);
+    QVERIFY2(deckId > 0, qPrintable(error));
+
+    QVERIFY2(backend.duplicateDeckConfig(deckId, QStringLiteral("B61 副本"), &error),
+             qPrintable(error));
+    DeckConfigsForUpdateData data = backend.getDeckConfigsForUpdate(deckId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(data.current() != nullptr);
+    QCOMPARE(data.current()->name, QStringLiteral("B61 副本"));
+    const qint64 copiedId = data.current()->id;
+    QVERIFY(copiedId != 1);
+
+    QVERIFY2(backend.renameDeckConfig(deckId, QStringLiteral("B61 改名"), &error),
+             qPrintable(error));
+    data = backend.getDeckConfigsForUpdate(deckId, &error);
+    QCOMPARE(data.current()->name, QStringLiteral("B61 改名"));
+    QCOMPARE(data.current()->id, copiedId);
+
+    // Removing the shared preset falls the deck back to the default one.
+    QVERIFY2(backend.removeDeckConfig(deckId, &error), qPrintable(error));
+    data = backend.getDeckConfigsForUpdate(deckId, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(data.current()->id, qint64(1));
+    // The default preset itself is protected.
+    error.clear();
+    QVERIFY(!backend.removeDeckConfig(deckId, &error));
+    QVERIFY(!error.isEmpty());
+
+    backend.shutdown();
 }
 
 void TestFsrsSim::backendRunsBothSimulations()

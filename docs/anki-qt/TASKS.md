@@ -34,6 +34,13 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 迁移牌组选项的预设管理并修正更新请求字段号（B61）。「复制预设 / 重命名 /
+  删除预设」走 `decks` 19/20 同族的 `deck_config` 更新请求：复制会新建预设并应用到当前牌组，
+  重命名保留 id，删除后引用它的牌组恢复默认预设（默认预设不可删）。同时修正
+  `card_state_customizer` 应为字段 5（此前误写 6，会把字符串塞进 `limits`），并把
+  `DeckConfigsForUpdate.CurrentDeck.Limits` 原样回写到请求字段 6，避免保存时清掉单牌组上限；
+  请求还会回写 `fsrs_health_check`(11)。门：`fsrssim` 扩到 13 条（更新请求字段、预设身份重写、
+  真 dll 复制/重命名/删除回读）。
 - **2026-12-03:** 补全牌组选项的 FSRS 区块（B60）。启用 FSRS、目标保留率 0.70–0.97、最大间隔、
   七天简单日负荷、新卡不受复习上限限制都可编辑并写回；`updateDeckConfigs` 新增带显式集合开关的
   重载，选项保存发送用户选择，其余调用方继续沿用自动保留。门：`fsrssim` 扩到 11 条（新增 FSRS
@@ -1506,6 +1513,21 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
 
+#### B61 · 预设管理 + 更新请求字段修正（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 gpui 选项页的「复制 / 重命名 / 删除预设」。复制把当前 DeckConfig 的 id 归零并
+  改名，交给 `update_deck_configs` 创建并应用到当前牌组；重命名保留 id；删除发送
+  `configs=[默认预设]` + `removed_config_ids=[当前 id]`，引用该预设的牌组自动回落默认预设。
+  默认预设（id=1）禁止删除。
+- 字段修正：`UpdateDeckConfigsRequest` 的 `card_state_customizer` 是字段 **5**（此前写成 6，
+  会覆盖 `limits` 消息）；`CurrentDeck.Limits` 现在原样回写到字段 6；`fsrs_health_check`
+  回写字段 11。三处一起保证保存选项不再丢单牌组上限/自定义脚本/健康检查开关。
+- 独占文件：`src/deckoptions.*`（预设行与槽）、`tests/tst_fsrssim.cpp`（门）
+- 共享文件（已登记）：`src/anki_backend.{h,cpp}`（`duplicateDeckConfig` /
+  `renameDeckConfig` / `removeDeckConfig`）、`src/deckoptions.h`（`DeckConfigUpdateRequest`、
+  `encodeDeckConfigIdentity`）
+- 实测（2026-12-03）：`fsrssim` 13/13；全量 `just verify` 通过。
+
 #### B60 · 牌组选项 FSRS 区块（2026-12-03）
 - 状态：✅ 已完成并验证（2026-12-03）
 - 设计：对齐 Anki 桌面版选项页的 FSRS 部分。启用开关、目标保留率（0.70–0.97，步进 0.01）、
@@ -1539,10 +1561,11 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   搜索（或 `param_search` 覆盖）、忽略日期、重学步数训练 FSRS-6 权重；成功后只替换 Config
   字段 6（packed float），其余字段与未知字节原样保留，再写回同一预设。健康检查由集合开关
   `fsrs_health_check` 控制，结果在完成后提示。
-- 附带修复：`UpdateDeckConfigsRequest` 的 `card_state_customizer`(6)、
-  `new_cards_ignore_review_limit`(7)、`fsrs`(8)、`apply_all_parent_limits`(9) 无 proto 存在性，
+- 附带修复：`UpdateDeckConfigsRequest` 的 `card_state_customizer`、`new_cards_ignore_review_limit`(7)、
+  `fsrs`(8)、`apply_all_parent_limits`(9) 无 proto 存在性，
   之前未发送导致保存即写成 false（关闭 FSRS、清空自定义脚本）。`updateDeckConfigs` 现在先
-  读取当前值并原样回写，所有调用方（选项对话框、FSRS Helper）同时受益。
+  读取当前值并原样回写，所有调用方（选项对话框、FSRS Helper）同时受益。（B61 又修正为
+  customizer=5 并补回 limits=6。）
 - 独占文件：`src/fsrssim.*` 继续承载测试门；新增逻辑在 `src/deckoptions.*`
 - 共享文件（已登记）：`src/api.h` + `backend/src/api.rs`（13/30）、`src/sched_codec.*`、
   `src/anki_backend.*`

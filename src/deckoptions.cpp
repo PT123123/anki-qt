@@ -13,6 +13,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -344,6 +345,14 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                         return {};
                     }
                     data.currentConfigId = static_cast<qint64>(*id);
+                } else if (field->first == 4 && field->second == 2) {
+                    // CurrentDeck.Limits: keep the raw body and echo it back.
+                    const auto limits = deckReader.readLengthDelimited();
+                    if (!limits) {
+                        fail(error, deckReader.error());
+                        return {};
+                    }
+                    data.currentDeckLimitsRaw = *limits;
                 } else if (!deckReader.skip(field->second)) {
                     fail(error, deckReader.error());
                     return {};
@@ -462,18 +471,36 @@ QByteArray wrapDeckConfig(const QByteArray &originalDeckConfigRaw, const QByteAr
     return out;
 }
 
-QByteArray encodeUpdateDeckConfigs(qint64 deckId, const QByteArray &deckConfigRaw,
-                                   const QString &cardStateCustomizer,
-                                   bool newCardsIgnoreReviewLimit, bool fsrs,
-                                   bool applyAllParentLimits)
+QByteArray encodeUpdateDeckConfigs(qint64 deckId, const DeckConfigUpdateRequest &request)
 {
     QByteArray out;
     ankiwire::appendInt64(out, 1, deckId);
-    ankiwire::appendMessage(out, 2, deckConfigRaw);
-    ankiwire::appendString(out, 6, cardStateCustomizer);
-    ankiwire::appendBool(out, 7, newCardsIgnoreReviewLimit);
-    ankiwire::appendBool(out, 8, fsrs);
-    ankiwire::appendBool(out, 9, applyAllParentLimits);
+    for (const QByteArray &config : request.configs) {
+        ankiwire::appendMessage(out, 2, config);
+    }
+    for (const qint64 removed : request.removedConfigIds) {
+        ankiwire::appendInt64(out, 3, removed);
+    }
+    ankiwire::appendInt64(out, 4, request.mode);
+    ankiwire::appendString(out, 5, request.cardStateCustomizer);
+    if (!request.currentDeckLimitsRaw.isEmpty()) {
+        ankiwire::appendMessage(out, 6, request.currentDeckLimitsRaw);
+    }
+    ankiwire::appendBool(out, 7, request.newCardsIgnoreReviewLimit);
+    ankiwire::appendBool(out, 8, request.fsrs);
+    ankiwire::appendBool(out, 9, request.applyAllParentLimits);
+    ankiwire::appendBool(out, 11, request.fsrsHealthCheck);
+    return out;
+}
+
+QByteArray encodeDeckConfigIdentity(const QByteArray &raw, qint64 id, const QString &name)
+{
+    QByteArray out;
+    if (!copyFieldsExcept(raw, {1, 2}, &out)) {
+        return {};
+    }
+    ankiwire::appendInt64(out, 1, id);
+    ankiwire::appendString(out, 2, name);
     return out;
 }
 
@@ -519,6 +546,21 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
         setWindowTitle(QStringLiteral("牌组选项 — 读取失败"));
         m_initialEase->setValue(2.5);
     }
+
+    // B61 · 预设管理：复制/重命名/删除。删除后牌组恢复默认预设，因此直接关闭对话框。
+    auto *presetRow = new QHBoxLayout();
+    m_presetLabel = new QLabel(this);
+    auto *duplicateButton = new QPushButton(QStringLiteral("复制预设…"), this);
+    auto *renameButton = new QPushButton(QStringLiteral("重命名…"), this);
+    m_deletePreset = new QPushButton(QStringLiteral("删除预设"), this);
+    presetRow->addWidget(m_presetLabel, 1);
+    presetRow->addWidget(duplicateButton);
+    presetRow->addWidget(renameButton);
+    presetRow->addWidget(m_deletePreset);
+    layout->addLayout(presetRow);
+    connect(duplicateButton, &QPushButton::clicked, this, &DeckOptionsDialog::duplicatePreset);
+    connect(renameButton, &QPushButton::clicked, this, &DeckOptionsDialog::renamePreset);
+    connect(m_deletePreset, &QPushButton::clicked, this, &DeckOptionsDialog::removePreset);
 
     form->addRow(QStringLiteral("新卡/日"), m_newPerDay);
     form->addRow(QStringLiteral("复习/日"), m_reviewsPerDay);
@@ -621,13 +663,15 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     });
     layout->addWidget(simulatorButton);
 
-    auto *buttons = new QVBoxLayout();
+    auto *buttons = new QHBoxLayout();
     auto *saveButton = new QPushButton(QStringLiteral("保存"), this);
     saveButton->setObjectName(QStringLiteral("save"));
     auto *cancelButton = new QPushButton(QStringLiteral("取消"), this);
     saveButton->setEnabled(config != nullptr);
-    buttons->addWidget(saveButton);
+    saveButton->setDefault(true);
+    buttons->addStretch(1);
     buttons->addWidget(cancelButton);
+    buttons->addWidget(saveButton);
     layout->addLayout(buttons);
 
     connect(saveButton, &QPushButton::clicked, this, &DeckOptionsDialog::save);
@@ -650,6 +694,7 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     } else {
         m_fsrsStatus->setText(QStringLiteral("无法读取预设，FSRS 功能不可用。"));
     }
+    updatePresetUi();
 
     if (!error.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("牌组选项"), error);
@@ -687,9 +732,96 @@ void DeckOptionsDialog::reloadConfig()
             m_fsrsStatus->setText(QStringLiteral("无法读取预设，FSRS 功能不可用。"));
         }
     }
+    updatePresetUi();
     if (!error.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("牌组选项"), error);
     }
+}
+
+void DeckOptionsDialog::updatePresetUi()
+{
+    if (!m_presetLabel) {
+        return;
+    }
+    if (!m_haveConfig) {
+        m_presetLabel->setText(QStringLiteral("当前预设：—"));
+        if (m_deletePreset) {
+            m_deletePreset->setEnabled(false);
+        }
+        return;
+    }
+    m_presetLabel->setText(QStringLiteral("当前预设：%1").arg(m_config.name));
+    m_deletePreset->setEnabled(m_config.id != 1);
+    setWindowTitle(QStringLiteral("牌组选项 — %1（配置：%2）")
+                       .arg(m_data.deckName.isEmpty() ? QStringLiteral("?") : m_data.deckName,
+                            m_config.name));
+}
+
+void DeckOptionsDialog::duplicatePreset()
+{
+    if (!m_haveConfig) {
+        return;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+                             this, QStringLiteral("复制调度预设"),
+                             QStringLiteral("新预设名称："), QLineEdit::Normal,
+                             m_config.name + QStringLiteral(" 副本"), &ok)
+                             .trimmed();
+    if (!ok || name.isEmpty()) {
+        return;
+    }
+    QString error;
+    if (!m_backend->duplicateDeckConfig(m_deckId, name, &error)) {
+        QMessageBox::warning(this, QStringLiteral("复制预设"),
+                             error.isEmpty() ? QStringLiteral("复制失败") : error);
+        return;
+    }
+    reloadConfig();
+    QMessageBox::information(this, QStringLiteral("复制预设"),
+                             QStringLiteral("已复制并应用新预设。"));
+}
+
+void DeckOptionsDialog::renamePreset()
+{
+    if (!m_haveConfig) {
+        return;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+                             this, QStringLiteral("重命名调度预设"),
+                             QStringLiteral("新的预设名称："), QLineEdit::Normal, m_config.name, &ok)
+                             .trimmed();
+    if (!ok || name.isEmpty() || name == m_config.name) {
+        return;
+    }
+    QString error;
+    if (!m_backend->renameDeckConfig(m_deckId, name, &error)) {
+        QMessageBox::warning(this, QStringLiteral("重命名预设"),
+                             error.isEmpty() ? QStringLiteral("重命名失败") : error);
+        return;
+    }
+    reloadConfig();
+}
+
+void DeckOptionsDialog::removePreset()
+{
+    if (!m_haveConfig || m_config.id == 1) {
+        return;
+    }
+    if (QMessageBox::question(
+            this, QStringLiteral("删除预设"),
+            QStringLiteral("删除后使用该预设的牌组将改用默认预设。确定删除吗？"))
+        != QMessageBox::Yes) {
+        return;
+    }
+    QString error;
+    if (!m_backend->removeDeckConfig(m_deckId, &error)) {
+        QMessageBox::warning(this, QStringLiteral("删除预设"),
+                             error.isEmpty() ? QStringLiteral("删除失败") : error);
+        return;
+    }
+    accept();
 }
 
 void DeckOptionsDialog::optimizeFsrs()
@@ -862,6 +994,8 @@ void DeckOptionsDialog::save()
     switches.newCardsIgnoreReviewLimit = m_newCardsIgnoreReviewLimit->isChecked();
     switches.fsrs = m_fsrsEnabled->isChecked();
     switches.applyAllParentLimits = m_data.applyAllParentLimits;
+    switches.fsrsHealthCheck = m_data.fsrsHealthCheck;
+    switches.currentDeckLimitsRaw = m_data.currentDeckLimitsRaw;
 
     QString error;
     if (!m_backend->updateDeckConfigs(m_deckId, wrapped, switches, &error)) {
