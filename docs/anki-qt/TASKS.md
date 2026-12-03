@@ -34,6 +34,14 @@
 
 ## 二、进度记录（倒序，最新在上）
 
+- **2026-12-03:** 迁移牌组选项的单牌组上限覆盖（B62）。`deck_config` 的
+  `DeckConfigsForUpdate.CurrentDeck.Limits` 之前只原样回写，现在解析 review(1)、new(2)、
+  desired_retention(7) 三个 optional 字段并显示在「当前牌组覆盖」三行输入里，留空即继承预设；
+  保存时用 `encodeConfigLimits` 重写这三项，`review_today`/`new_today` 及其 active 标志
+  （3–6）逐字节保留。键入校验：上限 0–100000，保留率 0.70–0.97；显式 0 与缺失不同
+  （proto3 optional），不会被当成「继承」。门：`fsrssim` 扩到 15 条（Limits 编解码、
+  对话框保存回读）。
+
 - **2026-12-03:** 迁移牌组选项的预设管理并修正更新请求字段号（B61）。「复制预设 / 重命名 /
   删除预设」走 `decks` 19/20 同族的 `deck_config` 更新请求：复制会新建预设并应用到当前牌组，
   重命名保留 id，删除后引用它的牌组恢复默认预设（默认预设不可删）。同时修正
@@ -1512,6 +1520,18 @@ Rust 布局核，2026-11-05 Codex）/ **`check-lansync`（B8 第一刀：LAN syn
   挖空提取）；`window_e2e` 三条新槽（输入 Back → Enter → `.typeGood`，Ctrl+5 写回 flags=5、
   Ctrl+0 清零；挖空 `[...]` 点按显示文本；仅含 c2 的填空卡按 `ord+1` 取期望值后输入成功）；
   `api_index` 通过。
+
+#### B62 · 单牌组上限覆盖（2026-12-03）
+- 状态：✅ 已完成并验证（2026-12-03）
+- 设计：对齐 Anki 桌面版选项页的「本牌组覆盖」。`CurrentDeck.Limits` 的 review(1)、new(2)、
+  desired_retention(7) 是 proto3 optional：显示为三行输入框，留空表示继承预设，显式 0 表示
+  当天不再出卡/禁止保留率覆盖。保存时 `encodeConfigLimits` 只重写这三项，
+  `review_today`(3)/`new_today`(4)/`review_today_active`(5)/`new_today_active`(6) 与未知字段
+  原样保留，再作为 `UpdateDeckConfigsRequest.limits`(6) 发送。
+- 校验：上限 0–100000 的非负整数，保留率 0.70–0.97；非法输入弹窗且不提交。
+- 独占文件：`src/deckoptions.*`（Limits 解析/编码、对话框覆盖行、保存校验）、
+  `tests/tst_fsrssim.cpp`（门）
+- 实测（2026-12-03）：`fsrssim` 15/15；全量 `just verify` 通过。
 
 #### B61 · 预设管理 + 更新请求字段修正（2026-12-03）
 - 状态：✅ 已完成并验证（2026-12-03）

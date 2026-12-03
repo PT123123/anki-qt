@@ -174,6 +174,8 @@ private slots:
     void rewritesFsrsEdits();
     void encodesDeckConfigUpdateFlags();
     void rewritesPresetIdentity();
+    void encodesLimitOverrides();
+    void decodesLimitOverrides();
     void backendManagesPresets();
     void backendRunsBothSimulations();
     void dialogBuildsAndRenders();
@@ -418,6 +420,62 @@ void TestFsrsSim::rewritesPresetIdentity()
     QCOMPARE(QString::fromUtf8(fieldBody(renamed, 2, 2)), QStringLiteral("改名"));
 }
 
+void TestFsrsSim::encodesLimitOverrides()
+{
+    QByteArray limits;
+    ankiwire::appendInt64(limits, 3, 9); // review_today
+    ankiwire::appendInt64(limits, 5, 1); // review_today_active
+
+    DeckLimitOverrides overrides;
+    overrides.hasNewLimit = true;
+    overrides.newLimit = 5;
+    overrides.hasReviewLimit = true;
+    overrides.reviewLimit = 0; // explicit zero is not "inherit"
+    overrides.hasRetentionOverride = true;
+    overrides.retentionOverride = 0.85f;
+
+    const QByteArray rewritten = ankodec::encodeConfigLimits(limits, overrides);
+    QVERIFY(!rewritten.isEmpty());
+    QCOMPARE(fieldBody(rewritten, 1, 0), QByteArray("0"));
+    QCOMPARE(fieldBody(rewritten, 2, 0), QByteArray("5"));
+    QCOMPARE(fieldFloat(rewritten, 7), 0.85f);
+    QCOMPARE(fieldBody(rewritten, 3, 0), QByteArray("9"));
+    QCOMPARE(fieldBody(rewritten, 5, 0), QByteArray("1"));
+
+    // Clearing every override leaves only the preserved fields.
+    const QByteArray cleared = ankodec::encodeConfigLimits(limits, DeckLimitOverrides());
+    QVERIFY(fieldBody(cleared, 1, 0).isEmpty());
+    QVERIFY(fieldBody(cleared, 2, 0).isEmpty());
+    QVERIFY(fieldBody(cleared, 7, 5).isEmpty());
+    QCOMPARE(fieldBody(cleared, 3, 0), QByteArray("9"));
+}
+
+void TestFsrsSim::decodesLimitOverrides()
+{
+    QByteArray limits;
+    ankiwire::appendInt64(limits, 1, 8);
+    ankiwire::appendInt64(limits, 2, 7);
+    ankiwire::appendFloat(limits, 7, 0.80f);
+    QByteArray currentDeck;
+    ankiwire::appendString(currentDeck, 1, QStringLiteral("B62"));
+    ankiwire::appendInt64(currentDeck, 2, 3);
+    ankiwire::appendMessage(currentDeck, 4, limits);
+    QByteArray reply;
+    ankiwire::appendMessage(reply, 2, currentDeck);
+
+    QString error;
+    const DeckConfigsForUpdateData data = ankodec::decodeDeckConfigsForUpdate(reply, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(data.deckName, QStringLiteral("B62"));
+    QCOMPARE(data.currentConfigId, qint64(3));
+    QVERIFY(data.hasReviewLimit);
+    QCOMPARE(data.reviewLimit, 8U);
+    QVERIFY(data.hasNewLimit);
+    QCOMPARE(data.newLimit, 7U);
+    QVERIFY(data.hasRetentionOverride);
+    QCOMPARE(data.retentionOverride, 0.80f);
+}
+
 void TestFsrsSim::backendManagesPresets()
 {
     const QString dll = dllPath();
@@ -623,11 +681,18 @@ void TestFsrsSim::dialogSavesFsrsEdits()
     auto *maxInterval = dialog.findChild<QSpinBox *>(QStringLiteral("maxInterval"));
     auto *fsrsEnabled = dialog.findChild<QCheckBox *>(QStringLiteral("fsrsEnabled"));
     auto *ignoreLimit = dialog.findChild<QCheckBox *>(QStringLiteral("newCardsIgnore"));
+    auto *newOverride = dialog.findChild<QLineEdit *>(QStringLiteral("newLimitOverride"));
+    auto *reviewOverride = dialog.findChild<QLineEdit *>(QStringLiteral("reviewLimitOverride"));
+    auto *retentionOverride = dialog.findChild<QLineEdit *>(QStringLiteral("retentionOverride"));
     QVERIFY(retention && maxInterval && fsrsEnabled && ignoreLimit);
+    QVERIFY(newOverride && reviewOverride && retentionOverride);
     retention->setValue(0.85);
     maxInterval->setValue(180);
     fsrsEnabled->setChecked(true);
     ignoreLimit->setChecked(true);
+    newOverride->setText(QStringLiteral("7"));
+    reviewOverride->setText(QStringLiteral("8"));
+    retentionOverride->setText(QStringLiteral("0.80"));
 
     const QString snapDir = qEnvironmentVariable("ANKI_QT_SNAP_DIR");
     if (!snapDir.isEmpty()) {
@@ -649,6 +714,12 @@ void TestFsrsSim::dialogSavesFsrsEdits()
     QVERIFY(config != nullptr);
     QCOMPARE(config->desiredRetention, 0.85f);
     QCOMPARE(config->maximumReviewInterval, 180U);
+    QVERIFY(configs.hasNewLimit);
+    QCOMPARE(configs.newLimit, 7U);
+    QVERIFY(configs.hasReviewLimit);
+    QCOMPARE(configs.reviewLimit, 8U);
+    QVERIFY(configs.hasRetentionOverride);
+    QCOMPARE(configs.retentionOverride, 0.80f);
 
     backend.shutdown();
 }

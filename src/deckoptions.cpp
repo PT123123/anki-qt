@@ -353,6 +353,42 @@ DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QSt
                         return {};
                     }
                     data.currentDeckLimitsRaw = *limits;
+                    ankiwire::Reader limitsReader(*limits);
+                    while (!limitsReader.atEnd()) {
+                        const auto limit = limitsReader.nextTag();
+                        if (!limit) {
+                            fail(error, limitsReader.error());
+                            return {};
+                        }
+                        if (limit->first == 1 && limit->second == 0) {
+                            const auto value = limitsReader.readVarint();
+                            if (!value) {
+                                fail(error, limitsReader.error());
+                                return {};
+                            }
+                            data.hasReviewLimit = true;
+                            data.reviewLimit = static_cast<uint32_t>(*value);
+                        } else if (limit->first == 2 && limit->second == 0) {
+                            const auto value = limitsReader.readVarint();
+                            if (!value) {
+                                fail(error, limitsReader.error());
+                                return {};
+                            }
+                            data.hasNewLimit = true;
+                            data.newLimit = static_cast<uint32_t>(*value);
+                        } else if (limit->first == 7 && limit->second == 5) {
+                            const auto bytes = limitsReader.readFixedBytes(4);
+                            if (!bytes) {
+                                fail(error, limitsReader.error());
+                                return {};
+                            }
+                            data.hasRetentionOverride = true;
+                            data.retentionOverride = readFixed32(bytes->constData());
+                        } else if (!limitsReader.skip(limit->second)) {
+                            fail(error, limitsReader.error());
+                            return {};
+                        }
+                    }
                 } else if (!deckReader.skip(field->second)) {
                     fail(error, deckReader.error());
                     return {};
@@ -493,6 +529,27 @@ QByteArray encodeUpdateDeckConfigs(qint64 deckId, const DeckConfigUpdateRequest 
     return out;
 }
 
+QByteArray encodeConfigLimits(const QByteArray &templateRaw, const DeckLimitOverrides &overrides)
+{
+    QByteArray out;
+    if (!copyFieldsExcept(templateRaw, {1, 2, 7}, &out)) {
+        return {};
+    }
+    if (overrides.hasReviewLimit) {
+        ankiwire::appendTag(out, 1, 0);
+        ankiwire::appendVarint(out, overrides.reviewLimit);
+    }
+    if (overrides.hasNewLimit) {
+        ankiwire::appendTag(out, 2, 0);
+        ankiwire::appendVarint(out, overrides.newLimit);
+    }
+    if (overrides.hasRetentionOverride) {
+        ankiwire::appendTag(out, 7, 5);
+        appendFixed32(out, overrides.retentionOverride);
+    }
+    return out;
+}
+
 QByteArray encodeDeckConfigIdentity(const QByteArray &raw, qint64 id, const QString &name)
 {
     QByteArray out;
@@ -615,6 +672,24 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
     form->addRow(QStringLiteral("简单日负荷"), easyRow);
     form->addRow(m_newCardsIgnoreReviewLimit);
 
+    // B62 · 单牌组覆盖：留空表示继承预设。proto3 optional，所以 0 与缺失不同。
+    auto *overrideTitle = new QLabel(QStringLiteral("当前牌组覆盖（留空继承预设）"), this);
+    overrideTitle->setFont(sectionFont);
+    form->addRow(overrideTitle);
+    m_newLimitOverride = new QLineEdit(this);
+    m_reviewLimitOverride = new QLineEdit(this);
+    m_retentionOverride = new QLineEdit(this);
+    m_newLimitOverride->setObjectName(QStringLiteral("newLimitOverride"));
+    m_reviewLimitOverride->setObjectName(QStringLiteral("reviewLimitOverride"));
+    m_retentionOverride->setObjectName(QStringLiteral("retentionOverride"));
+    for (QLineEdit *edit : {m_newLimitOverride, m_reviewLimitOverride, m_retentionOverride}) {
+        edit->setPlaceholderText(QStringLiteral("继承预设"));
+    }
+    m_retentionOverride->setToolTip(QStringLiteral("0.70–0.97；留空继承预设"));
+    form->addRow(QStringLiteral("新卡/日覆盖"), m_newLimitOverride);
+    form->addRow(QStringLiteral("复习/日覆盖"), m_reviewLimitOverride);
+    form->addRow(QStringLiteral("期望保留率覆盖"), m_retentionOverride);
+
     if (config) {
         m_easyDays = config->easyDaysPercentages.size() == 7
             ? config->easyDaysPercentages
@@ -627,6 +702,15 @@ DeckOptionsDialog::DeckOptionsDialog(AnkiBackend *backend, qint64 deckId, QWidge
                                         : 36500);
         m_fsrsEnabled->setChecked(m_data.fsrs);
         m_newCardsIgnoreReviewLimit->setChecked(m_data.newCardsIgnoreReviewLimit);
+        if (m_data.hasNewLimit) {
+            m_newLimitOverride->setText(QString::number(m_data.newLimit));
+        }
+        if (m_data.hasReviewLimit) {
+            m_reviewLimitOverride->setText(QString::number(m_data.reviewLimit));
+        }
+        if (m_data.hasRetentionOverride) {
+            m_retentionOverride->setText(QString::number(m_data.retentionOverride, 'f', 2));
+        }
     } else {
         m_easyDays = QVector<float>(7, 1.0f);
         m_fsrsEnabled->setEnabled(false);
@@ -991,11 +1075,56 @@ void DeckOptionsDialog::save()
 
     DeckConfigSwitches switches;
     switches.cardStateCustomizer = m_data.cardStateCustomizer;
+
+    DeckLimitOverrides overrides;
+    auto parseLimit = [](const QLineEdit *edit, bool *has, uint32_t *value) -> bool {
+        const QString text = edit->text().trimmed();
+        if (text.isEmpty()) {
+            *has = false;
+            return true;
+        }
+        bool ok = false;
+        const uint parsed = text.toUInt(&ok);
+        if (!ok || parsed > 100000) {
+            return false;
+        }
+        *has = true;
+        *value = parsed;
+        return true;
+    };
+    if (!parseLimit(m_newLimitOverride, &overrides.hasNewLimit, &overrides.newLimit)
+        || !parseLimit(m_reviewLimitOverride, &overrides.hasReviewLimit,
+                       &overrides.reviewLimit)) {
+        QMessageBox::warning(this, QStringLiteral("牌组选项"),
+                             QStringLiteral("牌组上限必须是非负整数（0–100000），或留空继承预设。"));
+        return;
+    }
+    const QString retentionText = m_retentionOverride->text().trimmed();
+    if (!retentionText.isEmpty()) {
+        bool ok = false;
+        const double value = retentionText.toDouble(&ok);
+        if (!ok || value < 0.70 || value > 0.97) {
+            QMessageBox::warning(
+                this, QStringLiteral("牌组选项"),
+                QStringLiteral("期望保留率覆盖必须在 0.70 到 0.97 之间，或留空继承预设。"));
+            return;
+        }
+        overrides.hasRetentionOverride = true;
+        overrides.retentionOverride = static_cast<float>(value);
+    }
+    const QByteArray limitsRaw = ankodec::encodeConfigLimits(m_data.currentDeckLimitsRaw, overrides);
+    if (limitsRaw.isEmpty()
+        && (!m_data.currentDeckLimitsRaw.isEmpty() || overrides.hasNewLimit
+            || overrides.hasReviewLimit || overrides.hasRetentionOverride)) {
+        QMessageBox::warning(this, QStringLiteral("牌组选项"),
+                             QStringLiteral("重建牌组上限失败（原配置无法解析）。"));
+        return;
+    }
+    switches.currentDeckLimitsRaw = limitsRaw;
     switches.newCardsIgnoreReviewLimit = m_newCardsIgnoreReviewLimit->isChecked();
     switches.fsrs = m_fsrsEnabled->isChecked();
     switches.applyAllParentLimits = m_data.applyAllParentLimits;
     switches.fsrsHealthCheck = m_data.fsrsHealthCheck;
-    switches.currentDeckLimitsRaw = m_data.currentDeckLimitsRaw;
 
     QString error;
     if (!m_backend->updateDeckConfigs(m_deckId, wrapped, switches, &error)) {

@@ -88,6 +88,13 @@ struct DeckConfigsForUpdateData
     QString cardStateCustomizer;
     /// Raw CurrentDeck.Limits body; echoed back so per-deck overrides survive.
     QByteArray currentDeckLimitsRaw;
+    // Decoded CurrentDeck.Limits overrides (optional proto fields).
+    bool hasNewLimit = false;
+    uint32_t newLimit = 0;
+    bool hasReviewLimit = false;
+    uint32_t reviewLimit = 0;
+    bool hasRetentionOverride = false;
+    float retentionOverride = 0;
 
     const DeckConfigEntry *current() const
     {
@@ -113,6 +120,18 @@ struct DeckConfigSwitches
     QByteArray currentDeckLimitsRaw;
 };
 
+/// B62 · per-deck overrides in CurrentDeck.Limits. Absent means inherit the
+/// preset (proto3 optional fields, so an explicit 0 differs from absent).
+struct DeckLimitOverrides
+{
+    bool hasNewLimit = false;
+    uint32_t newLimit = 0;
+    bool hasReviewLimit = false;
+    uint32_t reviewLimit = 0;
+    bool hasRetentionOverride = false;
+    float retentionOverride = 0;
+};
+
 /// B61 · full UpdateDeckConfigsRequest payload. Preset rename/duplicate/remove
 /// reuse it with several configs or removed_config_ids.
 struct DeckConfigUpdateRequest
@@ -131,6 +150,10 @@ struct DeckConfigUpdateRequest
 namespace ankodec {
 
 DeckConfigsForUpdateData decodeDeckConfigsForUpdate(const QByteArray &reply, QString *error);
+
+/// Rewrites Limits.new(2) / review(1) / desired_retention(7), preserving
+/// review_today/new_today and their active flags (3–6).
+QByteArray encodeConfigLimits(const QByteArray &templateRaw, const DeckLimitOverrides &overrides);
 
 /// Rebuilds the Config body: all original fields except
 /// {learn_steps=1, relearn_steps=2, new_per_day=9, reviews_per_day=10,
@@ -217,4 +240,7 @@ private:
     QLabel *m_fsrsStatus = nullptr;
     QLabel *m_presetLabel = nullptr;
     QPushButton *m_deletePreset = nullptr;
+    QLineEdit *m_newLimitOverride = nullptr;
+    QLineEdit *m_reviewLimitOverride = nullptr;
+    QLineEdit *m_retentionOverride = nullptr;
 };
