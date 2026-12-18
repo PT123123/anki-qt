@@ -222,6 +222,32 @@ Windows 端仍用编译期 bounds 快照。
 
 ---
 
+## [GPUI] Rust + GPUI 桌面客户端 — ✅ 第一个竖切跑通（2026-11-06）
+
+**目标**：在 `anki-gpui/` 用 Rust 实现桌面复习端，直接接 Card IR，卡片路径里没有 WebView。
+
+**落点**：`anki-gpui/`（仓库外新目录，自建 Cargo 包；对 `rslib` 只走 path dependency）。
+`src/backend.rs`（`anki_cxx` C ABI 安全封装）、`src/ir.rs`（IR 0.1 读取 + 变体选择）、
+`src/compile.rs`（RenderBundle → 编译器 → `card_ir/cards/<id>.json` 缓存）、
+`src/ui.rs`（GPUI 场景）、`src/bin/probe.rs`（无窗口探针）。
+
+**实测**（详见 `anki-gpui/README.md`）：
+- 真实库探针：50 个牌组、20 张新卡；单卡渲染 ~6 ms，首次编译 ~2.2 s，IR 解析
+  question 10 节点 / answer 14 节点，`unsupported = []`。
+- 截图：正面图片 + 红色遮挡 SVG（图像遮挡）正确叠放；背面完整显示底部文本。
+- 答题闭环：在**副本库**上用「良好」评分，队列 `new=20` → `new=19, learning=1`。
+
+**渲染侧新增的两个坑**（其它端也适用）：
+1. IR 把 SVG 资产也标成 `image`，要按扩展名分流；否则会交给栅格图加载器，静默不画。
+2. 图像遮挡靠 `z-index`（overlay z=3 / original z=2）决定叠放，不能按 DOM 顺序绘制。
+3. GPUI 的 SVG 走 `AssetSource` 且按单色蒙版上色，必须注册文件系统资产源并用文件自带的
+   `fill` 作为 tint。
+
+**未做**：行内重排（等 IR v1.1 行盒）、ruby `rt` 居中、音频播放、cloze 切换、typed-answer、
+导入触发与同步。
+
+---
+
 ## 并行建议（当前状态）
 
 ```
